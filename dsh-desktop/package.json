@@ -355,10 +355,10 @@
     "@deepseek-ai/schemastery": "3.19.0",
     "schemastery": "^3.18.0",
     "smol-toml": "^1.9.1",
-    "ws": "^8.18.0",
+    "ws": "^8.23.1",
     "yaml": "^2.4.0",
     "zod": "^4.0.0",
-    "zstddec": "0.2.0"
+    "zstddec": "0.3.4"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-session-turn-outline": "0.2.2-rc.5"
