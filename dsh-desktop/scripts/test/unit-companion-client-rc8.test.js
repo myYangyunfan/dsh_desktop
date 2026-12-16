@@ -231,6 +231,20 @@ test('外壳交叉验证: 0.3.0-rc.2 外壳静态种子与新 PLATFORM_MODULES �
     `外壳 bundle 不得再含 ${LEGACY_WEB_REACT}（若含，说明内核未迁移，需复核本测试的种子表）`);
 });
 
+test('构建期 compat：RC8_SEED / SHELL_STATIC_SEEDS 与 0.3.0 内核平台表同源（stage-payload 守卫）', () => {
+  const scriptPath = path.join(__dirname, '..', '..', '..', 'dsh-tauri', 'scripts', 'build-client-compat.mjs');
+  const script = fs.readFileSync(scriptPath, 'utf8');
+  const seedBlock = /const RC8_SEED = new Set\(\[([\s\S]*?)\]\);/.exec(script);
+  assert.ok(seedBlock, 'build-client-compat.mjs 应有 RC8_SEED');
+  const seed = [...seedBlock[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(seed, RC8_SEED, '构建脚本的 external 平台模块表必须与内核 PLATFORM_MODULES 逐项一致');
+  const shellBlock = /const SHELL_STATIC_SEEDS = \[([\s\S]*?)\];/.exec(script);
+  assert.ok(shellBlock, 'build-client-compat.mjs 应有 SHELL_STATIC_SEEDS');
+  const shell = [...shellBlock[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(shell, SHELL_STATIC_SEEDS, '构建脚本的外壳静态种子表必须与 0.3.0 getStaticModules() 一致');
+  assert.match(script, /PLATFORM_MODULES/, '构建脚本必须从内核实文件核对 PLATFORM_MODULES（防换代漂移）');
+});
+
 // ---------------------------------------------------------------------------
 // 4) 修复内容自检：bindSnapshotSelector 等价重建存在于需要它的插件
 // ---------------------------------------------------------------------------

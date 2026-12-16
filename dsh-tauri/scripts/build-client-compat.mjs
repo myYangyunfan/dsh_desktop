@@ -32,21 +32,29 @@ const FE_DIST = path.join(
   'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist',
 );
 
-// rc.8/0.1.1-rc.1 seed 表全集（external require 命中 seed 的部分；closure 包
-// 走各自的 load() 注册，两条路在页面端都合法）。C1 对 0.1.1-rc.1 复核：
-// 种子函数仍为同 7 项（index-ClqxG24t.js），零漂移。
+// 0.3.0-rc.2 的免声明平台模块表（= pin 内核 dsh-client-web/lib/index.js 的
+// PLATFORM_MODULES）：动态 Client bundle 可直接 require 而不必写进
+// dsh.client.external。外壳静态种下的只有 SHELL_STATIC_SEEDS 三项；React 由
+// @deepseek-ai/dsh-client-ui-react 这条 immediately 行提供，其余 immediate
+// workspace 包各以自己的 Client 行提供（所以主 bundle 文本里找不到 react 等键）。
+// 列表必须与内核 PLATFORM_MODULES 逐项一致：assertSeedGuard 会从 payload 的
+// dsh-client-web 实文件再对账一次，内核换代漂移在这里 fail-fast。
 const RC8_SEED = new Set([
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client',
-  '@deepseek-ai/cordis',
+  '@deepseek-ai/cordis', 'zod', '@tanstack/react-virtual',
+  '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-dockkit',
 ]);
+const SHELL_STATIC_SEEDS = ['@deepseek-ai/cordis', 'zod', '@deepseek-ai/dsh-client-store'];
 
-// 构建期种子守卫（C1 建议）：读当前 FE 主 bundle 文本，校验
-//   a) 全部 seed 键名仍在 bundle 中（内核漏供某个 seed → 页面崩）；
+// 构建期种子守卫（C1 建议，0.3.0 起改口径）：读当前 FE 主 bundle 文本，校验
+//   a) 外壳真正静态种下的 SHELL_STATIC_SEEDS 三项仍在 bundle 中；
 //   b) ROOTS 两个 id 不在 bundle 中（进入图行/种子 → arrive() 跳过拉取，
-//      预注册顶死图行条目 → invalid plugin 横幅）。
-// 把未来 rc.2+ 的静默漂移变成构建错误。索引文件为 hash 命名，通配读取。
+//      预注册顶死图行条目 → invalid plugin 横幅）；
+//   c) RC8_SEED 与 payload 内 dsh-client-web 的 PLATFORM_MODULES 逐项一致。
+// 把未来内核换代的静默漂移变成构建错误。索引文件为 hash 命名，通配读取。
 function assertSeedGuard() {
   const assetsDir = path.join(FE_DIST, 'assets');
   let idxName;
@@ -61,15 +69,25 @@ function assertSeedGuard() {
   // seed 键两种形态：带引号（scoped 名/含斜杠）或裸标识符对象键（react 等）。
   const seedIn = (k) => bundle.includes(JSON.stringify(k))
     || new RegExp(`[{,]\\s*${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:`).test(bundle);
-  const missingSeed = [...RC8_SEED].filter((k) => !seedIn(k));
+  const missingSeed = SHELL_STATIC_SEEDS.filter((k) => !seedIn(k));
   if (missingSeed.length > 0) {
-    throw new Error(`[compat] 种子守卫失败：FE bundle 缺失 seed 键 ${missingSeed.join(', ')} —— 内核 seed 表漂移，需人工复核 RC8_SEED 与 ROOTS`);
+    throw new Error(`[compat] 种子守卫失败：FE bundle 缺失外壳静态种子 ${missingSeed.join(', ')} —— 内核种子表漂移，需人工复核 SHELL_STATIC_SEEDS 与 PLATFORM_MODULES`);
   }
   const collide = ROOTS.filter((id) => bundle.includes(`"${id}"`));
   if (collide.length > 0) {
     throw new Error(`[compat] 种子守卫失败：ROOTS 包 ${collide.join(', ')} 出现在 FE bundle（图行/种子回潮）—— 预注册将顶死图行条目，需从 ROOTS 移除或改锚`);
   }
-  console.log(`[compat] 种子守卫通过：${idxName}（7 seed 键在位，ROOTS 零撞车）`);
+  const platformPath = path.join(FE_DIST, '..', '..', 'dsh-client-web', 'lib', 'index.js');
+  const platformText = fs.readFileSync(platformPath, 'utf8');
+  const pm = /const PLATFORM_MODULES = \[([\s\S]*?)\];/.exec(platformText);
+  if (!pm) throw new Error('[compat] 种子守卫失败：payload 的 dsh-client-web 找不到 PLATFORM_MODULES（内核结构漂移？）');
+  const kernelPlatform = [...pm[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const listed = [...RC8_SEED];
+  const same = kernelPlatform.length === listed.length && kernelPlatform.every((k, i) => listed[i] === k);
+  if (!same) {
+    throw new Error(`[compat] 种子守卫失败：RC8_SEED 与内核 PLATFORM_MODULES 不一致（内核表：${kernelPlatform.join(', ')}；脚本：${listed.join(', ')}）`);
+  }
+  console.log(`[compat] 种子守卫通过：${idxName}（${SHELL_STATIC_SEEDS.length} 个外壳静态种子在位，${RC8_SEED.size} 个平台模块与内核同源，ROOTS 零撞车）`);
 }
 
 // 根：rc.8 前端 seed 缺失且被插件 require 的包。**必须同时不在 rc.8 boot

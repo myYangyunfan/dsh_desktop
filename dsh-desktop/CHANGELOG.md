@@ -16,6 +16,7 @@ DeepSeek Harness（dsh）的 Windows 桌面客户端：内置独立 Node 运行�
   `dsh-tool-registry-ptc`（contentHasImage 守卫 + run_code validate 兜底）、`dsh-llm` 移除
   `assertUsableApiKey` 后 openai-compat 本地自含实现、pi-ai 自愈探针补 `reflect.provide`、
   会话持久化/loader isolation/React 19 测试夹具随迁；`unit-*` 与 `ta6-*` 全量收敛。
+- 发版链路 `build-client-compat.mjs` 种子守卫按 0.3.0 平台表重做（`RC8_SEED` 11 项与 `PLATFORM_MODULES` 对账；外壳只验 3 个静态种子），补 `unit-companion-client-rc8` 回归锁；修首轮 release 的 stage payload 失败。
 
 ### chore(companion)：内置件同步到支持 0.3.0 的上游版本（2026-12-16）
 
