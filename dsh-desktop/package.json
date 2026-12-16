@@ -354,7 +354,7 @@
     "ws": "^8.18.0",
     "yaml": "^2.4.0",
     "zod": "^4.0.0",
-    "zstddec": "0.2.0",
+    "zstddec": "0.3.4",
     "@deepseek-ai/cordis-plugin-http": "1.6.2",
     "@deepseek-ai/cordis-plugin-im-adapter-lark": "4.0.2",
     "@deepseek-ai/cordis-plugin-im-adapter-qq": "4.0.2",
