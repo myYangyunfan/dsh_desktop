@@ -45,6 +45,10 @@ export class HostState {
     this.projectSlots = new Map(); // agent -> Map<connKey, ProjectSlot>（投射索引，不是所有权凭据）
     this.scopeModule = undefined; // dsh-scope 模块（每个 app 一份，避免跨 app/HMR 串用）
     this.toolsChangeFlush = undefined; // tools/change 的合并刷写 promise
+    // ToolSearch 的可见性钩子（native 的声明 = 注册集合）。只在装配了 ToolSearch 时存在。
+    this.toolVisibility = undefined;
+    // ToolSearch 的 0.3 Native 延迟事实提供者（(agent) => { mode, deferred } | undefined）。
+    this.toolSearchDeferralProvider = undefined;
     this.warned = new Map(); // diagnosticKey -> message（同一条日志只打一次）
     this.ownedPaths = new Set(); // 本实例在进程级表里写过的键
   }
@@ -82,6 +86,8 @@ export class HostState {
     this.projectSlots.clear();
     this.scopeModule = undefined;
     this.toolsChangeFlush = undefined;
+    this.toolVisibility = undefined;
+    this.toolSearchDeferralProvider = undefined;
     this.warned.clear();
     // 代次回到起点：这块实例的内存已经清空，缓存键必须跟着失效（否则新代第一次读就命中空缓存）。
     this.epoch = 0;

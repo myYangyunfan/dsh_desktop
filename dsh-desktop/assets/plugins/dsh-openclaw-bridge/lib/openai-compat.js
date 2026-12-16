@@ -9,8 +9,8 @@ import {
   EMPTY_RESPONSE_CODE,
   QUOTA_EXCEEDED_CODE,
   CONTEXT_WINDOW_EXCEEDED_CODE,
+  INVALID_CREDENTIAL_CODE,
   attributionHeaders,
-  assertUsableApiKey,
   contentHasImage,
   isContextWindowExceededError,
   isQuotaExceededError,
@@ -18,6 +18,22 @@ import {
 } from "@deepseek-ai/dsh-llm";
 
 export const PROVIDER_ID = "openclaw-custom";
+
+// 0.3.0-rc.2：dsh-llm 撤掉了 assertUsableApiKey（normalizeApiKey 迁去 dsh-credentials）。
+// 这里内联同语义校验（与旧 dsh-llm/api-key 的 LEGAL_API_KEY 一致），避免插件多挂一个
+// 内核包依赖；错误仍是 LlmError + INVALID_CREDENTIAL_CODE，调用方观感不变。
+const LEGAL_API_KEY = /^[\x21-\x7E]+$/;
+function assertUsableApiKey(raw, pkg, ref) {
+  const value = raw.trim();
+  const reason = value.length === 0 ? "empty" : !LEGAL_API_KEY.test(value) ? "illegalCharacters" : "";
+  if (reason === "") return value;
+  throw new LlmError(
+    reason === "empty"
+      ? `${pkg}: the API key resolved from ${ref} is blank; set ${ref} to the raw key (the web Models page writes it) or export it in the launching environment`
+      : `${pkg}: the API key resolved from ${ref} contains characters no HTTP header can carry; set ${ref} to the raw key alone (the web Models page writes it)`,
+    INVALID_CREDENTIAL_CODE,
+  );
+}
 
 // ---------- 文本序列化（与 deepseek 版同构） ----------
 function flattenText(blocks) {

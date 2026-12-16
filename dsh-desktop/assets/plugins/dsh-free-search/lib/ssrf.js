@@ -28,6 +28,26 @@ function isPublicIPv4(address) {
   return true;
 }
 
+/** 把 IPv6 展开成 8 个 16 位组；解析失败返回 null。 */
+function ipv6Groups(address) {
+  const value = String(address ?? "").toLowerCase().split("%")[0];
+  const halves = value.split("::");
+  if (halves.length > 2) return null;
+  const parse = (part) =>
+    part === ""
+      ? []
+      : part.split(":").map((group) => (/^[0-9a-f]{1,4}$/.test(group) ? parseInt(group, 16) : NaN));
+  let head = parse(halves[0]);
+  const tail = halves.length === 2 ? parse(halves[1]) : [];
+  if ([...head, ...tail].some((n) => Number.isNaN(n))) return null;
+  if (halves.length === 2) {
+    const fill = 8 - head.length - tail.length;
+    if (fill < 0) return null;
+    head = [...head, ...new Array(fill).fill(0), ...tail];
+  }
+  return head.length === 8 ? head : null;
+}
+
 function isPublicIPv6(address) {
   const value = address.toLowerCase();
   if (value === "::" || value === "::1") return false;
@@ -36,6 +56,20 @@ function isPublicIPv6(address) {
   if (/^fe[89ab]/.test(value)) return false;
   if (value.startsWith("ff")) return false;
   if (value.startsWith("2001:db8")) return false;
+
+  // IPv6 过渡/嵌入前缀：这些地址里包着一个 IPv4，转发时内层才是真正的目的地。
+  // 不处理的话 `http://[64:ff9b::a9fe:a9fe]/` 会以「公网 IPv6」的身份通过检查，
+  // 再由本机网络的 NAT64/6to4/Teredo 网关转成 169.254.169.254。
+  //
+  // 必须展开成组再比：`2001:0000::/32` 会压缩成 `2001::`，字符串前缀比不到。
+  const g = ipv6Groups(value);
+  if (g !== null) {
+    // 64:ff9b::/96 与 64:ff9b:1::/48：头两组是 0x0064 / 0xff9b（NAT64）
+    if (g[0] === 0x0064 && g[1] === 0xff9b) return false;
+    if (g[0] === 0x2002) return false; // 2002::/16（6to4，第 2-3 组是内嵌 IPv4）
+    if (g[0] === 0x2001 && g[1] === 0x0000) return false; // 2001::/32（Teredo）
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return false; // 2001:db8::/32（文档示例）
+  }
   return true;
 }
 

@@ -136,9 +136,14 @@ function findButton(tree, label) {
 // ---------------------------------------------------------------------------
 
 function mount(Component, makeProps) {
-  const internals = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED;
-  assert.ok(internals && internals.ReactCurrentDispatcher, 'React 内部 dispatcher 槽位缺失（升级 React 需同步本夹具）');
-  const slot = internals.ReactCurrentDispatcher;
+  // React 19 把 dispatcher 槽位改成内部对象里的 `H`（旧的 __SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED /
+  // ReactCurrentDispatcher 已在 19 移除）。两代都认，升级 React 时这条断言会先把夹具拦下来。
+  const internals19 = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const internals18 = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED;
+  const slot = internals19 && 'H' in internals19
+    ? { get current() { return internals19.H; }, set current(v) { internals19.H = v; } }
+    : internals18 && internals18.ReactCurrentDispatcher;
+  assert.ok(slot, 'React 内部 dispatcher 槽位缺失（React 19 看 H、React 18 看 ReactCurrentDispatcher；升级 React 需同步本夹具）');
   const cells = [];
   let cursor = 0;
   let scheduled = false;

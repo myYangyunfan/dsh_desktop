@@ -21,6 +21,8 @@
 //
 // 只读的 `createLiveEntries` / `restoreLiveEntry` 之类的旁路已经删掉：同一件事只有这一个实现。
 
+import { rootContextOf } from './host-context.js'
+
 const API_PACKAGE = '@deepseek-ai/dsh-app-boot'
 // profile 的 bin 名：只影响诊断前缀，与启动器一致即可（宿主 CLI 也叫 dsh）。
 const BIN_NAME = 'dsh'
@@ -40,20 +42,12 @@ const verifiedPromises = new WeakMap()
 const probeWarned = new WeakSet()
 
 /**
- * 宿主组合 API 认的永远是**根 context**。
+ * 取模块的候选路径：宿主自己的解析面优先，其次本插件自己的解析位置。
  *
- * app-boot 的 `bootstrapIncludes` 是 `WeakMap<Context, Entry>`：启动器拿根 ctx 挂的 include，
- * 拿插件自己的派生 ctx 去取必然取不到（会报 "profile reload requires the root Include entry"）。
- * 官方配置编辑器也是用 `this.ownerContext.root` 调的——这里必须一致。
- *
- * @param {object} ctx
- * @returns {object}
+ * `root` 必须是**根 context**（用 `rootContextOf` 取，两代的差异在 lib/host-context.js）：
+ * app-boot 的 `bootstrapIncludes` 是 `WeakMap<Context, Entry>`，拿插件自己的派生 ctx 去取
+ * 必然取不到（会报 "profile reload requires the root Include entry"）。
  */
-function rootContextOf(ctx) {
-  return ctx?.root ?? ctx
-}
-
-/** 取模块的候选路径：宿主自己的解析面优先，其次本插件自己的解析位置。 */
 function candidateImports(root) {
   const loader = typeof root?.get === 'function' ? root.get('loader') : undefined
   return [

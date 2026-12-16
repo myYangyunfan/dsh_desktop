@@ -80,11 +80,12 @@ test('反证：oracle 非空转 —— 收紧的旧 peer 区间必须判拒，�
   assert.ok(denied && Object.keys(denied.requirements).length === 2, '收紧区间未判拒（oracle 空转，全绿无意义）');
   assert.equal(denied.exempted, false, '合成 manifest 不该自带豁免');
 
-  // 必须放行的四种形态（本轮实际采用的就是 ①③，②④ 是上游常见形态）。
+  // 必须放行的四种形态（运行时 0.3.0-rc.2：区间必须真的覆盖它）。
+  // 0.2.x 时代的 `^0.2.0-rc.1` 在 0.3.0-rc.2 上不再算兼容——语义不变，变的是运行版本。
   const allowed = {
-    'rc 或运算': '^0.2.0-rc.1',
-    '跨代或运算': '^0.1.0 || ^0.2.0-rc.1',
-    '开区间上界': '>=0.1.5-alpha.1 <0.3.0-0',
+    'rc 或运算': '^0.3.0-rc.1',
+    '跨代或运算': '^0.1.0 || ^0.2.0-rc.1 || ^0.3.0-rc.1',
+    '开区间上界': '>=0.1.5-alpha.1 <0.4.0-0',
     '通配': '*',
   };
   for (const [label, range] of Object.entries(allowed)) {

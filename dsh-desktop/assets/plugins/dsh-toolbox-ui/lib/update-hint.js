@@ -97,12 +97,62 @@ function pluginName() {
   }
 }
 
+/**
+ * 解析 SemVer 2.0.0：`主.次.补[-预发布][+build]`。
+ * @param {unknown} value
+ * @returns {{core: number[], pre: string[]}|null} 不是 SemVer 时返回 `null`（不猜）
+ */
+function parseVersion(value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(value ?? "").trim());
+  if (match === null) return null;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    pre: match[4] === undefined ? [] : match[4].split("."),
+  };
+}
+
+/**
+ * SemVer 优先级比较：`<0` / `0` / `>0`。
+ *
+ * 为什么不能按 `.` 切割再 `parseInt`（旧的实现）：`"2.0.0-rc.1".split(".")` 得到
+ * `[2, 0, 0, 1]`，逐段比下来它**大于** `[2, 0, 0]`——于是装了 RC 的用户永远收不到正式版
+ * 的更新提示（提示条恒为「已是最新」），恰好把 RC 发版最需要的那一步哑掉。
+ *
+ * 规则按 SemVer §11：核心三段数值比；**没有预发布段的版本高于同 tuple 的预发布版本**
+ * （`2.0.0-rc.2 < 2.0.0`）；预发布段按 `.` 切标识符逐个比，纯数字标识符按数值比且恒小于
+ * 字母标识符，字母标识符按 ASCII 字典序比，前缀更短的列表更低（`alpha < alpha.1`）。
+ *
+ * @param {unknown} left
+ * @param {unknown} right
+ * @returns {number}
+ * @throws {TypeError} 任一侧不是 SemVer：比较两个不认识的字符串只会给出一个错的答案，
+ *   而错答案在这里的表现是「永远提示有新版本」，比不提示更坏。
+ */
 function compareVersions(left, right) {
-  const a = String(left).split(".").map((part) => Number.parseInt(part, 10) || 0);
-  const b = String(right).split(".").map((part) => Number.parseInt(part, 10) || 0);
-  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-    const delta = (a[i] || 0) - (b[i] || 0);
+  const a = parseVersion(left);
+  const b = parseVersion(right);
+  if (a === null) throw new TypeError(`不是 SemVer 版本号：${String(left)}`);
+  if (b === null) throw new TypeError(`不是 SemVer 版本号：${String(right)}`);
+  for (let i = 0; i < 3; i += 1) {
+    const delta = a.core[i] - b.core[i];
     if (delta !== 0) return delta;
+  }
+  // 有预发布段的更低：`2.0.0-rc.1 < 2.0.0`。两者都没有时这一段恒为 0。
+  if (a.pre.length === 0 || b.pre.length === 0) return b.pre.length - a.pre.length;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i += 1) {
+    const leftId = a.pre[i];
+    const rightId = b.pre[i];
+    if (leftId === undefined) return -1; // 前缀更短的更低
+    if (rightId === undefined) return 1;
+    const leftNumeric = /^\d+$/.test(leftId);
+    const rightNumeric = /^\d+$/.test(rightId);
+    if (leftNumeric && rightNumeric) {
+      const delta = Number(leftId) - Number(rightId);
+      if (delta !== 0) return delta;
+      continue;
+    }
+    if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1; // 数字标识符恒低于字母标识符
+    if (leftId !== rightId) return leftId < rightId ? -1 : 1;
   }
   return 0;
 }
@@ -134,9 +184,12 @@ async function checkForUpdate(now = Date.now(), force = false) {
   } catch {
     // 离线/超时/限流：视作无新版，提示缺失比面板报错更可接受。
   }
-  const result = { current, latest, url, updateAvailable: !!latest && compareVersions(latest, current) > 0 };
+  // 只有两端都能解析成 SemVer 才比较：registry 给出非 SemVer 时宁可不提示，
+  // 也不要让 `compareVersions` 的错答案变成一条恒真的更新提示。
+  const comparable = latest !== null && parseVersion(latest) !== null && parseVersion(current) !== null;
+  const result = { current, latest, url, updateAvailable: comparable && compareVersions(latest, current) > 0 };
   updateCheckState = { checkedAt: now, result };
   return result;
 }
 
-export { checkForUpdate, isHostBundledMcpManager, isMcpManagerPluginName, pluginName, pluginVersion };
+export { checkForUpdate, compareVersions, isHostBundledMcpManager, isMcpManagerPluginName, parseVersion, pluginName, pluginVersion };

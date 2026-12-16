@@ -293,7 +293,6 @@ function createThinkFilter() {
         const close = buf.indexOf(THINK_CLOSE);
         if (close === -1) {
           const [emit, keep] = splitSafeTail(THINK_CLOSE.length);
-          void emit;
           buf = keep;
           return out;
         }
@@ -421,26 +420,74 @@ function writeJson(res, status, body) {
   });
   res.end(payload);
 }
-function assertTrustedOrigin(req, res) {
+function parseAuthority(authority, scheme = "http:") {
+  try {
+    return new URL(`${scheme}//${authority}`);
+  } catch {
+    return void 0;
+  }
+}
+function canonicalAuthority(entry, entryUrl) {
+  try {
+    const port = entryUrl.port !== "" ? entryUrl.port : new URL(`${entryUrl.protocol === "http:" ? "https:" : "http:"}//${entry}`).port;
+    return port === "" ? entryUrl.hostname : `${entryUrl.hostname}:${port}`;
+  } catch {
+    return void 0;
+  }
+}
+function isCanonicalAuthority(entry) {
+  const parsed = parseAuthority(entry);
+  return parsed !== void 0 && canonicalAuthority(entry, parsed) === entry.toLowerCase();
+}
+function isTrustedAuthority(host, trustedHosts, protocol) {
+  const hostUrl = parseAuthority(host, protocol);
+  if (!hostUrl) return false;
+  return trustedHosts.some((entry) => {
+    const entryUrl = parseAuthority(entry, protocol);
+    if (!entryUrl) return false;
+    const canonical = canonicalAuthority(entry, entryUrl);
+    if (canonical === void 0) return false;
+    return canonical === entryUrl.hostname ? entryUrl.hostname === hostUrl.hostname : entryUrl.host === hostUrl.host;
+  });
+}
+function isSameAuthorityOrigin(origin, host) {
+  let originUrl;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    return false;
+  }
+  const scheme = originUrl.protocol === "https:" ? "https:" : originUrl.protocol === "http:" ? "http:" : void 0;
+  if (scheme === void 0) return false;
+  const hostUrl = parseAuthority(host, scheme);
+  return hostUrl !== void 0 && originUrl.host === hostUrl.host;
+}
+function isLoopbackHostname(hostname) {
+  const name2 = hostname.toLowerCase();
+  if (name2 === "localhost" || name2 === "[::1]" || name2 === "::1") return true;
+  const quad = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(name2);
+  return quad !== null && quad.slice(1).every((part) => Number(part) <= 255);
+}
+function assertTrustedOrigin(req, res, trustedHosts, protocol) {
+  if (req.headers["sec-fetch-site"] === "cross-site") {
+    writeJson(res, 403, { ok: false, error: "\u5DF2\u62D2\u7EDD\u8DE8\u7AD9\u8BF7\u6C42(Sec-Fetch-Site: cross-site)" });
+    return false;
+  }
   const origin = req.headers.origin;
   if (!origin) return true;
   const host = req.headers.host;
-  let originHost = "";
-  try {
-    originHost = new URL(origin).host;
-  } catch {
-    originHost = "";
-  }
-  if (!host || originHost !== host) {
+  if (!host || !isSameAuthorityOrigin(origin, host)) {
     writeJson(res, 403, { ok: false, error: "\u5DF2\u62D2\u7EDD\u8DE8\u7AD9\u8BF7\u6C42(Origin \u4E0E Host \u4E0D\u7B26)" });
     return false;
   }
   const hostName = host.replace(/:\d+$/, "");
-  const hostPort = /:(\d+)$/.exec(host)?.[1] ?? "80";
-  const loopback = hostName === "localhost" || hostName === "127.0.0.1" || hostName === "[::1]" || hostName === "::1";
-  if (!loopback) {
+  const hostPort = /:(\d+)$/.exec(host)?.[1] ?? (protocol === "https:" ? "443" : "80");
+  if (!isLoopbackHostname(hostName)) {
     const sock = req.socket;
-    if (!(sock?.localAddress && sock?.localPort && hostName === sock.localAddress && hostPort === String(sock.localPort))) {
+    const bindMatch = Boolean(
+      sock?.localAddress && sock?.localPort && hostName === sock.localAddress && hostPort === String(sock.localPort)
+    );
+    if (!bindMatch && !isTrustedAuthority(host, trustedHosts, protocol)) {
       writeJson(res, 403, { ok: false, error: "\u8BF7\u6C42\u7684 Host \u4E0E\u672C\u673A\u670D\u52A1\u5730\u5740\u4E0D\u7B26(\u53EF\u80FD\u7684 DNS rebinding),\u5DF2\u62D2\u7EDD" });
       return false;
     }
@@ -537,7 +584,7 @@ async function resolveLowestEffort(llm, provider, model) {
   }
 }
 var EFFORT_CACHE_TTL = 10 * 60 * 1e3;
-async function resolveRoute(llm, pinnedModel, bodyProvider, bodyModel) {
+async function resolveRoute(ctx, pinnedModel, bodyProvider, bodyModel) {
   let provider;
   let model;
   const pinned = asOptionalString(pinnedModel);
@@ -550,7 +597,13 @@ async function resolveRoute(llm, pinnedModel, bodyProvider, bodyModel) {
   }
   provider ??= bodyProvider;
   model ??= bodyModel;
+  if (!provider && !model) {
+    const defaults = ctx.get("agentDefaultModel");
+    const selected = defaults?.currentSelection?.();
+    if (selected?.provider && selected.model) return { provider: selected.provider, model: selected.model };
+  }
   if (!provider || !model) {
+    const llm = ctx.llm;
     const first = llm.listProviders()[0];
     if (!provider && first) provider = first.id;
     if (provider && !model) {
@@ -603,13 +656,46 @@ function apply(ctx, config) {
     });
   });
   warnUnknownEnumConfig(warnedConfigValues, current());
+  let trustedHosts = [];
+  ctx.inject(["webStartup"], (sctx) => {
+    const startup = sctx.webStartup;
+    const declared = Array.isArray(startup?.trustedHosts) ? startup.trustedHosts : [];
+    const accepted = [];
+    const rejected = [];
+    for (const entry of declared) {
+      if (typeof entry !== "string" || entry.trim() === "") continue;
+      if (isCanonicalAuthority(entry)) accepted.push(entry);
+      else rejected.push(entry);
+    }
+    if (rejected.length > 0) {
+      console.warn(`[${name}] \u5FFD\u7565 core trustedHosts \u4E2D\u7684\u975E\u6CD5\u6761\u76EE(\u9700\u4E3A bare host[:port]):${rejected.join(", ")}`);
+    }
+    trustedHosts = accepted;
+    sctx.effect(() => () => {
+      trustedHosts = [];
+    });
+  });
   let mounted = false;
+  let listenerProtocol = "http:";
   const mount = (server) => {
     if (!server || mounted) return;
     mounted = true;
+    if (server.protocol !== void 0) listenerProtocol = server.protocol === "https:" ? "https:" : "http:";
     ctx.effect(() => {
-      const disposeOptimize = server.register({ kind: "exact", path: ROUTE_PATH, handler });
-      const disposeTest = server.register({ kind: "exact", path: TEST_ROUTE_PATH, handler: testHandler });
+      const register = (path, run) => server.register({
+        kind: "exact",
+        path,
+        auth: "required",
+        handler(req, res, peer) {
+          if (peer !== void 0 && peer.principal.kind !== "owner") {
+            writeJson(res, 403, { ok: false, error: "\u53EA\u6709\u5BBF\u4E3B\u6240\u6709\u8005\u53EF\u4EE5\u8C03\u7528\u63D0\u793A\u8BCD\u4F18\u5316" });
+            return;
+          }
+          return run(req, res);
+        }
+      });
+      const disposeOptimize = register(ROUTE_PATH, handler);
+      const disposeTest = register(TEST_ROUTE_PATH, testHandler);
       console.log(`[${name}] loaded, POST ${ROUTE_PATH}`);
       return () => {
         mounted = false;
@@ -618,7 +704,11 @@ function apply(ctx, config) {
       };
     });
   };
-  ctx.inject(["webServer"], (sctx) => mount(sctx.webServer));
+  ctx.inject(["webServer"], (sctx) => {
+    const server = sctx.webServer;
+    if (server?.protocol !== void 0) listenerProtocol = server.protocol === "https:" ? "https:" : "http:";
+    mount(server);
+  });
   ctx.inject(["httpServer"], (sctx) => mount(sctx.httpServer));
   ctx.effect(() => {
     const timer = setTimeout(() => {
@@ -633,7 +723,7 @@ function apply(ctx, config) {
       writeJson(res, 405, { ok: false, error: "Method Not Allowed" });
       return;
     }
-    if (!assertTrustedOrigin(req, res)) return;
+    if (!assertTrustedOrigin(req, res, trustedHosts, listenerProtocol)) return;
     if (inFlightOptimizes >= MAX_CONCURRENT_OPTIMIZES) {
       writeJson(res, 429, {
         ok: false,
@@ -666,11 +756,11 @@ function apply(ctx, config) {
       warnUnknownEnumConfig(warnedConfigValues, cfg);
       const language = cfg.language === "en" ? "en" : "zh";
       const mode = cfg.mode === "fast" ? "fast" : "full";
-      const route = await resolveRoute(ctx.llm, cfg.model, asOptionalString(body.provider), asOptionalString(body.model));
+      const route = await resolveRoute(ctx, cfg.model, asOptionalString(body.provider), asOptionalString(body.model));
       if (!route) {
         writeJson(res, 409, {
           ok: false,
-          error: "\u672A\u627E\u5230\u53EF\u7528\u6A21\u578B:\u8BF7\u5148\u5728 \u8BBE\u7F6E \u2192 \u6A21\u578B \u4E2D\u914D\u7F6E\u63D0\u4F9B\u65B9,\u6216\u5728 \u8BBE\u7F6E\u7684\u63D2\u4EF6\u9875\u300C\u63D0\u793A\u8BCD\u4F18\u5316\u300D \u4E2D\u56FA\u5B9A\u4E00\u4E2A\u6A21\u578B"
+          error: "\u672A\u627E\u5230\u53EF\u7528\u6A21\u578B\uFF0C\u8BF7\u5148\u5728\u300C\u8BBE\u7F6E \u2192 \u6A21\u578B\u300D\u4E2D\u914D\u7F6E\u63D0\u4F9B\u65B9\uFF0C\u6216\u5728\u63D0\u793A\u8BCD\u4F18\u5316\u63D2\u4EF6\u4E2D\u56FA\u5B9A\u6A21\u578B"
         });
         return;
       }
@@ -804,15 +894,15 @@ function apply(ctx, config) {
       writeJson(res, 405, { ok: false, error: "Method Not Allowed" });
       return;
     }
-    if (!assertTrustedOrigin(req, res)) return;
+    if (!assertTrustedOrigin(req, res, trustedHosts, listenerProtocol)) return;
     const body = await readBodyOrReply(req, res);
     if (!body) return;
     const cfg = current();
-    const route = await resolveRoute(ctx.llm, cfg.model, asOptionalString(body.provider), asOptionalString(body.model));
+    const route = await resolveRoute(ctx, cfg.model, asOptionalString(body.provider), asOptionalString(body.model));
     if (!route) {
       writeJson(res, 409, {
         ok: false,
-        error: "\u672A\u627E\u5230\u53EF\u7528\u6A21\u578B:\u8BF7\u5148\u5728 \u8BBE\u7F6E \u2192 \u6A21\u578B \u4E2D\u914D\u7F6E\u63D0\u4F9B\u65B9,\u6216\u5728 \u8BBE\u7F6E\u7684\u63D2\u4EF6\u9875\u300C\u63D0\u793A\u8BCD\u4F18\u5316\u300D \u4E2D\u56FA\u5B9A\u4E00\u4E2A\u6A21\u578B"
+        error: "\u672A\u627E\u5230\u53EF\u7528\u6A21\u578B\uFF0C\u8BF7\u5148\u5728\u300C\u8BBE\u7F6E \u2192 \u6A21\u578B\u300D\u4E2D\u914D\u7F6E\u63D0\u4F9B\u65B9\uFF0C\u6216\u5728\u63D0\u793A\u8BCD\u4F18\u5316\u63D2\u4EF6\u4E2D\u56FA\u5B9A\u6A21\u578B"
       });
       return;
     }

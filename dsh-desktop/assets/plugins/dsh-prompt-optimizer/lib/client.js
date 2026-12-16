@@ -3,6 +3,7 @@ window.__ModuleLoader__.load({
 	factory: (require) => {
 		var module = { exports: {} };
 		var exports = module.exports;
+"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -103,7 +104,7 @@ var dict = {
     "panel.undoneShort": "\u5DF2\u64A4\u56DE \u2713",
     "panel.fallback": "\u5DF2\u56DE\u9000",
     "panel.duration": "\u7528\u65F6",
-    "panel.truncated": "\u8F93\u51FA\u8FBE\u5230 Token \u4E0A\u9650\u88AB\u622A\u65AD\u3002\u53EF\u5728\u8BBE\u7F6E\u7684\u63D2\u4EF6\u9875\u300C\u63D0\u793A\u8BCD\u4F18\u5316\u300D\u4E2D\u8C03\u9AD8\u300C\u6700\u5927\u8F93\u51FA Token\u300D\u3002",
+    "panel.truncated": "\u8F93\u51FA\u8FBE\u5230 Token \u4E0A\u9650\u88AB\u622A\u65AD\u3002\u53EF\u5728\u63D0\u793A\u8BCD\u4F18\u5316\u63D2\u4EF6\u4E2D\u8C03\u9AD8\u300C\u6700\u5927\u8F93\u51FA Token\u300D\u3002",
     "panel.notWellFormed": "\u6A21\u578B\u672A\u5B8C\u5168\u9075\u5B88\u8F93\u51FA\u683C\u5F0F,\u4EE5\u4E0A\u5185\u5BB9\u53EF\u80FD\u6DF7\u5165\u591A\u4F59\u6587\u5B57,\u66FF\u6362\u524D\u8BF7\u626B\u4E00\u773C\u3002",
     "settings.loading": "\u8BBE\u7F6E\u52A0\u8F7D\u4E2D\u2026",
     // 0.2.1-rc.2 删除了 ConfigFormSnapshot.mode('host' | 'memory'):设置只可能是
@@ -187,7 +188,7 @@ var dict = {
     "panel.undoneShort": "Undone \u2713",
     "panel.fallback": "fallback",
     "panel.duration": "took",
-    "panel.truncated": 'Output hit the token cap and was truncated. Raise "Max output tokens" in the "Prompt Optimizer" tab of the plugins settings page.',
+    "panel.truncated": 'Output hit the token cap and was truncated. Raise "Max output tokens" in the Prompt Optimizer settings.',
     "panel.notWellFormed": "The model did not fully follow the output format; the content above may contain extra text \u2014 review before replacing.",
     "settings.loading": "Loading settings\u2026",
     // 0.2.1-rc.2 removed ConfigFormSnapshot.mode ('host' | 'memory'): settings are
@@ -310,13 +311,13 @@ function createOptimizeButton(controller) {
 var import_react3 = require("react");
 
 // src/client/host-faces.ts
-async function sessionCatalog(connection, signal) {
-  const call = connection?.rpc?.call;
-  if (!call) return { ok: false, error: "\u8FDE\u63A5\u5C42 RPC \u901A\u9053\u5728\u5F53\u524D dsh \u7248\u672C\u7F3A\u5E2D" };
-  const result = await call("/api", "session/modelCatalog", { args: {} }, signal);
-  if (!result.ok) {
-    return { ok: false, error: result.error };
-  }
+async function sessionCatalog(ctx) {
+  const models = ctx.get("remote.models");
+  if (models) return models.catalog();
+  const rpc = ctx.connection?.rpc;
+  if (!rpc) return { ok: false, error: "\u8FDE\u63A5\u5C42 RPC \u901A\u9053\u5728\u5F53\u524D dsh \u7248\u672C\u7F3A\u5E2D" };
+  const result = await rpc.call("/api", "session/modelCatalog", { args: {} });
+  if (!result.ok) return result;
   return { ok: true, value: { groups: result.value.groups ?? [], failures: result.value.failures } };
 }
 function legacyQueryFace(connection) {
@@ -477,7 +478,7 @@ ${raw.slice(o.index + o.length)}`, analysis, optimized: "" };
 }
 
 // src/client/controller.ts
-var ROUTE = "/dsh-prompt-optimizer/optimize";
+var ROUTE = "dsh-prompt-optimizer/optimize";
 var INITIAL = { open: false, status: "idle", error: null, result: null, live: null, last: null, applied: null };
 function splitCommandPrefix(text) {
   const trimmed = text.trim();
@@ -491,7 +492,7 @@ function joinLast(last) {
 }
 function shouldAutoClose(input) {
   if (!input.open || input.status === "loading") return false;
-  return !input.draft.trim() || !input.prevRunning && input.running || input.queued > input.prevQueued;
+  return input.phase === "sending" || !input.draft.trim() || !input.prevRunning && input.running || input.queued > input.prevQueued;
 }
 function flattenText(content) {
   if (!Array.isArray(content)) return "";
@@ -939,19 +940,20 @@ function createResultDock(controller) {
     }, [owns]);
     const applied = state.applied;
     const draft = input.draft ?? "";
+    const phase = input.phase;
     const running = Boolean(session.running);
-    const queued = session.queue?.length ?? 0;
+    const queued = input.queue?.length ?? session.queue?.length ?? 0;
     const prevRef = (0, import_react3.useRef)({ running, queued });
     (0, import_react3.useEffect)(() => {
       const prev = prevRef.current;
       prevRef.current = { running, queued };
       if (!owns) return;
-      if (shouldAutoClose({ open: true, status: state.status, draft, prevRunning: prev.running, running, prevQueued: prev.queued, queued })) {
+      if (shouldAutoClose({ open: true, status: state.status, draft, phase, prevRunning: prev.running, running, prevQueued: prev.queued, queued })) {
         controller.close();
         return;
       }
       if (applied && draft !== applied.text) controller.clearApplied();
-    }, [draft, applied, owns, state.status, running, queued]);
+    }, [draft, phase, applied, owns, state.status, running, queued]);
     const [elapsed, setElapsed] = (0, import_react3.useState)(0);
     (0, import_react3.useEffect)(() => {
       if (state.status !== "loading") return;
@@ -1045,6 +1047,7 @@ function createResultDock(controller) {
             t("panel.escCancel"),
             ")"
           ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("progress", { "aria-label": stage, style: { width: "100%", height: 4 } }),
           liveBody
         ] }),
         state.status === "cancelled" && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
@@ -1358,7 +1361,7 @@ function createSettingsCard(ctx, face2) {
       setCatalogState("loading");
       setCatalogHint(null);
       try {
-        const result = await sessionCatalog(ctx.connection);
+        const result = await sessionCatalog(ctx);
         if (result.ok) {
           setGroups(result.value.groups);
           setCatalogState("ready");
@@ -1383,7 +1386,7 @@ function createSettingsCard(ctx, face2) {
     const runTest = async () => {
       setTest({ status: "testing" });
       try {
-        const resp = await fetch("/dsh-prompt-optimizer/test-model", {
+        const resp = await fetch("dsh-prompt-optimizer/test-model", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: "{}"
@@ -1593,6 +1596,7 @@ function createSettingsFace() {
     for (const listener of listeners) listener();
   };
   function use(next) {
+    if (backend?.via === "forms" && next.via === "legacy") return;
     if (backend === next) return;
     offBackend?.();
     backend = next;
@@ -1624,9 +1628,18 @@ function createSettingsFace() {
   };
   return {
     face: face2,
+    attachLegacy(scope) {
+      use({
+        via: "legacy",
+        subscribeRaw: (fn) => scope.subscribe(fn),
+        getSnapshot: () => scope.getSnapshot(),
+        set: (key, value) => scope.set(key, value)
+      });
+    },
     attachForms(forms, entryId) {
       const form = forms.get(entryId);
       use({
+        via: "forms",
         subscribeRaw: (fn) => form.subscribe(fn),
         getSnapshot: () => form.getSnapshot(),
         set: (field, value) => form.set(field, value)
@@ -1666,6 +1679,10 @@ function apply(ctx) {
   ctx.inject(["configForms"], (cctx) => {
     const forms = cctx.configForms;
     if (forms) settings.attachForms(forms, SETTINGS_ENTRY_ID);
+  });
+  ctx.inject(["settingsScope"], (sctx) => {
+    const binder = sctx.settingsScope;
+    if (binder) settings.attachLegacy(binder.bind({ namespace: SETTINGS_ENTRY_ID }));
   });
   const scope = { getSnapshot: () => settings.face.getSnapshot() };
   const controller = createOptimizerController(ctx, {
@@ -1708,22 +1725,20 @@ function apply(ctx) {
       )
     );
   });
-  const slotsAny = ctx.slots;
-  const registerSettingsTab = (slotCtx) => {
-    const slots = slotCtx.slots;
-    const card = createSettingsCard(slotCtx, settings.face);
-    return slots.register(
-      {
-        name: "settings.plugins.tab",
-        id: SETTINGS_ENTRY_ID,
-        order: 30,
-        label: () => translate("panel.title"),
-        inject: () => ({})
-      },
-      card
-    );
-  };
-  slotsAny.inject("settings.plugins.tab", () => registerSettingsTab(ctx));
+  const card = createSettingsCard(ctx, settings.face);
+  ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register(
+    { name: "plugins.bundle.config", key: "dsh-prompt-optimizer" },
+    card
+  ));
+  const legacy = ctx.slots;
+  legacy.inject("settings.plugins.tab", () => legacy.register({
+    name: "settings.plugins.tab",
+    id: SETTINGS_ENTRY_ID,
+    order: 30,
+    label: () => translate("panel.title"),
+    inject: () => ({})
+  }, card));
+  legacy.inject("settings.plugin.item", () => legacy.register({ name: "settings.plugin.item", key: SETTINGS_ENTRY_ID }, card));
 }
 		return module.exports;
 	}

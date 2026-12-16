@@ -80,14 +80,11 @@ const SITES = [
     to: 'type: "function",\n            name: __dshWireName(tool.name),',
   },
   {
-    key: '回放③ convertResponsesMessages custom_tool_call name',
-    from: 'call_id: callId,\n                            name: toolCall.name,\n                            input: sanitizeSurrogates(',
-    to: 'call_id: callId,\n                            name: __dshWireName(toolCall.name),\n                            input: sanitizeSurrogates(',
-  },
-  {
-    key: '回放④ convertResponsesMessages function_call name',
-    from: 'call_id: callId,\n                            name: toolCall.name,\n                            arguments: JSON.stringify(toolCall.arguments),',
-    to: 'call_id: callId,\n                            name: __dshWireName(toolCall.name),\n                            arguments: JSON.stringify(toolCall.arguments),',
+    // 0.3.0-rc.2 / pi-ai 1.10.0：历史回放的 custom_tool_call / function_call 两处
+    // 合并成同一个 `replayedCall` 对象（两者都 `...replayedCall`），锚点只剩这一处。
+    key: '回放③④ renderResponsesTranscript replayedCall name',
+    from: 'call_id: callId,\n                        name: toolCall.name,\n                        status: "completed",',
+    to: 'call_id: callId,\n                        name: __dshWireName(toolCall.name),\n                        status: "completed",',
   },
   {
     key: '入站⑤ processResponsesStream function_call 槽位 name',

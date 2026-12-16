@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "提示词优化",
+    "description": "在发送前优化草稿，支持流式预览、一键替换和撤回。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

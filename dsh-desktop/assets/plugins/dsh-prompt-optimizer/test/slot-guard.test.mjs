@@ -14,29 +14,39 @@
  *  - 未声明槽位注册必须抛错(证明这不是假想问题);
  *  - 各自守卫后两边都安全。
  *
- * 运行:`npm test`(无需 build,直接对 node_modules 里的上游实现断言)。
+ * 运行:`npm run build` 后执行 `npm test`。
  */
 import assert from 'node:assert/strict'
 
-/**
- * 上游槽位核心。它是本测试的被测对象(而不是本插件的代码),因此:
- *  - 首选已安装的 `@deepseek-ai/dsh-client-ui-slots`(devDependency,与 CI 一致);
- *  - 若该包缺席(例如只装了 `dependencies` 的精简环境),**跳过**而不是让整个
- *    `npm test` 失败——这条测试校验的是「上游 register 的行为 + 我们的守卫形状」,
- *    在没有上游实现时无从断言。
- */
-let SlotCore
-try {
-  ;({ SlotCore } = await import('@deepseek-ai/dsh-client-ui-slots'))
-} catch (error) {
-  // CI 里缺这个包说明依赖装错了,必须失败——静默 SKIP 会让这条回归保护悄悄消失。
-  if (process.env.CI === 'true' || process.env.CI === '1') {
-    console.error(`slot-guard: FAIL — 在 CI 环境下 @deepseek-ai/dsh-client-ui-slots 必须可用:${error.message}`)
-    process.exit(1)
+import { readFileSync } from 'node:fs'
+
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+
+// 0.3 起 ui-slots 的 Node 入口只提供空 Host。像浏览器一样执行已发布的
+// /client 注册工厂，确保测试覆盖真实 SlotCore 和插件打包后的入口。
+async function loadClient(specifier, id) {
+  let factory
+  globalThis.window = {
+    __ModuleLoader__: {
+      load(registration) {
+        if (registration.id === id) factory = registration.factory
+      },
+    },
   }
-  console.log(`slot-guard: SKIP (@deepseek-ai/dsh-client-ui-slots 不可用: ${error.message})`)
-  process.exit(0)
+  try {
+    await import(specifier)
+    assert.equal(typeof factory, 'function', `client bundle 必须以包名注册 loader id:${id}`)
+    return factory((name) => {
+      if (name === 'react' || name === 'react/jsx-runtime') return {}
+      throw new Error(`unexpected require(${name})`)
+    })
+  } finally {
+    delete globalThis.window
+  }
 }
+
+const { SlotCore } = await loadClient('@deepseek-ai/dsh-client-ui-slots/client', '@deepseek-ai/dsh-client-ui-slots')
+const { apply } = await loadClient('../lib/client.js', pkg.name)
 
 /** 造一个只声明了 `settings.plugins.tab` 的父条目(模拟 0.2.1 宿主)。 */
 function host021() {
@@ -109,73 +119,65 @@ function host021() {
   console.log('✓ s4 0.1.x 宿主上 tab 分支安全跳过')
 }
 
-// s5. **驱动真实插件**:模拟宿主只声明 `settings.plugins.tab`(0.2.1 形态),
-//     跑 build 出来的 client bundle 的 apply(),断言:
-//       a) 不抛异常;
-//       b) 恰好注册了 1 个 tab 条目;
-//     并且断言插件**确实调用了两次 slots.inject**(一个槽位一次)。
-//
-// 为什么必须有这条:s1–s4 只是对上游 SlotCore 行为的复述,并不 import 插件。
-// 如果有人把 index.tsx 里两个 `slotsAny.inject(...)` 合并回一个回调,
-// s1–s4 依旧全绿,而线上会炸。s5 直接锁定插件的实际注册形状。
-{
-  // client bundle 是浏览器 loader 形态(`window.__ModuleLoader__.load({id, factory})`),
-  // 在 Node 里先铺一个最小的 loader 门面再 import,拿到的就是**真实构建产物**。
-  const factories = new Map()
-  globalThis.window = {
-    __ModuleLoader__: {
-      load(registration) {
-        factories.set(registration.id, registration.factory)
+// 驱动真实插件，记录它实际注册的槽位和寻址键。
+const bundle = 'plugins.bundle.config'
+const tab = 'settings.plugins.tab'
+const item = 'settings.plugin.item'
+function registerSettings(core) {
+  const injectedKeys = []
+  const registrations = []
+  const ctx = {
+    inject() {},
+    connection: {},
+    slots: {
+      inject(key, callback) {
+        injectedKeys.push(key)
+        if (core.specDynamic(key)) return callback()
+        return () => {}
+      },
+      register(options, component) {
+        registrations.push(options)
+        return core.register(options, component)
       },
     },
   }
-  await import('../lib/client.js')
-  const pkg = JSON.parse(await import('node:fs').then((fs) => fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')))
-  assert.ok(factories.has(pkg.name), `client bundle 必须以包名注册 loader id:${pkg.name}`)
-  const requireStub = (name) => {
-    if (name === 'react' || name === 'react/jsx-runtime') return {}
-    throw new Error(`unexpected require(${name})`)
+  assert.doesNotThrow(() => apply(ctx))
+  assert.deepEqual(injectedKeys.sort(), [item, tab, bundle].sort(), '设置槽位必须各自独立 inject')
+  return registrations
+}
+
+// s5. 覆盖旧设置入口、新插件详情及两个入口并存的版本。
+for (const declared of [[item], [tab], [bundle, tab], [bundle]]) {
+  const core = new SlotCore()
+  const children = Object.fromEntries(declared.map(name => [
+    name, { kind: name === tab ? 'list' : 'keyed', scope: 'root' },
+  ]))
+  core.register({ name: 'root', children }, () => null)
+  const registrations = registerSettings(core)
+  assert.deepEqual(registrations.map(r => r.name).sort(), [...declared].sort())
+  for (const { name, key, id } of registrations) {
+    assert.equal(core.entries(name).length, 1)
+    assert.equal(key ?? id, name === bundle ? pkg.name : 'prompt-optimizer')
   }
-  const { apply } = factories.get(pkg.name)(requireStub)
+}
+console.log('✓ s5 真实 apply() 在 0.1 / 0.2 / 0.3 各设置入口独立注册，详情页按包名寻址')
 
-  const tabCore = host021()
-  const injectedKeys = []
-  const registeredNames = []
-
-  // 最小 ctx 桩:只提供 apply() 会碰到的面。
-  const slots = {
-    inject(key, callback) {
-      injectedKeys.push(key)
-      // 模拟上游:只有宿主声明了该槽位才触发回调(其余静默等待)。
-      if (tabCore.specDynamic(key) === undefined) return () => {}
-      return callback()
-    },
-    register(options, component) {
-      registeredNames.push(options.name)
-      return tabCore.register(options, component)
-    },
-  }
-  const ctx = {
-    inject() {},
-    effect(fn) {
-      const dispose = fn()
-      return typeof dispose === 'function' ? dispose : () => {}
-    },
-    connection: {},
-    slots,
-  }
-
-  assert.doesNotThrow(() => apply(ctx), '0.2.1 宿主形态下 apply() 不得抛异常')
-
-  assert.deepEqual(
-    [...injectedKeys].sort(),
-    ['settings.plugins.tab'],
-    '只有 0.2.x 的 settings.plugins.tab 应被探测（0.1.x 的 settings.plugin.item 已随内核退役）',
-  )
-  assert.deepEqual(registeredNames, ['settings.plugins.tab'], '只应注册宿主声明过的那个槽位')
-  assert.equal(tabCore.entries('settings.plugins.tab').length, 1, 'tab 条目应恰好注册 1 次')
-  delete globalThis.window
-  console.log('✓ s5 真实 apply() 在 0.2.1 宿主下安全且只注册已声明槽位')
+// s6. RC2 的内置插件按 item.id 提供独立控件。第三方包仍只在自己的详情页挂载设置。
+{
+  const core = new SlotCore()
+  const control = 'plugins.item.control'
+  core.register({ name: 'root', children: {
+    'plugins.item': { kind: 'list', scope: 'root' },
+    [control]: { kind: 'keyed', scope: 'root' },
+    [bundle]: { kind: 'keyed', scope: 'root' },
+  } }, () => null)
+  core.register({ name: control, key: 'built-in' }, () => null)
+  const existing = core.entries(control).slice()
+  assert.deepEqual(registerSettings(core).map(({ name, key }) => [name, key]), [[bundle, pkg.name]])
+  assert.deepEqual(core.entries(control), existing)
+  assert.equal(core.entries('plugins.item').length, 0)
+  assert.equal(core.entries(bundle).length, 1)
+  console.log('✓ s6 RC2 内置控件与第三方设置并存，设置卡仅挂载一次')
 }
 
 console.log('slot-guard: all passed')

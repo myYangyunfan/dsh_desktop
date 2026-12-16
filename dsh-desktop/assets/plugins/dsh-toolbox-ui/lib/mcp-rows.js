@@ -1,6 +1,6 @@
 // 一行的展示投影：把"条目 + 库存 + 托管状态"压成面板读的那一个对象。
 //
-// 从 lib/index.js 整块搬出来的（R6 第 2 步），一个字符都没改。这一层是**唯一**允许回答
+// 最初从 lib/index.js 搬出；配置值现由统一 read projection 适配。这一层是**唯一**允许回答
 // "这一行看起来是什么样"的地方，所以两条判断都只住在这里：
 //   · 连接态只来自 cordis fiber 的状态代号（mcp-client 的 apply 要等首次连接与 tools/list
 //     结束才让 fiber ACTIVE），不去猜日志文案——日志只用来填 lastError 的具体原因；
@@ -9,7 +9,7 @@
 import { MANAGED_CONFIG_FIELDS, normalizeMcpImport } from "./mcp-config.js";
 import { ensureLogCapture, lastLogFor } from "./mcp-log.js";
 import { deriveMcpPhase, sanitizeMcpLog } from "./mcp-observability.js";
-import { redactArgs, redactMap, redactUrl, restoreTemplate } from "./mcp-projection.js";
+import { projectConfigValues } from "./mcp-projection.js";
 import { projectToolSchema, revisionOf } from "./mcp-registry.js";
 import { toMcpClientConfig } from "./workspace-config.js";
 import { workspaceConnectionStatus } from "./workspace-runtime.js";
@@ -32,6 +32,10 @@ function summarize(entry, inventory, managed, conflict = false, lastLog = null, 
 	const transport = live.transport === "streamable-http" || live.transport === "http" ? "http" : live.transport === "stdio" ? "stdio" : "?";
 	const toolCountAmbiguous = inventory.ambiguous.has(live.serverName);
 	const row = { serverName: live.serverName, enabled: !entry.disabled, managed: !!managed, conflict, transport, phase, toolCount: inventory.counts[live.serverName] || 0, toolCountAmbiguous, toolRevision: inventory.revisions[live.serverName] || "", scope: "global" };
+	// 归属：本插件自己的连接可写；宿主管辖的（lib/host-mcp-servers.js）只读。
+	// 客户端只认这两个字段决定是否显示写操作，不再各自推断"这条能不能改"。
+	row.origin = "owned";
+	row.readOnly = false;
 	if (duplicates.length) {
 		row.duplicates = duplicates.map((other) => ({
 			id: String(other.options.id),
@@ -39,18 +43,13 @@ function summarize(entry, inventory, managed, conflict = false, lastLog = null, 
 			disabled: other.disabled === true,
 		}));
 	}
-	for (const field of ["command", "cwd", "toolCallTimeoutMs", "failOnStartupError", "defer"]) if (raw[field] !== undefined) row[field] = raw[field];
+	Object.assign(row, projectConfigValues(raw, { managed: !!managed }));
 	// **不再估算 token**。曾经这里给每行算一个"全量常驻约 N tokens（估算）"，徽标与表单预告都用它。
 	// 撤掉的理由：那个数字的精确感是假的——我们不知道用户装了什么 MCP，schema 大小能差一个量级
 	// （3 个工具带几千字描述 vs 50 个工具每个一句话），chars/4 或 CJK 粗估在这种差异下没有意义；
 	// 而真正的成本还有"工具数量对选择准确率的影响"，那个数字覆盖不了。给了数字用户就拿它做决定
 	// （"7.4K 好像不多，不用延迟"），于是它在主动误导。留下的判断材料是**真实数据**：工具数，
 	// 门槛一个都不再有（两道门槛在第十轮删除：官方没有，且它们制造"勾了没生效"的断层）。
-	if (raw.url !== undefined) row.url = redactUrl(raw.url);
-	if (raw.args !== undefined) row.args = redactArgs(raw.args);
-	if (raw.env !== undefined) row.env = redactMap(raw.env);
-	if (raw.headers !== undefined) row.headers = redactMap(raw.headers);
-	if (raw.reconnect !== undefined) row.reconnect = structuredClone(raw.reconnect);
 	row.status = deriveMcpPhase(row, lastLog);
 	row.lastError = row.status !== "failed" ? null : lastLog && (lastLog.type === "error" || lastLog.type === "warn")
 		? sanitizeMcpLog(lastLog.text)
@@ -148,7 +147,9 @@ function containsExpressionValue(value, depth = 0) {
  * 还回一句"立即生效"——盘上与运行中直接相反。两者都算，判据才完整。
  */
 function touchesConnection(spec, current) {
-	if ((spec.disabled === true) !== (current.disabled === true)) return true;
+	const disabledStates = [spec.disabled, current.disabled];
+	const literalDisabled = disabledStates.every((value) => value === undefined || typeof value === "boolean");
+	if (literalDisabled ? (spec.disabled === true) !== (current.disabled === true) : !sameConfigValue(spec.disabled, current.disabled)) return true;
 	return MANAGED_CONFIG_FIELDS.some((field) => !sameConfigValue(spec[field], current[field]));
 }
 function workspaceServerView(server) {
@@ -165,18 +166,16 @@ function workspaceServerView(server) {
 		status: "stopped",
 		lastError: null,
 		scope: "workspace",
+		// 项目行同样属于本插件（写操作走项目配置），与全局自有行同一个可写口径。
+		origin: "owned",
+		readOnly: false,
 	};
 	// 展示层把内部 `!!js` 表达式还原为文件中的 `${VAR}` 模板，避免向用户泄漏内部表示；
 	// 提交时 normalizeEntry 会再转回内部形式，roundtrip 可逆。
 	// 这份投影必须覆盖"编辑表单不渲染但必须原样带回"的字段（idleTimeoutMs/readyTimeoutMs），
 	// 否则用户编辑一次就把它们抹掉 —— 表单是重建 spec，不是增量改 spec。defer（ToolSearch
 	// 延迟开关）同理：表单渲染它，但初始值要从行数据带进来。
-	for (const field of ["command", "cwd", "toolCallTimeoutMs", "failOnStartupError", "idleTimeoutMs", "readyTimeoutMs", "defer"]) if (server[field] !== undefined) row[field] = restoreTemplate(server[field]);
-	if (server.url !== undefined) row.url = restoreTemplate(redactUrl(server.url));
-	if (server.args !== undefined) row.args = redactArgs(server.args);
-	if (server.env !== undefined) row.env = redactMap(server.env);
-	if (server.headers !== undefined) row.headers = redactMap(server.headers);
-	if (server.reconnect !== undefined) row.reconnect = structuredClone(server.reconnect);
+	Object.assign(row, projectConfigValues(server, { scope: "workspace", managed: true }));
 	return row;
 }
 

@@ -29,6 +29,7 @@ const DEFAULT_UPSTREAM = { host: '127.0.0.1', port: 3080 };
  */
 export const RANDOM_UUID_POLYFILL = `<script data-dsh-pocket-polyfill="1">!function(){try{if(self.crypto&&!self.crypto.randomUUID){self.crypto.randomUUID=function(){var b=new Uint8Array(16);self.crypto.getRandomValues(b);b[6]=b[6]&15|64;b[8]=b[8]&63|128;var h="";for(var i=0;i<16;i++){var x=b[i].toString(16);h+=(x.length<2?"0":"")+x;if(i===3||i===5||i===7||i===9)h+="-";}return h;}}}catch(e){}}();
 !function(){try{if(self.AbortSignal&&!self.AbortSignal.any){self.AbortSignal.any=function(signals){var controller=new AbortController();var list=Array.from(signals||[]);var done=false;var handlers=list.map(function(signal){return function(){abort(signal);};});function cleanup(){for(var i=0;i<list.length;i++){try{list[i].removeEventListener('abort',handlers[i]);}catch(e){}}}function abort(signal){if(done)return;done=true;cleanup();try{controller.abort(signal.reason);}catch(e){controller.abort();}}for(var j=0;j<list.length;j++){var sig=list[j];if(sig.aborted){abort(sig);break;}sig.addEventListener('abort',handlers[j],{once:true});}return controller.signal;};}}catch(e){}}();
+!function(){try{if(typeof Promise.withResolvers!=='function'){Promise.withResolvers=function(){var resolve,reject;var promise=new Promise(function(res,rej){resolve=res;reject=rej;});return{promise:promise,resolve:resolve,reject:reject};};}}catch(e){}}();
 /* 注：曾用「全局 let location + Proxy」伪装 location.hostname 修 DSH isLoopback 判定
 （issue #58：局域网访问模型设置页报 settings unavailable）——但 let location 全局
 词法绑定会让任何恰好顶层声明 location 的脚本（DSH 插件经典 script）SyntaxError 崩溃，
@@ -152,18 +153,23 @@ export const DEFAULT_RATE_LIMIT = {
   globalMaxFailures: 50, // 全局失败阈值（同窗口）→ 触发全局锁
   globalLockMs: 30_000,  // 全局锁定时长
 };
-function createRateLimiter(cfg = {}) {
+// 导出供测试（行为：单 IP 滑窗 + 锁 + 全局锁 + 内存上限）
+export function createRateLimiter(cfg = {}) {
   const c = { ...DEFAULT_RATE_LIMIT, ...cfg };
   const failCounts = new Map(); // ip -> { count, windowStart }
   const ipLocks = new Map();    // ip -> lockedUntil
   const global = { count: 0, windowStart: 0, lockedUntil: 0 };
   return {
-    /** 该 IP 当前是否被锁；返回 { locked, retryAfter }。 */
+    /** 该 IP 当前是否被锁；返回 { locked, retryAfter }。顺带清掉已过期的锁条目（防内存膨胀）。 */
     status(ip) {
       const now = Date.now();
       if (global.lockedUntil > now) return { locked: true, retryAfter: Math.ceil((global.lockedUntil - now) / 1000) };
       const until = ipLocks.get(ip) ?? 0;
       if (until > now) return { locked: true, retryAfter: Math.ceil((until - now) / 1000) };
+      // 过期的锁条目没有保留价值：status 被高频调用，这里顺手清空即可防止
+      // ipLocks 无限增长（loopback 来源可伪造 cf-connecting-ip 制造海量条目）。
+      if (ipLocks.size > 0 && ipLocks.has(ip)) ipLocks.delete(ip);
+      if (failCounts.has(ip) && now - failCounts.get(ip).windowStart > c.windowMs) failCounts.delete(ip);
       return { locked: false, retryAfter: 0 };
     },
     /** 记一次失败：维护滑动窗口计数，达阈值触发单 IP / 全局锁。 */
@@ -177,10 +183,25 @@ function createRateLimiter(cfg = {}) {
       global.count++;
       if (rec.count >= c.maxFailures) ipLocks.set(ip, now + c.lockMs);
       if (global.count >= c.globalMaxFailures) global.lockedUntil = now + c.globalLockMs;
-      // 防内存膨胀：超过 2000 条记录时清掉已过窗口期的条目
+      // 防内存膨胀：超过 2000 条记录时清掉已过窗口期/已过期的条目
       if (failCounts.size > 2000) {
         for (const [k, v] of failCounts) {
           if (now - v.windowStart > c.windowMs) failCounts.delete(k);
+        }
+      }
+      if (ipLocks.size > 2000) {
+        for (const [k, until] of ipLocks) {
+          if (until <= now) ipLocks.delete(k);
+        }
+        // 仍超限（锁未过期但条目太多）：放弃最旧的锁定条目。安全性不降级——
+        // 攻击者维持海量条目本身就要持续失败，而新的失败会重建锁。
+        if (ipLocks.size > 2000) {
+          const excess = ipLocks.size - 2000;
+          let dropped = 0;
+          for (const k of ipLocks.keys()) {
+            ipLocks.delete(k);
+            if (++dropped >= excess) break;
+          }
         }
       }
     },
@@ -317,7 +338,12 @@ export function classifyHost(host) {
   // RFC1918 私网 + CGNAT 100.64/10（RFC 6598，Tailscale/ZeroTier 默认网段，公网不可路由）
   if (/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1(?:0\d|1\d|2[0-7]))\.)/.test(name)) return 'lan';
   if (/^(?:fe80:|f[cd][0-9a-f]{2}:)/.test(name) && name.includes(':')) return 'lan'; // IPv6 link-local / ULA
-  if (name === '' || name.includes(':')) return 'loopback'; // 裸 IPv6 / 无 Host → 当本机
+  // 剩下带冒号的只有全局 IPv6 字面量（如 2606:4700::1）：它们不在任何内网白名单里，
+  // 按 public 处理（issue #242-1）。此前兜底成 loopback 与本函数「fail closed」的文档
+  // 相反——loopback 源 + 伪造 Host 可跳过公网密码。真实 loopback 形态（localhost /
+  // 127.x / [::1] / 0.0.0.0）已在上方白名单放行，这里的收紧不会误伤本机与局域网访问；
+  // 全局 IPv6 直连入口只是从「免密」变成「要求密码」，不会把人锁在外面。
+  if (name === '' || name.includes(':')) return 'public'; // 无 Host / 全局 IPv6 字面量 → fail closed
   if (name.endsWith('.local') || !name.includes('.')) return 'lan'; // mDNS / NetBIOS 单标签名
   return 'public';
 }
@@ -332,9 +358,9 @@ const HOST_CLASS_RANK = { loopback: 0, lan: 1, public: 2 };
 
 /**
  * 按 TCP 源地址给出来源类别（issue #90）。
- * 与 classifyHost 的区别在**兜底方向**：Host 头里认不出的形态按 loopback 处理
- * （历史行为，避免裸 IPv6 之类把本机访问判成公网）；而源地址认不出时必须按
- * public 处理——源地址是我们唯一不可伪造的信息，兜底方向错了整条防线就白搭。
+ * 与 classifyHost 的区别在**兜底方向**：Host 头里认不出的形态按 public（fail closed），
+ * 而源地址认不出时返回 null（不做任何收紧）——收紧方向与 Host 判定相反是刻意的：
+ * 源地址是我们唯一不可伪造的信息，用它把「声明公网的 Host」降级回免密才是致命的。
  * @returns {'loopback'|'lan'|'public'|null} null 表示拿不到源地址（不做任何收紧）
  */
 export function classifySource(addr) {
@@ -490,7 +516,14 @@ function authCheck(req, tokens, sessionKey) {
       if (safeEqual(cookieTok, cookieFor(token, sessionKey))) return { ok: true, rawQueryToken: null };
     }
   }
-  const qTok = new URL(req.url ?? '/', 'http://x').searchParams.get('token');
+  // 畸形 request-target 会让 new URL 抛异常 → 整个 authCheck 抛出 → 请求 500。
+  // 与 hasQueryToken 相同兜底：解析不了按「无 ?token=」处理（issue #242-5）。
+  let qTok = null;
+  try {
+    qTok = new URL(req.url ?? '/', 'http://x').searchParams.get('token');
+  } catch {
+    qTok = null;
+  }
   if (qTok) {
     // URL `?token=<原始 PIN>` 用于分享/扫码直达：用户拿到 URL 就能直输明文 PIN，
     // 不需要把 sha256 哈希也告诉他们。匹配上后由调用方通过 maybeSeedAuthCookie
@@ -525,19 +558,47 @@ function maybeSeedAuthCookie(req, res, rawToken, sessionKey) {
 }
 
 /**
+ * RFC 7230 逐跳头（hop-by-hop）：代理必须剥离，不得转发给上游。
+ * `trailer` 不剥会让 Node 的 http 客户端抛 ERR_HTTP_TRAILER_INVALID
+ * （issue #242 评审复现：一个带 Trailer 头的原始请求就能打挂整个代理进程）；
+ * `upgrade`/`connection` 不剥会破坏转发连接的语义。
+ */
+const HOP_BY_HOP_HEADERS = new Set([
+  'connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'trailers',
+  'transfer-encoding', 'upgrade', 'proxy-authenticate', 'proxy-authorization',
+]);
+
+/** 从 `connection` 头的值里解析出它点名的附加逐跳头（逗号分隔的头名列表）。 */
+function connectionNamedHeaders(connectionValue) {
+  return new Set(
+    String(connectionValue ?? '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
+/**
  * 把浏览器可见的权威改写成 loopback 权威。
  * 除 Host/Origin 外，还必须规范化 Referer 与 Sec-Fetch-Site：DSH 宿主的特权方法
  * 栅栏（settings.describe/credentials.* 等 PRIVILEGED_METHODS）会拒绝
  * sec-fetch-site === 'cross-site'，并校验 Origin 与 Host 匹配；远程访问的这两个头
  * 若不改写，设置/凭据平面会在宿主侧被 403（issue #58 的另一半）。
  * 统一小写化键名，避免 Node 原样转发时大小写键并存导致重复头。
+ * 逐跳头（含 connection 点名的）一律剥离——这是代理语义的一部分，不是优化。
+ * WS 握手路径必须传 keepUpgrade: true：connection/upgrade 是握手语义本身，
+ * 剥掉上游就不会触发 upgrade 事件。
  */
-function loopbackAuthority(headers, upstream) {
+function loopbackAuthority(headers, upstream, { keepUpgrade = false } = {}) {
   const authority = `${upstream.host}:${upstream.port}`;
   const out = {};
+  // connection 点名的头也是逐跳的（RFC 7230 §6.1），先解析再过滤
+  const named = connectionNamedHeaders(headers.connection ?? headers.Connection);
   for (const [k, v] of Object.entries(headers)) {
     const lk = k.toLowerCase();
     if (lk === 'host' || lk === 'origin' || lk === 'referer' || lk === 'sec-fetch-site') continue;
+    if (keepUpgrade && (lk === 'connection' || lk === 'upgrade')) { out[lk] = v; continue; }
+    if (HOP_BY_HOP_HEADERS.has(lk) || named.has(lk)) continue;
     out[lk] = v;
   }
   out.host = authority;
@@ -603,35 +664,65 @@ export function stripDesktopMarkers(reqUrl) {
  * 重启都会换端口。只判断 `includes('dsh-auth-')` 会把「上一次端口遗留的旧 cookie」
  * 也当成已登录，于是不补 launch token → 上游 401 → 客户端反复重连。
  *
- * 这里不猜上游的哈希算法（本仓库拿不到 `@deepseek-ai/dsh-client-connection`，
- * 猜错会让每次请求都补 token → 303 死循环，比原问题更糟）。改为从上游实际下发的
- * `Set-Cookie: dsh-auth-xxx=...` 里**学到**确切名字再精确比对；启动后第一次握手
- * 之前还没学到任何名字，此时完全退回旧的前缀判断，行为零变化。
+ * 名字有两处来源，两边取并集一起判断：
+ *   1. 从上游实际下发的 `Set-Cookie: dsh-auth-xxx=...` 里**学到**确切名字；
+ *   2. 按上游视角的 authority（host:port）**算**出名字（见 `dshAuthCookieName`）。
+ *      上游用的算法是 `dsh-auth-` + sha256(authority) 的 base64url 编码，
+ *      代理把 Host 改写成 `upstream.host:upstream.port`，所以算出来的名字与上游一致。
+ *      算的名字一旦与上游算法不符就作废，退回「学到」的那份，两边互不干扰。
+ *
+ * **关键（issue #185 重启死锁修复）**：还没学到任何名字时**不**退回前缀判断。
+ * 旧实现 `size===0 → return true` 会把「上一次端口遗留的 stale cookie」当成已登录，
+ * 于是不补 launch token → 上游对根路径返回「连接到此 Host」登录页（200，非 401）
+ * → 没有 Set-Cookie 供学习、没有 401 触发 303 重做握手 → 手机永远卡在登录页。
+ * 改为 `return false`：上游尚未被学到名字前，根路径一律走一次握手注入 token，
+ * 上游回 303 + Set-Cookie，代理借此学到当前 cookie 名，之后切回精确比对。
+ * 代价仅是重启后首次访问多一次无害的 303 握手；无法保存 cookie 的客户端
+ * 由握手计数器（issue #91）兜底成 503 提示页，不会死循环。
  *
  * @param {string | undefined} cookieHeader - 请求 Cookie 头。
  * @param {Set<string> | null | undefined} knownAuthNames - 已观察到的当前上游 cookie 名。
+ * @param {string} expectedAuthName - 按 authority 算出的上游 cookie 名（可为空）。
  * @returns {boolean}
  */
-export function hasUsableAuthCookie(cookieHeader, knownAuthNames) {
+export function hasUsableAuthCookie(cookieHeader, knownAuthNames, expectedAuthName = '') {
   const raw = String(cookieHeader ?? '');
   if (!raw.includes(DSH_AUTH_COOKIE)) return false;
-  if (!knownAuthNames || knownAuthNames.size === 0) return true;
+  const candidates = new Set();
+  for (const name of knownAuthNames ?? []) candidates.add(name);
+  if (expectedAuthName) candidates.add(expectedAuthName);
+  if (candidates.size === 0) return false;
   for (const segment of raw.split(';')) {
     const at = segment.indexOf('=');
     if (at === -1) continue;
-    if (knownAuthNames.has(segment.slice(0, at).trim())) return true;
+    if (candidates.has(segment.slice(0, at).trim())) return true;
   }
   return false;
 }
 
-export function upstreamPathWithLaunchToken(reqUrl, method, cookieHeader, launchToken, knownAuthNames = null) {
+/**
+ * 按 authority 算出上游会话 cookie 的名字（issue #239）。
+ *
+ * 上游把会话 cookie 命名为 `dsh-auth-<sha256(authority) 的 base64url 编码>`，
+ * authority 是上游视角下的 host:port（http 下带端口）。代理转发时把 Host 改写成
+ * `upstream.host:upstream.port`，所以上游算出来的 authority 与这里一致。
+ *
+ * 这个名字只是「候选」：上游算法一旦变化，算出的名字对不上真正的 cookie，
+ * 此时以从上游 `Set-Cookie` 学到的名字为准，两者取并集判断。
+ */
+export function dshAuthCookieName(authority) {
+  const digest = createHash('sha256').update(String(authority ?? '')).digest();
+  return `${DSH_AUTH_COOKIE}${Buffer.from(digest).toString('base64url')}`;
+}
+
+export function upstreamPathWithLaunchToken(reqUrl, method, cookieHeader, launchToken, knownAuthNames = null, expectedAuthName = '') {
   if (method !== 'GET') return reqUrl;
   let u;
   try { u = new URL(reqUrl ?? '/', 'http://dsh.invalid'); } catch { return reqUrl; }
   if (u.pathname !== '/') return reqUrl;
   // 登录成功后跳回的 `/?dsh-pocket-auth=1`：强制重做一次握手（旧 cookie 可能已过期/被撤销）
   const force = u.searchParams.has('dsh-pocket-auth');
-  if (!force && hasUsableAuthCookie(cookieHeader, knownAuthNames)) return reqUrl;
+  if (!force && hasUsableAuthCookie(cookieHeader, knownAuthNames, expectedAuthName)) return reqUrl;
   if (!launchToken) return reqUrl;
   u.searchParams.set('token', launchToken);
   return `${u.pathname}${u.search}`;
@@ -732,52 +823,50 @@ a{color:#4f6ef7}
 </div></body></html>`;
 }
 
-// ---------- WebSocket 心跳注入（PR #41，issue #29） ----------
-// DSH 客户端与宿主的 WebSocket downlink 都不发 ping/pong（客户端只读流、
-// 宿主只推帧），空闲连接会被路由器 NAT 空闲超时或手机系统省电机制**静默**
-// 丢弃：没有 FIN/RST，浏览器收不到 close 事件，dsh-client-connection 也就
-// 永远不会重连——手机页面看起来还开着，实则实时通道已死（消息不同步、
-// 点击会话卡在加载）。
+// ---------- WebSocket 静默断链检测（PR #41，issue #29、#221、#238） ----------
+// 手机切会话 / 切前后台时，几十秒没有应用层流量是正常的；这期间连接可能被
+// 路由器 NAT 空闲超时或手机系统省电机制**静默**丢弃（没有 FIN/RST），浏览器
+// 收不到 close，dsh-client-connection 也就不会重连——页面看起来还开着，实时
+// 通道已死（消息不同步、点击会话卡在加载）。
 //
-// 代理在每个透传的 WS 连接上定期向浏览器侧发送协议层 Ping（0x89 0x00，
-// server→client 不掩码）：
-//   - 浏览器网络栈按 RFC 6455 自动回 Pong（不经过任何 JS），一来一回让
-//     双向都有流量，NAT/防火墙空闲超时不再触发；
-//   - 连续 missLimit 个周期没有任何入站字节（浏览器已死或链路被静默丢弃）
-//     → 主动 destroy 连接：浏览器拿到 close 后 dsh-client-connection 会
-//     按指数退避自动重连，实时通道随即恢复。默认 8 个周期（4 分钟）——
-//     手机切会话 / 切前后台时几十秒没有应用流量是正常的，旧值 2（60 秒）
-//     会把健康空闲连接误判成死链（issue #221）。
-// 只 Ping 浏览器侧：上游是本机 loopback，不会过期；浏览器回的 Pong 原样
-// 透传给上游 ws 服务（未请求的 Pong 对 ws 库无害，只触发无害的 pong 事件）。
-const WS_PING_FRAME = Buffer.from([0x89, 0x00]); // FIN + opcode 9、长度 0、不掩码
+// 历史实现（issue #238）会定期向浏览器侧透传 socket 写协议层 Ping（0x89 0x00）。
+// 但透传 socket 是**字节流**，没有帧边界：上游一个大帧（会话历史 / 工作区列表，
+// 几十 KB~MB 中文 JSON）会被 TCP 切成多段；定时器一旦落在两段之间，Ping 的 2
+// 个字节就被写进未传完的帧载荷，浏览器报
+// "Could not decode a text frame as UTF-8"（1007）并断开重连，手机端表现为页面
+// 周期性刷新、跳回会话最新消息。
+//
+// 现在代理**不再向透传字节流写任何东西**，只做被动观测：
+//   - 保活交给 DSH 宿主：RemoteStreamMuxServer 每 2s 向浏览器发 Ping，浏览器的
+//     Pong 经代理回到上游，双向流量天然存在，NAT 映射不会空闲过期；
+//   - 代理只统计浏览器侧 socket 的入站字节（Pong / 应用消息）：连续 missLimit
+//     个周期零入站才判定链路已静默断开并 destroy，触发浏览器重连。默认 8 个
+//     周期（4 分钟），避免把手机切后台 / 切会话的正常空闲误判成死链（#221）；
+//   - 另开 TCP keepalive 兜底，宿主心跳万一缺席时也能减缓 NAT 回收。
+// 不解析 WS 帧、不重编码、不插帧——透传层保持字节级透明。
 
 /**
- * 在透传的浏览器侧 socket 上挂载心跳：定期 Ping 保活 + 静默断链检测。
- * 任一路由方向只要有字节流动（Pong 响应）就把静默计数归零；连续 missLimit
- * 个周期零入站流量则判定链路已死，销毁 socket 触发浏览器端重连。
+ * 在透传的浏览器侧 socket 上挂载静默断链检测（纯被动，不写任何帧）。
+ * 入站字节（Pong / 应用消息）把静默计数归零；连续 missLimit 个周期零入站
+ * 则判定链路已死，销毁 socket 触发浏览器端重连。
  * @param {import('node:net').Socket} socket 浏览器侧的透传 socket
- * @param {{intervalMs?:number, missLimit?:number}} [opts] 心跳周期与容忍的静默周期数；
- *   missLimit <= 0 表示只保活、永不主动断链
+ * @param {{intervalMs?:number, missLimit?:number}} [opts] 检测周期与容忍的静默周期数；
+ *   missLimit <= 0 表示永不主动断链
  * @remarks 导出仅为可测试性（test/heartbeat.test.js 用假 socket + mock 定时器跑真实行为）
  */
 export function attachWebSocketHeartbeat(socket, { intervalMs = 30_000, missLimit = 8 } = {}) {
+  // TCP 层保活兜底：只发 TCP keepalive 探测，不向应用层字节流追加任何数据
+  try { socket.setKeepAlive?.(true, 30_000); } catch { /* 忽略 */ }
   let misses = 0;
   let stopped = false;
   const onInbound = () => { misses = 0; };
   const timer = setInterval(() => {
     if (stopped) return;
-    // issue #221：先发 Ping 再计数。旧实现在本轮探测发出前就按「上一轮没回」
-    // 自增，计数与「是否真的探测过」脱钩；且默认 2 个周期（60s）就把手机切
-    // 会话 / 切前后台造成的正常空闲判成死链，用户看到反复「重新连接中」。
-    if (!socket.destroyed) {
-      try { socket.write(WS_PING_FRAME); } catch { /* 忽略 */ }
-    }
-    // 只保活、永不主动断的逃生阀（长空闲场景）
+    // 只观测、永不主动断的逃生阀（长空闲场景）
     if (missLimit <= 0) return;
     misses += 1;
     if (misses >= missLimit) {
-      // 连续多个周期没有任何入站流量（连 Pong 都没有）→ 静默断链，断开让客户端重连
+      // 连续多个周期没有任何入站流量 → 静默断链，断开让客户端重连
       socket.destroy();
       return;
     }
@@ -808,7 +897,7 @@ export function attachWebSocketHeartbeat(socket, { intervalMs = 30_000, missLimi
  *   - getAltTokens?(host) → 替代令牌列表（可选），校验时与主 PIN 任一命中即放行
  *   - getCredentialKind?(host) → 'persistent'|'ephemeral'，控制密码管理器提示（默认 ephemeral）
  * @param {object|false} [opts.rateLimit] 登录速率限制参数覆盖（issue #40；测试用短窗口）
- * @param {object|false} [opts.heartbeat] WebSocket 心跳注入（PR #41）：{ intervalMs, missLimit }；false 关闭（默认开：30s/容忍 8 个静默周期＝4 分钟，missLimit<=0 只保活不断链）
+ * @param {object|false} [opts.heartbeat] WebSocket 静默断链检测（PR #41）：{ intervalMs, missLimit }；false 关闭（默认开：30s/容忍 8 个静默周期＝4 分钟，missLimit<=0 只观测不断链）
  * @param {() => boolean} [opts.lanAccessEnabled] 局域网访问是否开启（默认开启）。关闭时拦截经局域网 Host 的请求（公网/loopback 不受影响）。
  * @returns {Promise<{server:import('node:http').Server, close:()=>Promise<void>}>}
  */
@@ -820,10 +909,15 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
   );
   // issue #185：记录上游实际下发的 dsh-auth-<hash> cookie 名。上游 authority 含端口，
   // 桌面版重启会换名字；学到名字后才能把「旧端口遗留的 cookie」和当前会话区分开。
-  // 没学到之前 hasUsableAuthCookie 退回前缀判断，行为与旧版完全一致。
+  // 没学到任何名字时不做前缀退回（issue #185 重启死锁修复：一律走一次 token 握手），
   // 集合只保留「当前」一个名字：上游一换名就清掉旧的（见下面 Set-Cookie 学习处），
   // 否则累积多个名字会让旧 stale cookie 重新被当成当前会话，修复在重启场景退化。
   const knownAuthNames = new Set();
+  // issue #239：按上游视角的 authority 算出当前会话 cookie 名，作为「学到之前」的候选。
+  // 有了它，桌面端重启换端口之后，手机端不用先走一次失败握手就能被认出来。
+  // let：上游实际下发的名字与计算名不一致 = 上游算法变了/我们的 authority 视角错了，
+  // 此时计算名不可信，作废掉只信学到的（见下面 Set-Cookie 学习处）。
+  let expectedAuthName = dshAuthCookieName(`${upstream.host}:${upstream.port}`);
   const server = createServer((req, res) => {
     // 策略判定一律用 policyHost（issue #90）：Host 头可伪造，用不可伪造的 TCP 源地址
     // 给它设下限。转发给上游的 Host 由 loopbackAuthority 单独改写，不受这里影响。
@@ -857,6 +951,20 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
       const credentialKind = auth.getCredentialKind?.(host) === 'persistent' ? 'persistent' : 'ephemeral';
       const sessionKey = auth.sessionKey ?? null;
       const acceptedTokens = token ? [token, ...altTokens] : [];
+      // fail closed（issue #242-3）：受保护 Host 却拿不到 token（公网入口未设密码、
+      // provider 异常等）时，绝不能静默跳过整块认证。此前 `protectedHost && token`
+      // 的组合会把这种情况直接放行且无日志。改为一律拒绝并告警。
+      if (protectedHost && !token) {
+        log?.('dsh-pocket: protected host has no access token configured — rejecting | 受保护入口缺少访问密码，请求已拒绝（请检查密码配置）');
+        if (isHtmlRequest(req)) {
+          res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(`<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>DSH Pocket</title></head><body style="font-family:sans-serif;text-align:center;padding-top:20vh"><p>访问密码配置缺失，已拒绝访问。<br>Access password is not configured — request rejected.</p></body></html>`);
+        } else {
+          res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          res.end('{"error":"auth-misconfigured"}');
+        }
+        return;
+      }
       if (protectedHost && token) {
         const ip = clientIp(req);
         // 登录提交：速率限制（issue #40）→ 校验密码 → 种持久 HttpOnly cookie（30 天，绑定进程会话密钥）→ 回首页
@@ -872,7 +980,15 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
             return;
           }
           let body = '';
-          req.on('data', (c) => { body += c; if (body.length > 1024) req.destroy(); });
+          req.on('data', (c) => {
+            body += c;
+            if (body.length > 1024) {
+              // 超限不只是掐连接：回 413 让客户端明确知道原因（原先静默 destroy）
+              res.writeHead(413, { 'content-type': 'text/plain; charset=utf-8', 'connection': 'close' });
+              res.end('payload too large | 登录表单过大');
+              req.destroy();
+            }
+          });
           req.on('end', () => {
             // 请求体读取期间其他并发请求可能已触发锁定，比较密码前必须再次检查。
             // 否则攻击者可预先挂起大量 POST，再同时结束请求体，批量穿透限速。
@@ -977,7 +1093,7 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
       handshake.clear(handshakeIp);
       cleanPath = stripQueryParam(cleanPath, HANDSHAKE_RETRY_PARAM);
     }
-    const upstreamPath = upstreamPathWithLaunchToken(cleanPath, req.method, req.headers.cookie, launchTok, knownAuthNames);
+    const upstreamPath = upstreamPathWithLaunchToken(cleanPath, req.method, req.headers.cookie, launchTok, knownAuthNames, expectedAuthName);
     const didInjectToken = upstreamPath !== cleanPath;
     if (didInjectToken && handshake.exhausted(handshakeIp)) {
       res.writeHead(503, {
@@ -994,7 +1110,10 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
     }
     const triesExistingSession = !didInjectToken && req.method === 'GET' && /^\/(?:\?|$)/.test(cleanPath)
       && String(req.headers.cookie ?? '').includes(DSH_AUTH_COOKIE);
-    const proxyReq = httpRequest(
+    // 构造/写入阶段的同步异常（如残余的畸形头）不能炸掉整个进程：fail 502 并释放连接
+    let proxyReq;
+    try {
+      proxyReq = httpRequest(
       { host: upstream.host, port: upstream.port, method: req.method, path: upstreamPath, headers, agent: false },
       (proxyRes) => {
         log?.(`${req.method} ${req.url} -> ${proxyRes.statusCode}`);
@@ -1012,6 +1131,10 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
             if (!knownAuthNames.has(name)) {
               knownAuthNames.clear();
               knownAuthNames.add(name);
+              // 学到的名字与计算名不一致 → 上游算法/authority 视角有出入，
+              // 计算名整体作废（只保留学到的名字参与判断），避免按旧算法
+              // 算出的名字把 stale cookie 误判成当前会话。
+              if (expectedAuthName && name !== expectedAuthName) expectedAuthName = '';
             }
           }
         }
@@ -1024,8 +1147,14 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
           const wantsHtml = String(req.headers.accept ?? '').includes('text/html')
             || String(req.headers['sec-fetch-dest'] ?? '') === 'document';
           if (proxyRes.statusCode === 401 && launchTok && wantsHtml) {
-            const retry = new URL(cleanPath, 'http://dsh.invalid');
-            if (!retry.searchParams.has('dsh-pocket-auth')) {
+            // 畸形 cleanPath 不再把响应改写流程炸掉：按无参数处理
+            let retry;
+            try {
+              retry = new URL(cleanPath, 'http://dsh.invalid');
+            } catch {
+              retry = null;
+            }
+            if (retry && !retry.searchParams.has('dsh-pocket-auth')) {
               retry.searchParams.set('dsh-pocket-auth', '1');
               proxyRes.resume();
               res.writeHead(303, { location: retry.pathname + retry.search, 'cache-control': 'no-store' });
@@ -1063,6 +1192,9 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
           let gateOverflow = false;
           const passRaw403 = () => {
             if (res.headersSent) return;
+            // 缓存块 + 后续流 = 完整响应体，与上游声明的 content-length 自洽，
+            // 保留原头透传（issue #242-4：此前清空 gateChunks 会截断响应体，
+            // 客户端等不满声明长度挂到超时）。
             res.writeHead(403, { ...proxyRes.headers });
             if (gateChunks.length) res.write(Buffer.concat(gateChunks));
             proxyRes.pipe(res);
@@ -1070,8 +1202,13 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
           proxyRes.on('data', (c) => {
             if (gateOverflow) return;
             gateChunks.push(c);
-            if (Buffer.concat(gateChunks).length > 65536) { gateOverflow = true; gateChunks.length = 0; passRaw403(); }
+            if (Buffer.concat(gateChunks).length > 65536) { gateOverflow = true; passRaw403(); }
           });
+          // 上游中途断开/客户端取消：end 不会触发，必须显式收尾，否则响应悬挂
+          // 或缓存继续增长（与通用分支的清理语义一致）。
+          proxyRes.on('aborted', () => res.destroy());
+          proxyRes.on('close', () => { if (!res.writableEnded) res.destroy(); });
+          res.on('close', () => proxyRes.destroy());
           proxyRes.on('end', () => {
             if (gateOverflow || res.headersSent) return;
             const body = Buffer.concat(gateChunks).toString('utf8').trim();
@@ -1094,6 +1231,9 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
         // 注入后修正 Content-Length
         if (injectHtml && contentType.includes('text/html') && !isCompressed(proxyRes.headers)) {
           const chunks = [];
+          // 上游中途断开：end 不会触发，响应悬挂 → 显式销毁客户端连接
+          proxyRes.on('aborted', () => res.destroy());
+          res.on('close', () => proxyRes.destroy());
           proxyRes.on('data', (c) => chunks.push(c));
           proxyRes.on('end', () => {
             let html = Buffer.concat(chunks).toString('utf8');
@@ -1163,12 +1303,22 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
       },
     );
     proxyReq.on('error', (err) => {
-      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end(`dsh-pocket: 无法连接上游 dsh web（${upstream.host}:${upstream.port}）——先启动 dsh web | ${err.message}`);
+      if (!res.headersSent) {
+        res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end(`dsh-pocket: 无法连接上游 dsh web（${upstream.host}:${upstream.port}）——先启动 dsh web | ${err.message}`);
+      } else {
+        // 头已发出：直接掐断连接，不要把错误文本追加进已开始的数据流
+        res.destroy();
+      }
     });
     req.pipe(proxyReq);
+    } catch (err) {
+      // httpRequest 构造或 pipe→end 时的同步异常（如畸形头触发 ERR_HTTP_TRAILER_INVALID）
+      // 不能炸掉进程：fail 502 并释放连接（issue #242 评审复现过崩溃）。
+      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(`dsh-pocket: 上游请求构造失败 | ${err?.message ?? err}`);
+    }
   });
-
   // WebSocket upgrade（DSH 的 /api/events.mux + events.host 流式通道）原样透传
   server.on('upgrade', (req, socket, head) => {
     // 与 HTTP 侧同一套判定（issue #90）：否则伪造 Host 的 WS 握手仍可绕过局域网开关
@@ -1182,7 +1332,18 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
     }
     // WebSocket 同样校验（防止绕过 HTTP 认证从 WS 进入；含临时 PIN，issue #69）
     if (auth) {
-      const token = isProtectedHost(host, auth.isProtected) ? (auth.getToken?.(host) ?? null) : null;
+      const wsProtected = isProtectedHost(host, auth.isProtected);
+      const token = wsProtected ? (auth.getToken?.(host) ?? null) : null;
+      // fail closed（issue #242-3，与 HTTP 侧同语义）：受保护 Host 拿不到 token 时
+      // 拒绝握手，绝不静默放行。
+      if (wsProtected && !token) {
+        log?.('dsh-pocket: protected host has no access token configured — rejecting WS upgrade | 受保护入口缺少访问密码，WS 握手已拒绝');
+        // 带 auth-misconfigured 标记（与 HTTP 侧 503 JSON 一致），便于排障时区分
+        // 「配置坏了」和「密码不对」。
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nX-Dsh-Pocket-Auth: auth-misconfigured\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       const altTokens = token && typeof auth.getAltTokens === 'function' ? (auth.getAltTokens(host) ?? []) : [];
       const acceptedTokens = token ? [token, ...altTokens] : [];
       // WS 握手上的 ?token= 与 HTTP 侧同权（issue #90）：不并入限速的话，攻击者
@@ -1209,11 +1370,17 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
       }
       if (token && wsAuth.ok && wsGuess) limiter?.clear(wsIp);
     }
-    const headers = loopbackAuthority({ ...req.headers }, upstream);
-    const proxyReq = httpRequest({
-      // 同样清掉历史遗留的 dsh-desktop-* 参数（issue #75）
-      host: upstream.host, port: upstream.port, method: req.method, path: stripDesktopMarkers(req.url), headers, agent: false,
-    });
+    const headers = loopbackAuthority({ ...req.headers }, upstream, { keepUpgrade: true });
+    let proxyReq;
+    try {
+      proxyReq = httpRequest({
+        // 同样清掉历史遗留的 dsh-desktop-* 参数（issue #75）
+        host: upstream.host, port: upstream.port, method: req.method, path: stripDesktopMarkers(req.url), headers, agent: false,
+      });
+    } catch {
+      socket.destroy();
+      return;
+    }
     proxyReq.on('upgrade', (proxyRes, proxySocket, proxyHead) => {
       socket.write('HTTP/1.1 101 Switching Protocols\r\n');
       // 原样回传上游的 upgrade 头（Sec-WebSocket-Accept 等）
@@ -1229,7 +1396,7 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
       // 监听 → teardown destroy（RST 强制关闭双方）。
       socket.pipe(proxySocket, { end: false });
       proxySocket.pipe(socket, { end: false });
-      // 心跳注入（PR #41）：保活 + 静默断链检测（见 attachWebSocketHeartbeat）
+      // 静默断链检测（PR #41 / #238）：纯被动，绝不向透传字节流写帧（见 attachWebSocketHeartbeat）
       if (heartbeat !== false) attachWebSocketHeartbeat(socket, heartbeat ?? {});
       // 任一端断开都要清理另一端（避免上游残留僵尸连接占用 dsh 连接槽）。
       // 上游侧必须 resetAndDestroy（发 RST）：destroy() 只发干净 FIN，而上游
@@ -1269,8 +1436,13 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
     // node 把它放在 upgrade 事件的 head 里。必须先于 end() 写入 proxyReq，
     // 让上游在 upgrade 事件里就拿到它（与直连行为一致）；等 101 之后再写
     // 会变成迟到的 socket 数据，DSH 的 mux 协议可能错过这个窗口。
-    if (head?.length) proxyReq.write(head);
-    proxyReq.end();
+    try {
+      if (head?.length) proxyReq.write(head);
+      proxyReq.end();
+    } catch {
+      socket.destroy();
+      return;
+    }
     socket.on('error', () => socket.destroy());
   });
 

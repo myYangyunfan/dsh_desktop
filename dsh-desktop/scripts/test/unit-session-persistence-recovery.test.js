@@ -70,7 +70,9 @@ async function loadFullStackKernel(t) {
   const file = path.join(path.dirname(TARGET),
     'index.recovery-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.mjs');
   // 末尾追加具名 export，让用例能拿到不再导出的持久化类（只作用于这份临时副本）。
-  fs.writeFileSync(file, src + '\nexport { JsonlSessionPersistence };\n');
+  // 0.3.0-rc.2 起上游已重新导出该类，已有 export 时不得重复追加（Duplicate export）。
+  const alreadyExported = /export\s*\{[^}]*\bJsonlSessionPersistence\b[^}]*\}/.test(src);
+  fs.writeFileSync(file, alreadyExported ? src : src + '\nexport { JsonlSessionPersistence };\n');
   t.after(() => fs.rmSync(file, { force: true }));
   return import(pathToFileURL(file).href);
 }

@@ -1,10 +1,17 @@
+import { resolve as resolveEsm } from "import-meta-resolve";
 import { mkdir, readFile, stat } from "node:fs/promises";
-import { realpathSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import { writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { join } from "node:path";
+import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { allMcpEntries, entriesForName, MCP_NAME, toolInventory } from "./mcp-registry.js";
-import { readWorkspaceConfig, toMcpClientConfig, writeWorkspaceConfig, WORKSPACE_CONFIG_REL } from "./workspace-config.js";
+import { toolCatalogFor } from "./tool-catalog.js";
+import { hostMcpServerNames } from "./host-mcp-servers.js";
+import { connectionStatusOf, createHostedConnection, phaseCodeOf } from "./mcp-connection-host.js";
+import { mountMcpClientFiber } from "./mcp-connection-fiber.js";
+import { readWorkspaceConfig, readWorkspaceConfigSource, toMcpClientConfig, workspaceConfigVersion, writeWorkspaceConfig, WORKSPACE_CONFIG_REL } from "./workspace-config.js";
 import { HostState } from "./host-state.js";
+import { rootContextOf } from "./host-context.js";
+import { canonicalWorkspacePath, readWorkspaceRegistry, registeredWorkspacePaths } from "./workspace-registry.js";
+
 
 // ---------- workspace 项目层运行时 ----------
 // 项目配置的读写状态，以及 agent setup 时把项目 MCP 挂到 agent scope 的装饰器。
@@ -15,7 +22,7 @@ import { HostState } from "./host-state.js";
 //     （官方 mcp-client 的 serverName 注册表用的也是 `WeakMap keyed by ctx.root`）。
 //   属于某个项目目录的状态       → 以 canonical wsPath 为键（文件路径本就全进程唯一）。
 function appRoot(ctx) {
-	const root = (ctx && typeof ctx === "object" && ctx.root) || ctx;
+	const root = rootContextOf(ctx);
 	if (!root || typeof root !== "object") throw new TypeError("mcp-manager: 需要一个 cordis context 才能定位 app root");
 	return root;
 }
@@ -65,7 +72,7 @@ function workspaceWriteStamp(wsPath) { return workspaceWriteState.get(wsPath)?.s
 // 它的 owner 机制已经存在且是两层的：会话销毁走 agentCtx.effect 的 disposer 删自己那条，
 // 插件卸载由 cleanup() 按 state.root 过滤后逐条删。它是本模块里唯一"记录者与清除者都对"
 // 的旧表，搬进 HostState 只会把一个正确的机制拆成两半。
-const agentWorkspaceStates = new Map(); // agent -> { root, wsPath, restrictKey, restrictDisposer }；随 agent scope 清理
+const agentWorkspaceStates = new Map(); // agent -> { root, wsPath, restrict*, toolSearchRestrict*, toolSearchDenied*, ... }；随 agent scope 清理
 // 当前活着的挂载器代次（按 app root）：reconcile 与挂载用同一个令牌，于是「插件已卸载」在
 // 两处是同一个事实，而不是各写一套判定。
 // 项目 MCP 挂载失败（serverName 冲突/启动/连接失败）的可观测记录：Host 无法直接看到 agent 层
@@ -93,7 +100,6 @@ function warnDiagnosticOnce(ctx, key, message) {
 	ctx?.logger?.warn?.(message);
 }
 // cordis FiberState.ACTIVE 的代号：建连完成前读空集是正常中间态，不是故障信号。
-const FIBER_ACTIVE = 2;
 
 /**
  * 一个 loader 条目**真的在跑**吗（不是“配置里存在”）。
@@ -103,11 +109,33 @@ const FIBER_ACTIVE = 2;
  * 把死条目当成活的对手（真机教训：0.2.2-rc.2 的 `@deepseek-ai/dsh-web-app` 内置了
  * `@deepseek-ai/dsh-mcp-manager` 且启动失败，让位检测据此把入口完全让掉）。
  *
- * @param {{fiber?: {state?: number}}} entry loader 条目
- * @returns {boolean} 已激活（ACTIVE）才算在跑
+ * @param {{statusHandle?: object}} entry 共享连接条目
+ * @returns {boolean} 激活结束（connected / failed / closed）才算在跑
  */
 export function entryIsActive(entry) {
-	return entry?.fiber?.state === FIBER_ACTIVE;
+	// 0.3：连接的真相源是官方 Host 的状态句柄（`current()`），不再是"读我们自己那根 fiber 的状态"。
+	// `mcp-client` 的 apply 只在首次 connect + tools/list 结束（或落到终态失败）后完成，
+	// 所以"激活结束"= connected / failed / closed 三者之一。
+	const { state } = entryConnection(entry);
+	return state === "connected" || state === "failed" || state === "closed";
+}
+
+/** 一条共享连接的规范化状态（无句柄时给 unknown，不伪造 connecting）。 */
+function entryConnection(entry) {
+	return connectionStatusOf(entry?.statusHandle);
+}
+
+/**
+ * loader 条目的激活判定（fiber 状态代号 2 = ACTIVE）。
+ *
+ * 与 {@link entryIsActive} 是**两种东西**，不要互换：
+ *   · loader 条目由用户的 profile 配置挂载，条目上带 fiber（`entry.fiber.state`）；
+ *   · 共享连接条目由本插件在隔离作用域里创建，状态只从官方 Host 的句柄读。
+ * 把它们混成一个函数会让"让位检测"对连接条目判真/对 loader 条目判假（本轮就踩过：
+ * skills-host 的三条让位用例全部红）。
+ */
+export function loaderEntryActive(entry) {
+	return entry?.fiber?.state === 2;
 }
 
 // ---------- 项目 MCP 共享连接（每 (wsPath, serverName) 一份实例）----------
@@ -127,11 +155,10 @@ export function entryIsActive(entry) {
 //       子进程更早归还；这里等整条 teardown 比必要更保守，换取不依赖官方内部的释放顺序。）
 // 共享单连接对合规服务端无语义损失（依据见 README 的「共享连接模型」一节）；这里要解决的
 // 是纯插件层的命名/生命周期串行化问题。
-// ConnCell 状态机（互斥）：
+// ConnCell 始终记着对应的工作区、服务器与有效配置。三个状态互斥：
 //   { entry }        —— 就绪：refs 计数在 entry 上，acquire 直接复用
-//   { pending }      —— 建连中：所有并发 acquire 等待同一 promise，只建一条连接
-//   { disposing }    —— 释放中：teardown 完成前保留占位，acquire 等待后新建
-// ConnEntry: { key, scopeKey, scoped, fiber, refs, released, serverName, wsPath, configFingerprint }
+//   { pending }      —— 建连中：并发 acquire 共用，失去配置所有权即不能发布
+//   { disposing }    —— 释放中：teardown 完成前保留占位，acquire 等待后重建
 //
 // 引用所有权（本模块最关键的不变量）：一份引用由**一个 cordis effect** 唯一持有。
 // acquire 返回后立刻用 `agentCtx.effect()` 把「归还」登记给会话作用域，此后所有权完全在
@@ -170,7 +197,7 @@ async function loadScopeModule(ctx) {
 //   —— 字段集不会漏（无需手工维护一份清单，日后 mcp-client 加字段自动跟上）；
 //   —— 包含 `${VAR}` 求值后的结果，环境变量变了同样算“配置变了”。
 // 同一 (wsPath, serverName) 的连接由首个 acquire 的配置建立。配置变更**不**沿用旧连接：
-// 挂载路径与写盘对齐都会就地重载（见 retireStaleConnection / reconcileWorkspaceConnections），
+// 挂载与写盘共用 reconcileWorkspaceConnections，按有效配置原地重载，
 // 依据是宿主对配置条目的既有语义（mcp-client README：编辑条目就地重载连接、名字不变）。
 // `configStale` 因此只是瞬时状态（正常情况下恒为 false），留着是为了在重载失败/未及重载时
 // 仍能看出差异，而不是一条长期存在的提示。
@@ -190,30 +217,109 @@ function configFingerprintOf(server, wsPath) {
 // 创建一份共享连接（每个 (wsPath, serverName) 全 app 只执行一次，由 acquire 串行化）。
 // serverName 在 mcp-client apply 的 effect 里同步登记，因此这条路径不能并发执行。
 // clientConfig 由调用方传入：保证指纹与真正下发的配置是同一次求值的结果，不会发散。
-async function createSharedConnection(ctx, wsPath, server, clientConfig, configFingerprint) {
+// Resolve through the same Host module loader as import(). The native leg is
+// checked against the already loaded entry below: different conditional exports
+// must fail explicitly, never substitute the plugin's own dependency tree.
+async function resolveHostModule(ctx, name, parentUrl) {
+	const internal = ctx.loader.internal;
+	if (internal?.version === "v1") return (await internal.resolve(name, parentUrl, {})).url;
+	if (internal?.version === "v2") return internal.resolveSync(parentUrl, { specifier: name, attributes: {} }).url;
+	if (internal) throw new Error("toolbox: unsupported Host module loader identity API");
+	if (!parentUrl) throw new Error("toolbox: Host module identity requires a loader baseUrl");
+	return resolveEsm(name, parentUrl);
+}
+
+async function prepareConnectionContext(ctx, connectionCtx, scopeKey, scopeMod, mcpClient) {
+	const mismatch = (participant) => new Error(`toolbox: Host dsh-scope module identity mismatch (${participant})`);
+	if (typeof scopeMod.scopeOf !== "function" || scopeMod.scopeOf(connectionCtx) !== scopeKey) throw mismatch("scope creator");
+	const parentUrl = ctx.baseUrl ?? ctx.loader.context?.baseUrl;
+	const toolsName = "@deepseek-ai/dsh-tools";
+	const [mcpUrl, toolsUrl] = await Promise.all([
+		resolveHostModule(ctx, MCP_NAME, parentUrl), resolveHostModule(ctx, toolsName, parentUrl),
+	]);
+	const [resolvedMcp, resolvedTools] = await Promise.all([ctx.loader.import(mcpUrl), ctx.loader.import(toolsUrl)]);
+	// 0.3 起项目连接走官方 `McpClientHost`：**用它那份类**挂载（不再直接调 apply/Config）。
+	// 于是"身份不一致"的判据变成"宿主解析出的模块有没有提供 Host"，而不再是比较两个函数引用——
+	// 我们用的是宿主给的那个类，天然就是同一份模块实例。
+	// 0.2 没有这个类：退回该代自己的身份判据（同一份模块的 `apply`/`Config`），挂载走
+	// `ctx.plugin()` + `connectionStatusOf(fiber)`（见 mcp-connection-fiber.js）。
+	const HostClass = resolvedMcp.McpClientHost;
+	const usesHostClass = typeof HostClass === "function";
+	if (!usesHostClass && (resolvedMcp.apply !== mcpClient.apply || resolvedMcp.Config !== mcpClient.Config)) throw mismatch("MCP entry");
+	// Cordis traces methods with proxies; their prototype still carries the real
+	// constructor. Check the service actually provided, not a loader candidate.
+	const toolsConstructor = toolsServiceOf(ctx)?.constructor?.prototype?.constructor;
+	if (toolsConstructor !== resolvedTools.default) throw mismatch("Tools provider");
+	const peerUrls = await Promise.all([mcpUrl, toolsUrl].map(url => resolveHostModule(ctx, "@deepseek-ai/dsh-scope", url)));
+	const peers = await Promise.all(peerUrls.map(url => ctx.loader.import(url)));
+	const [mcpScope, toolsScope] = peers;
+	if (typeof toolsScope.scopeOf !== "function" || toolsScope.scopeOf(connectionCtx) !== scopeKey) throw mismatch("Tools peer");
+	if (typeof mcpScope.scopeOf !== "function") throw mismatch("MCP peer");
+	// A second MCP peer can own a real child scope without replacing the app
+	// root. Its context inherits the Tools tag and adds the MCP tag for the same
+	// key; Cordis makes outer disposal await this child and its MCP connection.
+	const preparedCtx = mcpScope.scopeOf(connectionCtx) === scopeKey ? connectionCtx : mcpScope.createScope(connectionCtx, scopeKey).ctx;
+	if (mcpScope.scopeOf(preparedCtx) !== scopeKey || toolsScope.scopeOf(preparedCtx) !== scopeKey) throw mismatch("nested scope");
+	return { context: preparedCtx, HostClass: usesHostClass ? HostClass : undefined, clientModule: usesHostClass ? undefined : resolvedMcp };
+}
+
+async function createSharedConnection(ctx, cell, server, clientConfig, isCurrent) {
 	const [scopeMod, mcpClient] = await Promise.all([loadScopeModule(ctx), ctx.loader.import(MCP_NAME)]);
+	const { key, wsPath, configFingerprint } = cell;
+	if (!isCurrent() || sharedConnBucket(ctx).get(key) !== cell) return undefined;
 	const scopeKey = { dshMcpProjectConn: true, wsPath, serverName: server.name };
 	const scoped = scopeMod.createScope(ctx, scopeKey);
-	// 官方判 serverName 唯一性用的键是 `scopeOf(ctx) ?? ctx.root`（mcp-client 的 serverName effect）。
-	// 作用域标签是**模块内的 Symbol**：依赖树里 @deepseek-ai/dsh-scope 一旦有两份实例（宿主一份、
-	// 插件一份），标签就互不相认，owner 退化成整个 app 的 root —— serverName 于是成了全进程唯一，
-	// 两个项目的同名条目必然互相占用：第一个项目照常，第二个项目整批起不来。那是**功能不可用**，
-	// 不是配置写错，不能只靠一句提示让用户接受。
-	// 因此在隔离作用域之外，再把这条**回退键**做成这条连接独有的：`scopeOf(ctx)` 认得出来时它
-	// 根本不会被读到（`??` 短路，行为与修复前逐字一致），认不出来时官方拿到的仍是一个只属于本
-	// 连接的 owner，"一条连接一份名字"这条语义在两种安装下都成立。
-	// 取值用连接自己的作用域 ctx（不是凭空造的对象）：那是个真 context，任何顺着 root 读服务的
-	// 代码照样解得开。安全性核对：`ctx.root` 在 mcp-client 里只有这一处用途（registerServerContext
-	// 走 ctx.inject，不读 root），cordis 的服务解析走 fiber 链与 isolate 映射（不读访问方 ctx 的
-	// root），而本插件自己的 appRoot() 只用插件自己的 ctx 分桶，从不拿连接 ctx 去分桶。
-	const connectionCtx = scoped.ctx.extend({ root: scoped.ctx });
-	// 挂在隔离作用域上：serverName 只登记一次；工具注册进该作用域层（不进全局，不进任何会话）。
-	const fiber = connectionCtx.plugin({ apply: mcpClient.apply, inject: mcpClient.inject, name: mcpClient.name, Config: mcpClient.Config }, clientConfig);
+	let connectionCtx = scoped.ctx;
+	let hosted;
+	try {
+		const prepared = await prepareConnectionContext(ctx, connectionCtx, scopeKey, scopeMod, mcpClient);
+		connectionCtx = prepared.context;
+		// Identity resolution awaits imports: a removal/unload can overtake it.
+		if (!isCurrent() || sharedConnBucket(ctx).get(key) !== cell) {
+			await scoped.dispose();
+			return undefined;
+		}
+		// 官方 Host 在**隔离过 `mcpClientHost` 的上下文**上挂载：服务名固定，不隔离就撞
+		// （W0 E3 实测）。作用域仍是唯一的工具隔离单位，工具按该上下文的 scope key 注册。
+		// 0.2 没有 Host 类：走该代公开的 `ctx.plugin()` + `connectionStatusOf(fiber)`。
+		hosted = prepared.HostClass !== undefined
+			? createHostedConnection({
+				connectionCtx,
+				clientConfig,
+				serverName: server.name,
+				wsPath,
+				HostClass: prepared.HostClass,
+			})
+			: mountMcpClientFiber({
+				connectionCtx,
+				clientModule: prepared.clientModule,
+				clientConfig,
+				serverName: server.name,
+				wsPath,
+			});
+	} catch (error) {
+		await scoped.dispose();
+		throw error;
+	}
 	// idleTimeoutMs 是插件自己的生命周期策略（不下发给 mcp-client —— 那是未知字段），
 	// 随建连时的配置固定下来，与 configFingerprint 同源。defer（ToolSearch 延迟开关）同理，
 	// 且**故意不进 clientConfig**：它不是 mcp-client 字段，进指纹会让"改个延迟开关"触发
-	// 一次重连。它是活值——每次挂载按当前配置刷新（见 mountProjectMcpForAgent）。
-	return { key: connKeyOf(wsPath, server.name), scopeKey, scoped, fiber, refs: 0, serverName: server.name, wsPath, configFingerprint, defer: server.defer === true, idleTimeoutMs: server.idleTimeoutMs, idleTimer: undefined, createdAt: Date.now(), hadTools: false };
+	// 一次重连。它是活值——每次对齐按当前配置刷新。
+	// 建 scope 与发布 entry 在同一同步阶段：删除能看到 pending（还未建）或可销毁的 entry。
+	const entry = { key, scopeKey, scoped, hosted, statusHandle: undefined, refs: 0, serverName: server.name, wsPath, configFingerprint, defer: server.defer === true, idleTimeoutMs: cell.idleTimeoutMs, idleTimer: undefined, createdAt: Date.now(), hadTools: false };
+	cell.entry = entry;
+	cell.pending = undefined;
+	// 一个连接只观察一次官方启动结果，不让被替换的旧 fiber 清除新版的诊断。
+	entry.ready = hosted.ready.then(
+		(handle) => { entry.statusHandle = handle; if (!entry.released) clearWorkspaceMountError(wsPath, server.name); },
+		(error) => {
+			if (entry.released) return;
+			recordWorkspaceMountError(ctx, wsPath, server.name, error);
+			ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${server.name} 启动失败: ${error?.message ?? error}`);
+		},
+	);
+	armIdleRetire(ctx, entry);
+	return entry;
 }
 // 当前活着的项目级共享连接（(wsPath, serverName, defer) 表）。项目连接是 connectionCtx.plugin()
 // 建出来的，**不在 ctx.loader.entries() 里**，所以 ToolSearch 的配置桥必须从这里取第二来源——
@@ -241,6 +347,11 @@ export function projectMcpServers(ctx) {
 // 避免把"刚建连、还在握手"误判成终态。
 const DEAD_CONNECTION_AGE_MS = 5_000;
 function isDeadConnection(ctx, entry) {
+	// 宿主已经给出**终态**时直接按终态判（P4）：不必再用"工具数是 0"去猜。
+	// `failed` 是那条连接这一代的重连预算耗尽/清理失败，`closed` 是已经关掉——两者都该重建。
+	// 这条也覆盖"一次都没连上就失败"的情形（旧实现因为要求 `hadTools === true` 而永远不重建）。
+	const { state } = entryConnection(entry);
+	if (state === "failed" || state === "closed") return true;
 	if (!entryIsActive(entry)) return false;
 	if (entry.hadTools !== true) return false;
 	if (Date.now() - (entry.createdAt ?? 0) < DEAD_CONNECTION_AGE_MS) return false;
@@ -251,83 +362,56 @@ function isDeadConnection(ctx, entry) {
 	const read = readConnectionTools(ctx, entry);
 	return !read.failed && read.definitions.size === 0;
 }
-// 终态连接按需重建：下次有人要用它时先拆掉，让随后的 acquire 建一条新的。
-async function retireDeadConnection(ctx, wsPath, server) {
-	const entry = sharedConnBucket(ctx).get(connKeyOf(wsPath, server.name))?.entry;
-	if (!entry || !isDeadConnection(ctx, entry)) return undefined;
-	ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${server.name} 的连接已进入终态（重连耗尽），按需重建`);
-	await retireSharedConnection(ctx, entry);
-	return entry;
-}
-// 面板的「重连」：无论当前什么状态，都拆掉这条连接并按当前配置重建，然后对齐存活会话。
-// 对应 DSH 的 "reload the configuration" 与主流客户端的 /mcp retry。
+// 手动重连也用当前项目配置判归属；没有存活会话时由同一对齐器按空闲策略留住连接。
 async function reconnectWorkspaceServer(ctx, wsPath, serverName) {
-	const config = await readWorkspaceConfigCached(ctx, wsPath);
-	if (config.error) throw new Error(config.error);
-	const server = config.servers.find((candidate) => candidate.name === serverName);
-	if (!server) throw new Error(`项目配置里没有这个 MCP：${serverName}`);
-	const entry = sharedConnBucket(ctx).get(connKeyOf(wsPath, serverName))?.entry;
-	if (entry) await retireSharedConnection(ctx, entry);
-	const result = await reconcileWorkspaceConnections(ctx, wsPath);
-	// 空闲态必须在这里自己把连接建回来。reconcile 只对**存活会话**重跑挂载，所以
-	// 「最后一个会话已结束、连接正处在空闲保留」这个状态（本功能特意制造出来的常态）下，
-	// 它会拆掉旧连接而没有任何人来建新的 —— 面板显示「已重连」而连接其实没了。
-	// 建起来后立刻把这份引用还回去：连接按空闲策略保留，下次会话直接用（与挂载路径同语义）。
-	// disabled 的条目本来就不该有连接（挂载路径同样跳过），所以不为它建。
-	if (!result.remounted && !server.disabled) {
-		releaseSharedConnection(ctx, await acquireSharedConnection(ctx, wsPath, server));
+	if (!hostStateOf(ctx).generation?.active) throw new Error("项目 MCP 挂载器未运行，无法重连");
+	const key = connKeyOf(wsPath, serverName);
+	const bucket = sharedConnBucket(ctx);
+	const blocked = bucket.get(key)?.blocked;
+	if (blocked !== undefined) {
+		// 手动重连是**唯一**的解除入口：用户显式要求再试一次，就把"未确认关闭"的占位撤掉。
+		// 若旧连接其实还活着，宿主会以 already in use 明确拒绝——那正是应该看到的事实。
+		bucket.delete(key);
+		ctx.logger?.warn?.(`mcp-manager: 手动重连解除 ${serverName} 的"未确认关闭"占位（${blocked.reason}）`);
 	}
-	// 字段名分开：reconcile 的 retired 是「被回收的 serverName 列表」，这里的 hadLiveConnection
-	// 是「点重连之前是否真有一条活动连接」。混用同一个键名会让两个事实互相覆盖。
-	return { serverName, hadLiveConnection: entry !== undefined, retired: result.retired, remounted: result.remounted };
+	const hadLiveConnection = bucket.get(key)?.entry !== undefined;
+	const result = await reconcileWorkspaceConnections(ctx, wsPath, { reconnect: serverName });
+	return { serverName, hadLiveConnection, ...result };
 }
-// 获取（或新建）某 (wsPath, serverName) 的共享连接；refs 计数。只在首次挂载官方 mcp-client。
-// 并发 acquire 共享同一份建连结果；释放中的条目等待 teardown 完成后才允许重建。
-// 调用方必须把返回的引用交给 commitSharedConnection，否则就漏了一份。
-async function acquireSharedConnection(ctx, wsPath, server) {
+// 同一配置的并发 acquire 共用 pending；释放占位清掉前不得建下一条。
+// 调用方必须把拿到的引用交给会话 effect，或者显式归还。
+async function acquireSharedConnection(ctx, wsPath, server, isCurrent) {
 	const bucket = sharedConnBucket(ctx);
 	const key = connKeyOf(wsPath, server.name);
 	const clientConfig = toMcpClientConfig(server, wsPath);
 	const configFingerprint = fingerprintOfConfig(clientConfig);
-	while (true) {
-		const cell = bucket.get(key);
-		if (!cell) {
-			// 建连 promise 先入表：并发 setup 的后续 acquire 命中 pending，共享同一份结果。
-			const pending = createSharedConnection(ctx, wsPath, server, clientConfig, configFingerprint);
-			const created = { pending };
-			bucket.set(key, created);
-			try {
-				const entry = await pending;
-				created.entry = entry; // 就绪：后续 acquire 直接复用
-				entry.refs += 1;
-				return entry;
-			} catch (error) {
-				if (bucket.get(key) === created) bucket.delete(key);
-				throw error;
-			}
+	while (isCurrent()) {
+		let cell = bucket.get(key);
+		// 上一次释放未确认（P3）：旧连接的 serverName/工具可能还没归还，现在新建只会撞名或留下
+		// 僵尸工具。**阻止替换并明确报错**，由调用方记进挂载错误；手动重连是唯一的解除入口。
+		if (cell?.blocked) {
+			throw new Error(`项目 MCP ${server.name} 的上一次连接未确认关闭（${cell.blocked.reason}）：拒绝替换；请确认服务端已退出后手动重连`)
 		}
-		if (cell.entry) {
-			clearIdleRetire(cell.entry);
-			cell.entry.refs += 1;
-			return cell.entry;
-		}
-		if (cell.disposing) {
-			// 释放中：等 teardown 完成（占位被删）后重新走循环新建，避免撞名。
-			// disposing 本身就是「删除占位」那一步之后的 promise，所以等待者恢复时 cell 必已不在表中；
-			// 多个等待者会收敛成「第一个新建、其余命中 pending」（新建者在首个 await 前已同步入表）。
+		if (cell?.disposing) {
 			await cell.disposing;
 			continue;
 		}
-		// 建连中：等待同一份结果，不再各自创建。恢复后必须确认这份 entry 没有在此期间被归零：
-		// 创建者可能在提交点上失败（会话已销毁 / 插件已卸载）并把它释放掉。不校验就会把一份正在
-		// teardown 的连接发给这个会话——它永远拿不到工具，面板也看不到任何错误。
-		// （当前的微任务序恰好让这个窗口不发生，但那是隐式的、一次重构就会失效的保证。）
-		const entry = await cell.pending;
-		if (entry.released) continue;
+		if (!cell) {
+			const created = { key, wsPath, serverName: server.name, configFingerprint, idleTimeoutMs: server.idleTimeoutMs };
+			bucket.set(key, created);
+			created.pending = createSharedConnection(ctx, created, server, clientConfig, isCurrent).finally(() => {
+				if (!created.entry && !created.disposing && bucket.get(key) === created) bucket.delete(key);
+			});
+			cell = created;
+		}
+		const entry = cell.entry ?? await cell.pending;
+		if (bucket.get(key) !== cell || !entry || entry.released) continue;
+		if (!isCurrent()) return undefined;
 		clearIdleRetire(entry);
 		entry.refs += 1;
 		return entry;
 	}
+	return undefined;
 }
 // 连接的空闲回收策略：会话全部结束 ≠「不再需要这份连接」。
 //   * MCP 规范里 session 的关闭时机是「客户端不再需要它（例如用户要离开客户端应用）」；
@@ -367,12 +451,18 @@ function armIdleRetire(ctx, entry) {
 // 返回值保持 undefined —— 没有 teardown 要交给 cordis 等，这也是「会话销毁不再等于连接销毁」。
 function releaseSharedConnection(ctx, entry) {
 	entry.refs -= 1;
-	if (entry.refs > 0) return undefined;
+	if (entry.refs > 0 || entry.released) return undefined;
 	armIdleRetire(ctx, entry);
 	return undefined;
 }
 // 立刻销毁一份连接：「不再有效」（配置删除/改动、面板重建、插件卸载），而不是「暂时没人用」。
 // 返回 teardown promise，让调用方能把它交回 cordis：会话销毁/插件卸载不会早于 MCP 子进程关闭完成。
+//
+// **关闭必须被确认**（P3）：`hosted.dispose()` 的返回值就是宿主自己的关闭结果
+// （0.3 的 `McpCloseResult` / 0.2 `connectionStatusOf(fiber).closure()`，同形：`closeConfirmed` +
+// `cleanupError`）。未确认或释放抛错时**保留记录并阻止替换**：把 cell 标成 blocked，后续 acquire
+// 明确报错——旧连接的 serverName/工具可能还没归还，此时新建只会撞名或留下僵尸工具。
+// `undefined` 只按公开契约解释（"从未注册过连接"），不能拿来吞异常。
 function retireSharedConnection(ctx, entry) {
 	if (entry.released) return undefined;
 	clearIdleRetire(entry);
@@ -382,131 +472,164 @@ function retireSharedConnection(ctx, entry) {
 	const bucket = sharedConnBucket(ctx);
 	const cell = bucket.get(entry.key);
 	const onError = (error) => { ctx.logger?.error?.(`mcp-manager: 项目 MCP ${entry.serverName} 连接释放失败: ${error?.message ?? error}`); };
-	// scoped.dispose() 已由 dsh-scope 的 `disposing ??=` 与 cordis 的 runner.epoch 双重幂等守护。
-	const beginDispose = () => { try { return entry.scoped.dispose(); } catch (error) { onError(error); return undefined; } };
+	// 先关宿主实例（拿关闭结果），再释放作用域。作用域释放必须放进 finally：
+	// hosted.dispose() 抛错时如果跳过 scoped.dispose()，共享作用域与其注册的工具会永久泄漏。
+	// 两者都幂等（cordis runner.epoch + dsh-scope 的 disposing 占位），所以失败的路径重试也安全。
+	const beginDispose = async () => {
+		let closeResult;
+		let hostedError;
+		const hosted = entry.hosted;
+		try {
+			if (typeof hosted?.dispose === "function") closeResult = await hosted.dispose();
+		} catch (error) {
+			hostedError = error;
+			throw error;
+		} finally {
+			try {
+				await entry.scoped.dispose();
+			} catch (error) {
+				onError(error);
+				if (hostedError === undefined) throw error;
+			}
+		}
+		return closeResult;
+	};
 	if (!cell || cell.entry !== entry) {
 		// 该 entry 已不在桶内（HMR/异常路径）：直接释放，不留占位。
-		return Promise.resolve(beginDispose()).catch(onError);
+		return Promise.resolve().then(beginDispose).catch(onError);
 	}
 	// 转为「释放中」占位：teardown 完成前不删除，期间的 acquire 会等待后重建。
 	cell.entry = undefined;
 	cell.pending = undefined;
-	cell.disposing = Promise.resolve(beginDispose()).catch(onError).finally(() => {
-		if (bucket.get(entry.key) === cell) bucket.delete(entry.key);
-	});
-	return cell.disposing;
+	const disposing = Promise.resolve()
+		.then(beginDispose)
+		.then((closeResult) => {
+			const confirmed = closeIsConfirmed(closeResult);
+			entry.closeRecord = { confirmed, closeResult, at: Date.now() };
+			if (confirmed === false) {
+				const reason = closeResult?.cleanupError
+					?? `关闭未确认（closeConfirmed=${String(closeResult?.closeConfirmed)}）`;
+				cell.blocked = { reason, closeResult };
+				recordWorkspaceMountError(ctx, entry.wsPath, entry.serverName, new Error(`上一次连接释放未确认：${reason}`));
+				ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${entry.serverName} 释放未确认（${reason}）；保留记录并阻止替换，直到手动重连`);
+				return;
+			}
+			if (bucket.get(entry.key) === cell) bucket.delete(entry.key);
+		})
+		.catch((error) => {
+			entry.closeRecord = { confirmed: false, error: error?.message ?? String(error), at: Date.now() };
+			cell.blocked = { reason: error?.message ?? String(error) };
+			recordWorkspaceMountError(ctx, entry.wsPath, entry.serverName, new Error(`连接释放失败：${error?.message ?? error}`));
+			onError(error);
+		})
+		.finally(() => {
+			// 释放结束（含 blocked）后必须清掉 disposing 占位：否则诊断会永远显示 disposing，
+			// 后续 acquire 也会反复 await 一个已结束的 Promise 而看不到 blocked 状态。
+			if (cell.disposing === disposing) cell.disposing = undefined;
+		});
+	cell.disposing = disposing;
+	return disposing;
 }
-// 「这条连接的配置是否已经过期」只有一个判定来源：`configFingerprintOf`（对实际下发给
-// mcp-client 的配置取指纹）。挂载路径、配置对齐、面板行三处都问它，不各写一遍比较。
-// 指纹求值失败（如 command 求值为空）时返回 false：那不是"配置变了"，交给建连路径抛真正的错误。
-// **插件自己的策略也参与判定**：`idleTimeoutMs` 在建连时被快照进 entry，而它不在 mcp-client 的
-// 配置里（特意不下发），所以只看指纹的话「只改空闲预算」会静默无效 —— 面板显示新值、实际用旧策略。
-function isConfigStale(server, wsPath, entry) {
-	const fingerprint = configFingerprintOf(server, wsPath);
-	if (fingerprint !== undefined && fingerprint !== entry.configFingerprint) return true;
-	return idleTimeoutOf(entry) !== idleTimeoutOfServer(server);
+
+/**
+ * 关闭结果只有两种：确认已关 / 未确认（或清理失败）。
+ *
+ * `undefined` 按公开契约解释为"从未注册过连接"（0.3 `dispose()` 的文档语义 / 0.2.2
+ * `connectionStatusOf(fiber)` 尚未注册连接时）→ 视同已关。其余情况下只有
+ * `closeConfirmed === true` 且没有 `cleanupError` 才算确认；缺失、false、或未知形状一律
+ * 视为未确认并阻断替换。
+ *
+ * @param {object|undefined} closeResult
+ * @returns {boolean}
+ */
+function closeIsConfirmed(closeResult) {
+	if (closeResult === undefined) return true;
+	return closeResult?.closeConfirmed === true && closeResult?.cleanupError === undefined;
 }
-// 同一 (wsPath, serverName) 的配置变了：旧实现是「继续复用旧连接 + 告警 + 面板标 configStale，
-// 等该项目所有会话结束才换新配置」。现在改为**就地重载** —— 依据是宿主自己的配置条目语义
-// （mcp-client README："Editing the configuration entry reloads the server connection in place,
-// and unchanged names stay unchanged"）：工具名是 (serverName, rawName) 的纯函数，重载后名字不变，
-// 所以会话历史与权限规则不受影响；而"等所有会话结束"会让用户改了配置却看不到变化。
-// 求值失败（如 command 求值为空）时不在这里动手：交给建连路径抛出真正的错误并记账。
-async function retireStaleConnection(ctx, wsPath, server) {
-	const entry = sharedConnBucket(ctx).get(connKeyOf(wsPath, server.name))?.entry;
-	if (!entry || !isConfigStale(server, wsPath, entry)) return undefined;
-	ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${server.name} 的配置已变化，就地重载共享连接（工具名不变，会话无需重开）`);
-	await retireSharedConnection(ctx, entry);
-	return entry;
+// 就绪连接、在途建连与面板诊断共用实际下发配置的指纹。空闲策略也随连接固定下来。
+function isConfigStale(server, wsPath, cell) {
+	return configFingerprintOf(server, wsPath) !== cell.configFingerprint || idleTimeoutOf(cell) !== idleTimeoutOfServer(server);
 }
-// 连接已从配置里移除：把指向它的会话投射整批撤掉（撤工具 + 摘索引 + 归还引用）。
-// 与 repoint 的分工：repoint 处理「换了新连接」，这里处理「没有新连接可换」。
+
 function dropConnectionSlots(ctx, entry) {
-	const slotsByAgent = hostStateOf(ctx).projectSlots;
-	if (!slotsByAgent) return 0;
-	let dropped = 0;
-	for (const slots of [...slotsByAgent.values()]) {
+	for (const slots of [...hostStateOf(ctx).projectSlots.values()]) {
 		const slot = slots.get(entry.key);
-		if (!slot || slot.entry !== entry) continue;
-		try { disposeProjectSlot(slot); } catch { /* noop */ }
-		dropped += 1;
+		if (slot?.entry === entry) slot.release();
 	}
-	return dropped;
 }
-// 把一个会话槽位从旧连接搬到新连接：撤掉旧投射 → 改指 → **引用随所有权转移** → 重新投射。
-// 这是唯一一处做这件事的地方：配置就地重载（repointConnectionSlots 批量搬）与提交时同键换连接
-// （commitSharedConnection）都走它。以前这两处各写一遍记账、且写法不同，于是"按需重建"那条路径
-// 谁都没走到，漏掉了同项目其他会话的槽位 —— 它们会一直指向已销毁的连接，永久读不到工具。
-function moveSlotToConnection(ctx, slot, entry) {
-	const previous = slot.entry;
-	if (!previous || previous === entry || slot.disposed) return false;
-	for (const { dispose } of slot.projected.values()) { try { dispose(); } catch { /* noop */ } }
-	slot.projected.clear();
-	slot.entry = entry;
-	// 槽位原本持有旧连接的一份引用，那份额度随所有权转到新连接。
-	entry.refs += 1;
-	// 旧连接若还没被销毁（不是 retire 路径），这一份引用要还回去，否则它会永远不归零。
-	if (!previous.released) releaseSharedConnection(ctx, previous);
-	syncSessionProjectTools(ctx, slot);
-	return true;
-}
-// 就地重载的关键一步：**所有**指向旧连接的会话槽位必须一起改指新连接并重新投射。
-// 只改「正在提交的那个会话」是不够的：旧连接的 scope 一销毁，其余会话的投射就会读到空集，
-// 随后 tools/change 的幂等重算会把它们的工具全部撤掉 —— 看起来就是「改个配置，别的会话反而没工具了」。
-function repointConnectionSlots(ctx, previous, entry) {
-	const slotsByAgent = hostStateOf(ctx).projectSlots;
-	if (!slotsByAgent) return 0;
-	let repointed = 0;
-	// 遍历用快照：虽然当前 moveSlotToConnection 不动这张索引，但一边遍历一边被回调改索引
-	// 是这类代码最容易踩的坑（dropConnectionSlots 同样用快照）。
-	for (const slots of [...slotsByAgent.values()]) {
-		const slot = slots.get(entry.key);
-		if (!slot || slot.entry !== previous) continue;
-		if (moveSlotToConnection(ctx, slot, entry)) repointed += 1;
-	}
-	return repointed;
-}
-// 配置 → 连接集的唯一同步点：**写盘之后**调用，把该项目对齐到新配置。
-//   1. 配置里已不存在、或配置已变化的连接立刻 retire（不做空闲等待：它已经"不再有效"）；
-//   2. 对每个存活会话重跑一次挂载（幂等）：缺的连上、换掉的重新投射、已有的当场归还多余引用。
-// 会话不需要重开，也不需要等它结束 —— 这正是它与旧实现（写盘只落文件、等下一次 setup）的区别。
-async function reconcileWorkspaceConnections(ctx, wsPath) {
-	const generation = hostStateOf(ctx).generation;
-	if (!generation?.active) return { retired: [], remounted: 0 };
-	const config = await readWorkspaceConfigCached(ctx, wsPath);
-	if (config.error) {
-		ctx.logger?.warn?.(`mcp-manager: 项目配置无效，跳过连接对齐 ${wsPath}: ${config.error}`);
-		return { retired: [], remounted: 0 };
-	}
-	const desired = new Map(config.servers.filter((server) => !server.disabled).map((server) => [server.name, server]));
-	const retired = [];
-	for (const cell of [...sharedConnBucket(ctx).values()]) {
-		const entry = cell.entry;
-		if (!entry || entry.wsPath !== wsPath) continue;
-		const server = desired.get(entry.serverName);
-		if (server) {
-			// 配置变了：重载。槽位不由这里处理 —— 随后的重跑挂载会 repoint 到新连接上
-			//（那时才知道新连接是谁），所以这里只销毁旧连接。
-			if (!isConfigStale(server, wsPath, entry)) continue;
-			retired.push(entry.serverName);
-			await retireSharedConnection(ctx, entry);
-			continue;
-		}
-		// 配置里已经没有这个 server：连接立刻销毁，**并且**把指向它的会话投射一起撤掉。
-		// 只销毁连接会留下「指向已销毁连接」的僵尸工具（调用必失败，但模型仍看得见）。
-		retired.push(entry.serverName);
-		await retireSharedConnection(ctx, entry);
+
+function retireObsoleteWorkspaceConnections(ctx, wsPath, desired, { reconnect, recoverDead, retired }) {
+	const bucket = sharedConnBucket(ctx);
+	const teardown = [];
+	for (const [key, cell] of [...bucket]) {
+		if (cell.wsPath !== wsPath || cell.disposing) continue;
+		const { entry, serverName } = cell;
+		const server = desired.get(serverName);
+		const stale = server && isConfigStale(server, wsPath, cell);
+		const exhausted = recoverDead && entry && server && !stale && isDeadConnection(ctx, entry);
+		if (server && !stale && !exhausted && serverName !== reconnect) continue;
+		if (stale) ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${serverName} 的配置已变化，就地重载共享连接（工具名不变，会话无需重开）`);
+		if (exhausted) ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${serverName} 的连接已进入终态（重连耗尽），按需重建`);
+		retired.add(serverName);
+		// 在途阶段只有 loader promise，尚未创建 scope；摘掉 cell 即取消发布资格，不等 loader。
+		if (!entry) { bucket.delete(key); continue; }
+		teardown.push(retireSharedConnection(ctx, entry));
 		dropConnectionSlots(ctx, entry);
 	}
-	let remounted = 0;
-	for (const [agent, state] of [...agentWorkspaceStates]) {
-		if (state.root !== appRoot(ctx) || state.wsPath !== wsPath) continue;
-		// 不在这里等就绪：这些会话已经活着，没有"首轮"要保护；等就绪只会让写盘阻塞，
-		// 而工具会在连接就绪后由 tools/change 补投射。
-		await mountProjectMcpForAgent(ctx, agent, generation, { awaitReady: false });
-		remounted += 1;
+	return teardown;
+}
+
+// Note: 待建与就绪连接共用配置所有权，不能让异步建连复活已撤回的配置 —— .agents/notes/implemented/2026-11-23-workspace-config-ownership.md
+async function reconcileWorkspaceConnections(ctx, wsPath, { creatingAgent, signal, reconnect } = {}) {
+	const { generation, root } = hostStateOf(ctx);
+	const active = () => generation?.active && hostStateOf(ctx).generation === generation;
+	const retired = new Set();
+	let forceReconnect = reconnect;
+	let readyDeadline;
+	while (active()) {
+		const config = await readWorkspaceConfigCached(ctx, wsPath);
+		const isCurrent = () => active() && workspaceSnapshotIsCurrent(ctx, wsPath, config);
+		if (!isCurrent()) continue;
+		if (config.error) {
+			if (reconnect !== undefined) throw new Error(config.error);
+			ctx.logger?.warn?.(`mcp-manager: 项目配置无效，跳过连接对齐 ${wsPath}: ${config.error}`);
+			break;
+		}
+		if (reconnect !== undefined && !config.servers.some((server) => server.name === reconnect)) {
+			throw new Error(`项目配置里没有这个 MCP：${reconnect}`);
+		}
+		const desired = new Map(config.servers.filter((server) => !server.disabled).map((server) => [server.name, server]));
+		// 重读新版本不重新发一份等待预算；只有创建中的会话需要这份首轮预算。
+		if (creatingAgent && readyDeadline === undefined) {
+			const now = Date.now();
+			readyDeadline = now;
+			for (const server of desired.values()) readyDeadline = Math.max(readyDeadline, now + readyTimeoutOf(server));
+		}
+		const teardown = retireObsoleteWorkspaceConnections(ctx, wsPath, desired, { reconnect: forceReconnect, recoverDead: creatingAgent !== undefined, retired });
+		forceReconnect = undefined;
+		if (teardown.length) await Promise.all(teardown);
+
+		let remounted = 0;
+		for (const [agent, state] of [...agentWorkspaceStates]) {
+			if (!isCurrent()) break;
+			if (state.root !== root || state.wsPath !== wsPath) continue;
+			const awaitReady = agent === creatingAgent;
+			// 没改配置的常规开会话只挂新会话；有变更时也重建已撤回的旧槽位。
+			if (creatingAgent && !awaitReady && !retired.size && state.configVersion === config.version) continue;
+			await syncWorkspaceForAgent(ctx, agent, state, config, desired, generation, { isCurrent, readyDeadline: awaitReady ? readyDeadline : undefined, signal });
+			remounted += 1;
+		}
+		if (!isCurrent()) continue;
+		// 重连空闲服务器时没有会话负责 acquire，直接建好后归还引用；禁用或删掉的条目不建。
+		const idle = reconnect === undefined || remounted ? undefined : desired.get(reconnect);
+		if (idle) {
+			const entry = await acquireSharedConnection(ctx, wsPath, idle, isCurrent);
+			if (entry) releaseSharedConnection(ctx, entry);
+			if (!isCurrent()) continue;
+		}
+		return { retired: [...retired], remounted };
 	}
-	return { retired, remounted };
+	return { retired: [...retired], remounted: 0 };
 }
 function agentSlotIndex(ctx, agent) {
 	const slotsByAgent = hostStateOf(ctx).projectSlots;
@@ -514,31 +637,13 @@ function agentSlotIndex(ctx, agent) {
 	if (!slots) { slots = new Map(); slotsByAgent.set(agent, slots); }
 	return slots;
 }
-// 把刚拿到的引用交给 cordis：所有权唯一落在会话作用域的一个 effect 上（见文件上方「引用所有权」）。
-// 两种不能接管的情形各用自己的凭据判定，不再共用一张表：
-//   * 本代装饰器已被 HMR 卸载 → generation.active（这是插件代次的属性，不是会话的属性）；
-//   * 会话作用域已销毁       → agentCtx.effect() 的 assertActive()（cordis 的职责，不自建）。
-// effect() 本身是原子的：抛出时它没有登记任何 disposable，我们仍持有唯一的一份引用，直接归还；
-// 成功时归还已经不可能丢。因此不再需要「从检查到记账之间不得有 await」这类只能靠注释约束的临界区。
-function commitSharedConnection(ctx, agentCtx, agent, entry, generation) {
-	if (!generation.active) {
-		// 插件已卸载：这份连接不可能再被本代复用，直接销毁而不是进入空闲等待。
-		void retireSharedConnection(ctx, entry);
-		ctx.logger?.warn?.(`mcp-manager: 插件已卸载，放弃接管项目 MCP ${entry.serverName} 的共享连接引用`);
-		return null;
-	}
-	const slots = agentSlotIndex(ctx, agent);
-	const existing = slots.get(entry.key);
+// 提交前由对齐器核对插件代次与配置；会话存活仍由 Cordis 的 effect() 自己判断。
+// 如果 effect() 因会话已销毁而抛错，引用还没有交给宿主，调用方当场归还。
+function commitSharedConnection(ctx, agentCtx, agent, entry) {
+	const existing = hostStateOf(ctx).projectSlots.get(agent)?.get(entry.key);
 	if (existing) {
-		if (existing.entry === entry) {
-			// 同一会话对同一 connKey 重复 acquire：多出的引用当场归还，不积压。
-			void releaseSharedConnection(ctx, entry);
-			return existing;
-		}
-		// 同一 connKey 换了新连接（配置就地重载 / 按需重建）：走同一个搬运函数。
-		moveSlotToConnection(ctx, existing, entry);
-		// 槽位现在用的是"转移来的"那份额度，所以这次 acquire 多拿的一份要还掉。
-		void releaseSharedConnection(ctx, entry);
+		// 同一会话重复对齐时，原先的 effect 仍是唯一所有者。
+		releaseSharedConnection(ctx, entry);
 		return existing;
 	}
 	const slot = {
@@ -554,7 +659,7 @@ function commitSharedConnection(ctx, agentCtx, agent, entry, generation) {
 		ctx.logger?.warn?.(`mcp-manager: 会话在项目 MCP ${entry.serverName} 建连期间已结束，已归还共享连接引用: ${error?.message ?? error}`);
 		return null;
 	}
-	slots.set(entry.key, slot);
+	agentSlotIndex(ctx, agent).set(entry.key, slot);
 	return slot;
 }
 // 撤回一个 slot：撤投射 → 从遍历索引摘除 → 归还引用。返回 teardown promise 供 cordis 等待。
@@ -581,8 +686,8 @@ function disposeProjectSlot(slot) {
 // 靠的是本条重算的**幂等性**：注册项在 register 返回后立刻落进 projected，重入的一轮因此在哨兵
 // 处短路，不会对同一个名字再注册一次。
 function syncSessionProjectTools(ctx, slot) {
-	if (slot.disposed) return;
-	const { entry, agentCtx } = slot;
+	if (slot.disposed || slot.entry.released) return;
+	const { entry, agentCtx, agent } = slot;
 	const tools = toolsServiceOf(ctx);
 	const agentTools = agentCtx.tools;
 	if (!tools || !agentTools || typeof agentTools.register !== "function") return;
@@ -593,9 +698,14 @@ function syncSessionProjectTools(ctx, slot) {
 	// 读不到 ≠ 没有工具：读取失败时本轮不增不删，只把原因留在诊断通道里。否则一次宿主视图抖动就会
 	// 把会话已注册的项目工具全部 dispose()，等下一轮 tools/change 再装回来 —— 用户看到的是工具时灵时不灵。
 	if (read.failed) return;
+	// 可见性由 ToolSearch 决定（native 的声明 = 注册集合）：未发现的受管工具**不注册**。
+	// 未安装 ToolSearch 时没有钩子，恒为可见。
+	const visibility = hostStateOf(ctx).toolVisibility;
+	const visible = (name) => (typeof visibility === "function" ? visibility(agent, name) : true);
 	// 按名字对账之外还要按**定义身份**对账：重连/就地重载会换一批新定义，旧的那批指向已经关掉的
 	// client，只按名字跳过就会把死工具留在会话里。
 	for (const [name, def] of read.definitions) {
+		if (!visible(name)) continue;
 		present.add(name);
 		const projected = slot.projected.get(name);
 		if (projected !== undefined && projected.definition === def) continue;
@@ -622,6 +732,37 @@ function syncSessionProjectTools(ctx, slot) {
 		try { projected.dispose(); } catch { /* noop */ }
 		slot.projected.delete(name);
 	}
+}
+// ToolSearch 的**可见性钩子**：0.3 的 native 声明 = 注册集合，所以"延迟加载"必须落在投影层。
+// 未安装 ToolSearch 时没有钩子，恒为可见（不改变未启用该功能时的行为）。
+function setToolVisibility(ctx, visibility) {
+	hostStateOf(ctx).toolVisibility = visibility;
+}
+// 发现集提交后把某个会话的项目工具注册集合对齐一次：新增的注册、被隐藏的撤销。
+// 由 ToolSearch 运行时的 `onDiscoveryCommitted` 回调调用（index.js 装配时接线）。
+function resyncAgentProjections(ctx, agent) {
+	const slots = hostStateOf(ctx).projectSlots.get(agent);
+	if (!slots) return;
+	for (const slot of slots.values()) syncSessionProjectTools(ctx, slot);
+}
+// 某个项目当前**候选**的工具定义（连接作用域自己注册的那一层）。
+// ToolSearch 的 native 视图必须按候选集算，不能按"会话已注册了什么"算：
+// 未发现的工具本来就没注册，用已注册集合当输入会得到空集合（鸡生蛋）。
+function workspaceConnectionDefinitions(ctx, wsPath) {
+	const bucket = hostStateOf(ctx).connections;
+	const out = [];
+	if (!bucket || typeof wsPath !== "string" || wsPath === "") return out;
+	const catalog = toolCatalogFor(ctx);
+	for (const cell of bucket.values()) {
+		const entry = cell.entry;
+		if (!entry || entry.released || entry.wsPath !== wsPath) continue;
+		const owned = catalog.own(entry.scopeKey);
+		// 目录还没拿到宿主 dsh-scope 模块时归属判不了：跳过这条连接，而不是把"判不了"当"没有工具"。
+		// 下一次 tools/change 会重算，候选集不是一次性承诺。
+		if (!Array.isArray(owned)) continue;
+		for (const definition of owned) out.push(definition);
+	}
+	return out;
 }
 // 撤回某 app root 下所有存活会话的项目工具投射并释放引用（插件 HMR/卸载时调用）。
 // 不撤的话，运行中会话的工具定义仍指向已被销毁的共享连接（僵尸工具）。
@@ -679,7 +820,10 @@ function workspaceConnectionStatus(ctx, wsPath, server) {
 		schemas: read.schemas,
 		refs: entry.refs,
 		configStale: isConfigStale(server, wsPath, entry),
-		fiberState: entry.fiber?.state,
+		fiberState: phaseCodeOf(entryConnection(entry).state),
+		// 0.3：原始连接态（connecting / waiting-credentials / failed…）一并给出去，
+		// 面板不必从代号反推；unknown 表示句柄还没就绪。
+		connectionState: entryConnection(entry).state,
 		duplicateOwners,
 		scopeError: read.error,
 	};
@@ -710,6 +854,21 @@ async function projectConnectionsView(ctx) {
 		};
 		const entry = cell.entry;
 		if (!entry) {
+			// blocked 是"释放未确认/释放失败"：保留记录并阻止替换，必须如实报告而不是继续 disposing。
+			if (cell.blocked) {
+				rows.push({
+					...base,
+					state: "blocked",
+					blockReason: cell.blocked.reason,
+					refs: 0,
+					toolCount: 0,
+					fiberState: undefined,
+					configStale: null,
+					configError: "",
+					scopeError: workspaceScopeErrorOf(wsPath, serverName),
+				});
+				continue;
+			}
 			// 还没有 entry：要么在建连，要么在释放。两者都没有连接态可读，configStale 无从判定。
 			rows.push({ ...base, state: cell.disposing ? "disposing" : "connecting", refs: 0, toolCount: 0, fiberState: undefined, configStale: null, configError: "", scopeError: workspaceScopeErrorOf(wsPath, serverName) });
 			continue;
@@ -726,7 +885,10 @@ async function projectConnectionsView(ctx) {
 			idleTimeoutMs: idleTimeoutOf(entry),
 			idle: entry.refs === 0 && entry.idleTimer !== undefined,
 			toolCount: (status ? status.schemas : projectToolSchemasOf(ctx, entry)).length,
-			fiberState: entry.fiber?.state,
+			fiberState: phaseCodeOf(entryConnection(entry).state),
+		// 0.3：原始连接态（connecting / waiting-credentials / failed…）一并给出去，
+		// 面板不必从代号反推；unknown 表示句柄还没就绪。
+		connectionState: entryConnection(entry).state,
 			// 配置里已经没有这个 server（刚被移除），或读配置失败 → 无从判定，给 null 并带上原因，
 			// 不伪造一个 false 说「配置没变」。
 			configStale: status ? status.configStale : null,
@@ -768,19 +930,9 @@ function duplicateServerNameOwners(ctx, wsPath, serverName) {
 }
 // 某共享连接当前真实注册出的工具。它们在共享作用域层里，全局视图看不到，所以必须按 scopeKey 读 ——
 // 这也是面板能枚举项目 MCP 工具的唯一通路（mcp-registry.toolInventory 只认 loader 条目 + 全局视图）。
-// 读法只用宿主公开面：`schemas(scope)` 一次拿名字（全量深拷贝，只在换代时付），`get(name, scope)`
-// 逐个拿定义；稳态靠「代次哨兵」短路，见 readConnectionTools。`view()`/`schemaOf()` 是宿主私有方法，
-// 插件不碰。
-// 读取这里有两种失败，都不得静默：
-//   1. 宿主视图抛错：契约变化或服务不可用——记下原因，不把空集当成「这个服务器没有工具」；
-//   2. 工具落到了全局层：@deepseek-ai/dsh-scope 在宿主与插件之间解析成了两份模块实例，
-//      作用域标签认不出来。这是真故障：工具会对所有会话、所有项目可见（隔离失效），
-//      而按 scopeKey 读会**退回全局层**把它们读出来，于是面板显示「已连接 N 工具」——
-//      比读空集隐蔽得多。所以判定必须直接对比全局视图：同名前缀的工具出现在全局视图里，
-//      就说明它们不属于本作用域。
-// 判定只在「没有同名全局条目、也没有其他项目同名」时成立，否则无法与「别人的同名实例
-// 本来就在全局视图里」区分，此时宁可不断言。每个连接只判定一次（结论缓存在 entry 上），
-// 面板每 5s 轮询因此不重复付这笔开销。
+// 宿主 scoped view 会继承全局定义，前缀只能选候选项，绝不能证明归属。
+// 只投射与全局定义身份不同的工具；宿主读取失败时保留诊断，不把读取失败当成空集。
+// 对无其他已知归属的全局同前缀工具另做作用域故障诊断，不能靠重新投射来掩盖故障。
 // ---- 连接工具视图：一次读 + 按「代次哨兵」失效 ----
 // 宿主公开读面只有 `get(name, scope)` 与 `schemas(scope)`：前者每次重建整张表，后者对每个工具的
 // parameters 深拷贝。所以这里不「每次事件全量重读」，而是缓存每条连接的 {定义, 哨兵}，用**一个
@@ -820,15 +972,7 @@ function readConnectionTools(ctx, entry) {
 		if (current !== undefined && current === cache.definitions.get(cache.sentinel)) return cachedConnectionTools(ctx, entry, cache);
 	}
 	try {
-		const prefix = `mcp__${entry.serverName}__`;
-		const names = dropForeignNames(ctx, entry, (tools.schemas(entry.scopeKey) || [])
-			.map((schema) => schema.name)
-			.filter((name) => name.startsWith(prefix)));
-		const definitions = new Map();
-		for (const name of names) {
-			const definition = tools.get(name, entry.scopeKey);
-			if (definition !== undefined) definitions.set(name, definition);
-		}
+		const definitions = connectionDefinitions(ctx, entry);
 		cache.definitions = definitions;
 		// 哨兵 = 第一个工具的定义身份；空集则没有哨兵（退到上面那条 checkedEpoch 的判定）。
 		cache.sentinel = definitions.keys().next().value;
@@ -838,16 +982,17 @@ function readConnectionTools(ctx, entry) {
 		return scopeReadFailed(ctx, entry, cache, error);
 	}
 }
-// 前缀不等于归属：`schemas(scope)` 是「全局层 + 作用域链」的**合并**视图，所以同名实例（全局条目，
-// 或另一份 mcp-client）的工具也带同样前缀。只有存在同名实例时才需要判定 —— 合并视图对同一个工具
-// 返回同一个对象，身份相同即「不是本连接注册的」；非同名时（常态）零额外开销。这是罕见路径，
-// 逐个全局 `get()` 的代价只在这里付。
-function dropForeignNames(ctx, entry, names) {
-	if (!names.length) return names;
-	if (!entriesForName(ctx, entry.serverName).length
-		&& !duplicateServerNameOwners(ctx, entry.wsPath, entry.serverName).length) return names;
-	const tools = toolsServiceOf(ctx);
-	return names.filter((name) => tools.get(name) !== tools.get(name, entry.scopeKey));
+// Note: 按定义身份隔离继承项，不能用前缀或同名条目充当归属 — .agents/notes/implemented/2026-11-23-project-tool-definition-ownership.md
+// 0.3：连接作用域自己的注册 = 该作用域可见集合 减去 全局可见集合（按定义身份做差）。
+// 这条读法**不依赖名字前缀**——前缀只能选候选，不能证明归属（W0 E2 实测同身份可用）。
+function connectionDefinitions(ctx, { scopeKey }) {
+	const definitions = new Map();
+	const owned = toolCatalogFor(ctx).own(scopeKey);
+	// "读不到"不能当"空集"：空 Map 会被 settleScopeRead 读成"这条连接没有工具"，
+	// 进而影响 hadTools/终态判定。抛给调用方的故障路径，由 scopeReadFailed 如实记录。
+	if (!Array.isArray(owned)) throw new Error("项目工具归属暂不可读：宿主 dsh-scope 目录模块尚未就绪");
+	for (const definition of owned) definitions.set(definition.name, definition);
+	return definitions;
 }
 // 一次读取的收支，两种投影共用：记「这条连接曾经有工具」，并按作用域隔离结论写/清诊断。
 // 分成一处，是因为「谁负责清掉旧错误」散成两份时，总有一份会在新路径上被忘掉。
@@ -863,26 +1008,21 @@ function settleScopeRead(ctx, entry, count) {
 	recordWorkspaceScopeError(ctx, entry.wsPath, entry.serverName, verdict);
 	return verdict;
 }
-// 面板路径（5s 轮询）：要的是 schema 字段（详情里的 parameters），公开面只有 `schemas(scope)` 能给。
-// 名字与定义走缓存（哨兵短路），深拷贝的代价留在这条 5s 一次的路上，不进事件链。
+// 面板路径（5s 轮询）：要的是 schema 字段（详情里的 parameters），由目录按身份投影出来。
+// 名字与定义走缓存（哨兵短路），schema 投影的代价留在这条 5s 一次的路上，不进事件链。
 function readScopedToolSchemas(ctx, entry) {
-	const tools = toolsServiceOf(ctx);
-	const prefix = `mcp__${entry.serverName}__`;
+	const read = readConnectionTools(ctx, entry);
+	if (read.failed) return { schemas: [], error: read.error };
+	const catalog = toolCatalogFor(ctx);
 	let schemas;
 	try {
-		schemas = (tools?.schemas(entry.scopeKey) || []).filter((schema) => schema.name.startsWith(prefix));
+		schemas = [...read.definitions.values()].map((definition) => catalog.project(definition));
 	} catch (error) {
 		const message = `读取作用域工具视图失败：${error?.message ?? error}`;
 		recordWorkspaceScopeError(ctx, entry.wsPath, entry.serverName, message);
 		return { schemas: [], error: message };
 	}
-	const read = readConnectionTools(ctx, entry);
-	if (read.failed) return { schemas: [], error: read.error };
-	// 同名实例存在时 `schemas` 会多出别人的工具：按缓存里的归属结果过滤（常态下两者等长）。
-	if (read.definitions.size !== schemas.length) {
-		const owned = new Set(read.definitions.keys());
-		schemas = schemas.filter((schema) => owned.has(schema.name));
-	}
+	// 面板与会话投射共用定义归属，不能因列表碰巧等长就保留继承项。
 	return { schemas, error: read.error };
 }
 // 某连接的「作用域是否真的隔离」结论，每个连接只算一次（undefined = 还没定论）。
@@ -898,18 +1038,20 @@ function scopeVerdict(ctx, entry) {
 		: "";
 	return entry.scopeVerdict;
 }
-// 全局视图里出现了本 serverName 的工具——只在不存在同名实例时可判定。
+// 全局同前缀的工具若还可能来自其他连接，不能据此判定本连接失去隔离。
+// 0.3：全局视图来自目录（它按 scope 解析，不经 root），读不出来就下不了结论。
 function leakedGlobalToolNames(ctx, entry) {
-	const name = entry.serverName;
-	if (entriesForName(ctx, name).length) return [];
-	if (duplicateServerNameOwners(ctx, entry.wsPath, name).length) return [];
-	const tools = toolsServiceOf(ctx);
-	const prefix = `mcp__${name}__`;
-	// 读不出来就不下结论（返回空 = 不断言），而不是把它当成「没有泄漏」。
-	if (!tools) return [];
-	// 读不出来就不下结论（返回空 = 不断言），而不是把它当成「没有泄漏」。这条结论每个连接只算一次
-	// （scopeVerdict 缓存），`schemas()` 的深拷贝也只在这里付一次。
-	try { return (tools.schemas() || []).map((schema) => schema.name).filter((name) => name.startsWith(prefix)); } catch { return []; }
+	const owners = new Set(allMcpEntries(ctx).map((candidate) => candidate.options.config.serverName));
+	for (const { entry: other } of sharedConnBucket(ctx).values()) {
+		if (other && other !== entry) owners.add(other.serverName);
+	}
+	if (owners.has(entry.serverName)) return [];
+	const prefix = `mcp__${entry.serverName}__`;
+	const otherPrefixes = [...owners].map((name) => `mcp__${name}__`);
+	try {
+		return toolCatalogFor(ctx).definitions(undefined).map(({ name }) => name)
+			.filter((name) => name.startsWith(prefix) && !otherPrefixes.some((other) => name.startsWith(other)));
+	} catch { return []; } // 读不出来不下结论；连接工具读取走独立的错误通道。
 }
 function projectToolSchemasOf(ctx, entry) {
 	return readScopedToolSchemas(ctx, entry).schemas;
@@ -935,9 +1077,6 @@ function workspaceCacheSet(ctx, wsPath, entry) {
 	const bucket = hostStateOf(ctx).configCache;
 	if (bucket.size >= HostState.cacheLimit && !bucket.has(wsPath)) bucket.delete(bucket.keys().next().value);
 	bucket.set(wsPath, entry);
-}
-function workspaceCacheDelete(ctx, wsPath) {
-	hostStateOf(ctx).configCache.delete(wsPath);
 }
 function withWorkspaceWrite(wsPath, operation) {
 	const state = workspaceWriteEntry(wsPath);
@@ -1034,37 +1173,21 @@ function liveWorkspaceAgentCount(wsPath) {
 //（previewWorkspaceImport / importWorkspaceJson / revealWorkspaceServer 当年就是这样漏掉的）。
 // 注：`"没传 wsPath"` 在 setDeferAll / setDefer / tools 里是合法的“全局族”语义，那三处
 // 必须先自己判空、只在真给了路径时才调用这里——不是重复校验。
-function canonicalWorkspacePath(path) {
-	if (typeof path !== "string" || path.trim() === "") throw new Error("缺少 workspace 路径");
-	if (!isAbsolute(path)) throw new Error(`workspace 路径必须是绝对路径：${path}`);
-	try { return realpathSync(path); } catch { return path; }
-}
-function workspaceRegistryOf(ctx) {
-	const get = typeof ctx.get === "function" ? ctx.get.bind(ctx) : null;
-	const registry = get && get("workspaceRegistry");
-	return registry && typeof registry.list === "function" ? registry : null;
-}
+
+
 async function listWorkspaceRecords(ctx) {
-	const registry = workspaceRegistryOf(ctx);
-	if (!registry) return [];
-	try { return registry.list() || []; }
+	try { return readWorkspaceRegistry(ctx).records; }
 	catch (error) {
-		warnDiagnosticOnce(ctx, "workspaceRegistry.list()", `mcp-manager: 读取工作区注册表失败，项目标签页会显示为空：${error?.message ?? error}`);
+		const message = error?.message ?? String(error);
+		const cause = error?.cause;
+		const detail = cause?.message ? `${message}: ${cause.message}` : message;
+		warnDiagnosticOnce(ctx, "workspaceRegistry.list()", `mcp-manager: 读取工作区注册表失败，项目标签页会显示为空：${detail}`);
 		return [];
 	}
 }
-// 与 listWorkspaceRecords 同一份数据，但**如实抛出**读不到的情况：清单页把"读失败"降级成空列表是
-// 为了面板不整片报错，而写路径要的是准确结论——把"读不到"当成"没注册"，会对一个已经打开的工作区
-// 说"请先去打开它一次"。注册表访问只在这里表达（`workspaceRegistryOf` 是低层取用，这里是它的
-// 抛出式投影），新增调用点不再各写一遍 `ctx.get("workspaceRegistry")`。
-function registeredWorkspacePaths(ctx) {
-	const registry = workspaceRegistryOf(ctx);
-	if (!registry) throw new Error("当前宿主没有提供工作区注册表，无法确认目标工作区");
-	let records;
-	try { records = registry.list() || []; }
-	catch (error) { throw new Error(`读取工作区注册表失败，无法确认目标工作区：${error?.message ?? error}`); }
-	return records.map((record) => canonicalWorkspacePath(String(record.path ?? "")));
-}
+// 显式写入授权使用 workspace-registry.js 的严格投影；列表读取只在 listWorkspaceRecords
+// 这一处把共享读取错误降级为空列表并告警。
+
 // 「本插件只写自己认识的工作区」这条不变量在这里表达**一次**。写一个工作区的配置与读一个目录的
 // 配置不是同一件事：只按 canonical 路径写，等于把「往任意目录写 `.dsh/mcp.json`」暴露给浏览器，
 // 而那是与「读任意文件」完全不同量级的能力。
@@ -1076,43 +1199,54 @@ function assertRegisteredWorkspace(ctx, wsPath) {
 // 连队列都不该进（也省得为一个不存在的目标建一条写队列）。
 function withRegisteredWorkspaceWrite(ctx, wsPath, operation) {
 	assertRegisteredWorkspace(ctx, wsPath);
-	return withWorkspaceWrite(wsPath, operation);
+	return withWorkspaceWrite(wsPath, async () => {
+		const config = await readWorkspaceConfig(wsPath, readFile);
+		if (config.error) throw new Error(config.error);
+		return operation(config, (changes) => writeWorkspaceConfigFile(wsPath, config, changes));
+	});
 }
 async function readWorkspaceConfigCached(ctx, wsPath) {
 	const filePath = join(wsPath, ...WORKSPACE_CONFIG_REL);
-	let info;
-	try {
-		info = await stat(filePath);
-	} catch (error) {
-		if (error?.code === "ENOENT") {
-			workspaceCacheDelete(ctx, wsPath);
-			return { servers: [], exclude: [], error: "", missing: true };
-		}
-		throw error;
+	for (;;) {
+		const stamp = workspaceWriteStamp(wsPath);
+		const before = workspaceCacheGet(ctx, wsPath);
+		let info;
+		try { info = await stat(filePath); }
+		catch (error) { if (error?.code !== "ENOENT") throw error; }
+		if (workspaceWriteStamp(wsPath) !== stamp) continue;
+		if (before && before.stamp === stamp && before.mtimeMs === info?.mtimeMs
+			&& before.ctimeMs === info?.ctimeMs && before.size === info?.size && before.ino === info?.ino) return before.config;
+		const config = { ...await readWorkspaceConfig(wsPath, readFile), stamp };
+		if (workspaceWriteStamp(wsPath) !== stamp || (info === undefined) !== (config.missing === true)) continue;
+		const latest = workspaceCacheGet(ctx, wsPath);
+		// 并发读取若已经观察到不同内容，重新采样而不是用较早的读取覆盖它。
+		if (latest && latest !== before && latest.config.version !== config.version) continue;
+		workspaceCacheSet(ctx, wsPath, { stamp, mtimeMs: info?.mtimeMs, ctimeMs: info?.ctimeMs, size: info?.size, ino: info?.ino, config });
+		return config;
 	}
-	const stamp = workspaceWriteStamp(wsPath);
-	const cached = workspaceCacheGet(ctx, wsPath);
-	if (cached && cached.stamp === stamp && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.config;
-	const config = await readWorkspaceConfig(wsPath, (path) => readFile(path, "utf8"));
-	// 读盘期间又发生了写入：本次结果可能已陈旧，当次返回但不入缓存，下次重读。
-	if (workspaceWriteStamp(wsPath) === stamp) workspaceCacheSet(ctx, wsPath, { stamp, mtimeMs: info.mtimeMs, size: info.size, config });
-	return config;
 }
-async function writeWorkspaceConfigFile(wsPath, servers, exclude, toolLoading) {
-	// 读改写：`previous.raw` 是整份原文，未知顶层键必须原样保留——旧实现按已知字段重建文档，
-	// 用户在同一个文件里写的扩展键会随一次"保存 MCP"凭空消失。
-	const previous = await readWorkspaceConfig(wsPath, (path) => readFile(path, "utf8")).catch(() => null);
-	// 保留项目级的**工具加载策略**：增删改一台服务器与它不是同一件事，
-	// 不保留就等于每次编辑服务器都把用户设过的加载策略悄悄清空。
-	const policy = toolLoading === undefined ? previous?.toolLoading : toolLoading;
+
+function workspaceSnapshotIsCurrent(ctx, wsPath, config) {
+	if (workspaceWriteStamp(wsPath) !== config.stamp) return false;
+	const latest = workspaceCacheGet(ctx, wsPath);
+	return latest?.config.version === config.version;
+}
+// Note: 原文、计划与提交版本绑定同一项目快照 —— .agents/notes/implemented/2026-11-23-workspace-config-ownership.md
+async function writeWorkspaceConfigFile(wsPath, config, { servers = config.servers, exclude, toolLoading }) {
 	await writeWorkspaceConfig(
 		wsPath,
-		{ servers, exclude, toolLoading: policy, previous: previous?.raw },
-		(path, text) => writeFileAtomic(path, text, { mode: 0o600 }),
-		(path, options) => mkdir(path, options),
+		{ servers, exclude, toolLoading, previous: config.raw },
+		(path, text) => withFileLock(path, async () => {
+			const current = await readWorkspaceConfigSource(path, readFile);
+			if (workspaceConfigVersion(current) !== config.version) {
+				throw new Error("FS_STALE_VERSION: 项目 MCP 配置在读取后已更改，请刷新后重试");
+			}
+			await writeFileAtomic(path, text, { mode: 0o600 });
+			// 在锁内推进缓存代次，解锁后读者不可能命中写入前的快照。
+			workspaceWriteEntry(wsPath).stamp += 1;
+		}),
+		mkdir,
 	);
-	// 写后自增写入代号：所有 app 的缓存条目下次读取时会因代号不符而失效，无需枚举缓存桶。
-	workspaceWriteEntry(wsPath).stamp += 1;
 }
 
 // ---- agent setup 时挂载到 agent scope ----
@@ -1141,37 +1275,50 @@ function toolsGenerationOf(ctx) {
 // 键是 (appRoot, 代次)。缓存整份（含 schemas）而不只是计数：tools 详情 RPC 要的就是那些
 // parameters，而它们已经在手里；代价是稳态多持有一次深拷贝，比每 5s 重算一次便宜。
 // ⚠️ 缓存里的 schema 对象是**共享**的：读方不得就地修改（要改先复制）。
-// 全局可见工具的快照（`ctx.tools.schemas()` 的返回）。面板的可见集与工具清单是**同一份事实**：
-// 一次枚举各自算一遍等于把宿主的深拷贝付两次，而 735 工具时那是 ~90–140ms/次。
-// 代次与工具清单共用（`tools/change` 派发时前进），所以两者永远同代。
+// 全局可见工具的快照（目录按 viewer=undefined 解析出的可见集，经 lossless 投影）。
+// 面板的可见集与工具清单是**同一份事实**：一次枚举各自算一遍等于把投影付两次。
+// revision 来自目录自己的 `tools/change` 计数，与 HostState 的工具代次同源但独立可用
+//（目录在 installAgentRuntime 之外也能工作，例如只装 ToolSearch 运行时的单测）。
 // ⚠️ 返回的数组与 schema 对象是**共享**的：读方不得就地修改。
 function globalToolSchemas(ctx) {
 	const state = hostStateOf(ctx);
+	const catalog = toolCatalogFor(ctx);
+	const revision = catalog.revision();
 	const hit = state.schemasCache;
-	if (hit !== undefined && hit.epoch === state.epoch) return hit.schemas;
-	const schemas = ctx.tools.schemas();
-	state.schemasCache = { epoch: state.epoch, schemas };
+	if (hit !== undefined && hit.revision === revision) return hit.schemas;
+	const schemas = catalog.schemas(undefined);
+	state.schemasCache = { revision, schemas };
 	return schemas;
 }
 function toolInventoryOf(ctx) {
 	const state = hostStateOf(ctx);
+	const revision = toolCatalogFor(ctx).revision();
 	const hit = state.inventoryCache;
-	if (hit !== undefined && hit.epoch === state.epoch) return hit.inventory;
+	if (hit !== undefined && hit.revision === revision) return hit.inventory;
 	const inventory = toolInventory(ctx, globalToolSchemas(ctx));
-	state.inventoryCache = { epoch: state.epoch, inventory };
+	state.inventoryCache = { revision, inventory };
 	return inventory;
+}
+// 全局 MCP 服务器名的**唯一口径**：本插件管理的 loader 条目 ∪ 宿主管辖的 ctx.mcpManager。
+// 项目页 exclude、ToolSearch 归属与「工具」页分组都消费这一份，绝不各自只读 half。
+function knownGlobalMcpNames(ctx) {
+	const names = new Set();
+	for (const entry of allMcpEntries(ctx)) names.add(entry.options.config.serverName);
+	for (const name of hostMcpServerNames(ctx)) names.add(name);
+	return [...names];
 }
 function denyForExclude(ctx, exclude) {
 	if (!exclude.length) return [];
-	const globalNames = allMcpEntries(ctx).map((entry) => entry.options.config.serverName);
+	const globalNames = knownGlobalMcpNames(ctx);
 	const state = hostStateOf(ctx);
-	const cacheKey = `${state.epoch}\u0000${globalNames.join("\u0000")}\u0000${exclude.join("\u0000")}`;
+	const revision = toolCatalogFor(ctx).revision();
+	const cacheKey = `${revision}\u0000${globalNames.join("\u0000")}\u0000${exclude.join("\u0000")}`;
 	const bucket = state.denyCache;
 	const hit = bucket.get(cacheKey);
 	if (hit !== undefined) return hit;
 	const excluded = new Set(exclude);
 	const deny = [];
-	for (const schema of ctx.tools.schemas()) {
+	for (const schema of globalToolSchemas(ctx)) {
 		const owners = globalNames.filter((name) => schema.name.startsWith(`mcp__${name}__`));
 		if (owners.length === 1 && excluded.has(owners[0])) deny.push(schema.name);
 	}
@@ -1186,19 +1333,137 @@ function applyWorkspaceRestrict(ctx, agentCtx, agent, exclude) {
 	const deny = denyForExclude(ctx, exclude);
 	// key 基于展开后的 deny 工具名：全局工具集变化或 exclude 变化都会触发重算。
 	const key = JSON.stringify(deny);
-	if (state.restrictKey === key) return;
+	if (state.restrictKey === key) {
+		state.excludeDeny = new Set(deny);
+		return;
+	}
 	if (state.restrictDisposer) { try { state.restrictDisposer(); } catch { /* noop */ } state.restrictDisposer = undefined; }
-	if (!deny.length) { state.restrictKey = key; clearWorkspaceRestrictError(state.wsPath); return; }
+	if (!deny.length) {
+		state.restrictKey = key;
+		state.excludeDeny = new Set();
+		clearWorkspaceRestrictError(state.wsPath);
+		return;
+	}
 	try {
 		state.restrictDisposer = agentCtx.tools.restrict({ deny });
 		// 仅在 restrict 真正生效后记账：先记账会让抛错的这次被误认为已应用，
 		// 之后同一 deny 因 key 命中被跳过，限制永远补不上。
 		state.restrictKey = key;
+		state.excludeDeny = new Set(deny);
 		clearWorkspaceRestrictError(state.wsPath);
 	} catch (error) {
 		state.restrictKey = undefined;
 		recordWorkspaceRestrictError(ctx, state.wsPath, deny, error);
 		ctx.logger?.warn?.(`mcp-manager: restrict(${deny.join(", ")}) 失败: ${error?.message ?? error}`);
+	}
+}
+// ---------- 0.3 Native 继承层 ToolSearch 隐藏（per-agent 独立 restrict）----------
+// 与 workspace exclude 的 restrict **完全分离**：两条 disposer 各自释放，多条 restrict 由宿主取交集。
+// 只处理继承层工具（全局 Loader MCP / 内置 / 条件工具）；项目工具走注册集合（isVisibleFor）。
+// 一旦该 Agent 被观测为 PTC，立刻释放这条 restrict（PTC 绑定必须保持完整）。
+function releaseToolSearchRestrict(state) {
+	if (state.toolSearchRestrictDisposer) {
+		try { state.toolSearchRestrictDisposer(); } catch { /* noop */ }
+		state.toolSearchRestrictDisposer = undefined;
+	}
+	state.toolSearchRestrictKey = undefined;
+	state.toolSearchDenied = new Set();
+}
+function denyForToolSearch(ctx, agent, state, deferredNames) {
+	const catalog = toolCatalogFor(ctx);
+	if (catalog.facts().shape !== "registry") return [];
+	if (typeof deferredNames?.has !== "function" || deferredNames.size === 0) return [];
+	const agentDefs = new Map(catalog.definitions(agent).map((definition) => [definition.name, definition]));
+	const inherited = catalog.inheritedDefinitions(agent);
+	if (!Array.isArray(inherited)) return null; // 父链/目录读不到：保持现状，不猜
+	const inheritedByName = new Map(inherited.map((definition) => [definition.name, definition]));
+	const projectNames = new Set(workspaceConnectionDefinitions(ctx, state.wsPath).map((definition) => definition.name));
+	const excluded = state.excludeDeny ?? new Set();
+	const deny = [];
+	for (const name of deferredNames) {
+		if (excluded.has(name) || projectNames.has(name)) continue;
+		const parent = inheritedByName.get(name);
+		if (parent === undefined) continue;
+		const own = agentDefs.get(name);
+		// Agent 自己作用域上的注册（或同名遮蔽者）不受 restrict 影响：跳过而不是假装藏住。
+		if (own !== undefined && own !== parent) continue;
+		deny.push(name);
+	}
+	deny.sort();
+	return deny;
+}
+function syncToolSearchRestrict(ctx, agent, state, nativeDeferral) {
+	if (!state) return;
+	const catalog = toolCatalogFor(ctx);
+	if (catalog.facts().shape !== "registry") return;
+	if (nativeDeferral === undefined) return; // 投影未就绪/视图不可读：保持现状，等下一轮对齐
+	if (nativeDeferral.mode !== "native") {
+		releaseToolSearchRestrict(state);
+		return;
+	}
+	const deny = denyForToolSearch(ctx, agent, state, nativeDeferral.deferred);
+	if (deny === null) return;
+	const key = JSON.stringify(deny);
+	if (state.toolSearchRestrictKey === key) {
+		state.toolSearchDenied = new Set(deny);
+		return;
+	}
+	if (state.toolSearchRestrictDisposer) {
+		try { state.toolSearchRestrictDisposer(); } catch { /* noop */ }
+		state.toolSearchRestrictDisposer = undefined;
+	}
+	if (!deny.length) {
+		state.toolSearchRestrictKey = key;
+		state.toolSearchDenied = new Set();
+		return;
+	}
+	try {
+		state.toolSearchRestrictDisposer = agent.ctx.tools.restrict({ deny });
+		state.toolSearchRestrictKey = key;
+		state.toolSearchDenied = new Set(deny);
+	} catch (error) {
+		state.toolSearchRestrictKey = undefined;
+		state.toolSearchDenied = new Set();
+		ctx.logger?.warn?.(`mcp-manager: ToolSearch restrict(${deny.join(", ")}) 失败: ${error?.message ?? error}`);
+	}
+}
+function setToolSearchDeferralProvider(ctx, provider) {
+	hostStateOf(ctx).toolSearchDeferralProvider = typeof provider === "function" ? provider : undefined;
+}
+function toolSearchDeniedNamesFor(agent) {
+	return agentWorkspaceStates.get(agent)?.toolSearchDenied ?? new Set();
+}
+function workspaceExcludedToolNamesFor(agent) {
+	return agentWorkspaceStates.get(agent)?.excludeDeny ?? new Set();
+}
+/**
+ * 单一同步出口：把所有存活 Agent（或指定的 agent/wsPath 子集）的项目工具投射与
+ * 0.3 Native restrict 对齐一次。策略写入口、运行时重装与 discovery 提交都只调它。
+ */
+function resyncAllLiveAgents(ctx, options = {}) {
+	const { agent, wsPath } = options;
+	const stateRoot = appRoot(ctx);
+	const provider = hostStateOf(ctx).toolSearchDeferralProvider;
+	const targets = agent !== undefined ? [agent] : [...agentWorkspaceStates.keys()];
+	for (const target of targets) {
+		const state = agentWorkspaceStates.get(target);
+		if (!state || state.root !== stateRoot) continue;
+		if (wsPath !== undefined && state.wsPath !== wsPath) continue;
+		const slots = hostStateOf(ctx).projectSlots.get(target);
+		if (slots) {
+			for (const slot of [...slots.values()]) {
+				try { syncSessionProjectTools(ctx, slot); } catch (error) {
+					ctx.logger?.warn?.(`mcp-manager: 同步项目工具投射失败: ${error?.message ?? error}`);
+				}
+			}
+		}
+		if (typeof provider === "function") {
+			try {
+				syncToolSearchRestrict(ctx, target, state, provider(target));
+			} catch (error) {
+				ctx.logger?.warn?.(`mcp-manager: 同步 ToolSearch restrict 失败: ${error?.message ?? error}`);
+			}
+		}
 	}
 }
 // 重算 exclude 并写入会话作用域。工具清单是**每一步**重新组装的（assemblies 读的是作用域视图），
@@ -1216,7 +1481,7 @@ async function reconcileWorkspaceRestricts(ctx, wsPath) {
 		// 多 app 同进程：别拿其他 app 的全局工具集去展开本 app 会话的 deny。
 		if (state.root !== root) continue;
 		if (!agent?.ctx) continue;
-		if (wsPath && state.wsPath !== wsPath) continue;
+		if (wsPath ? state.wsPath !== wsPath : !state.hasWorkspaceConfig) continue;
 		const group = byPath.get(state.wsPath);
 		if (group) group.push(agent);
 		else byPath.set(state.wsPath, [agent]);
@@ -1226,9 +1491,20 @@ async function reconcileWorkspaceRestricts(ctx, wsPath) {
 		try {
 			config = await readWorkspaceConfigCached(ctx, path);
 		} catch { continue; /* 下一次变化再重试 */ }
+		if (config.error || !workspaceSnapshotIsCurrent(ctx, path, config)) continue;
 		for (const agent of agents) {
 			try {
+				const state = agentWorkspaceStates.get(agent);
+				if (!state) continue;
+				state.hasWorkspaceConfig = !config.missing;
 				applyWorkspaceRestrict(ctx, agent.ctx, agent, config.exclude);
+				// exclude 变化/全局工具集变化都可能改变 ToolSearch 的继承层隐藏集合。
+				const provider = hostStateOf(ctx).toolSearchDeferralProvider;
+				if (typeof provider === "function") {
+					try { syncToolSearchRestrict(ctx, agent, state, provider(agent)); } catch (error) {
+						ctx.logger?.warn?.(`mcp-manager: 同步 ToolSearch restrict 失败: ${error?.message ?? error}`);
+					}
+				}
 			} catch { /* 下一次变化再重试 */ }
 		}
 	}
@@ -1283,30 +1559,66 @@ function readyTimeoutOf(server) {
 	return server.readyTimeoutMs === undefined ? DEFAULT_READY_TIMEOUT_MS : server.readyTimeoutMs;
 }
 async function waitForConnectionReady(entry, deadline, signal) {
-	if (entry.fiber === undefined) return 'ready';
-	// 创建已被取消（宿主在 agent/created 载荷里给了 signal）：别再把这次创建按在预算上。
-	if (signal?.aborted) return 'skipped';
+	if (signal?.aborted) return;
 	const remaining = deadline - Date.now();
-	if (remaining <= 0) return 'timeout';
+	if (remaining <= 0) return;
 	let timer;
 	const timeout = new Promise((resolve) => {
-		timer = setTimeout(() => resolve('timeout'), remaining);
+		timer = setTimeout(resolve, remaining);
 		timer.unref?.();
 	});
-	let resolveAbort;
-	const onAbort = () => resolveAbort?.('skipped');
-	const aborted = signal
-		? new Promise((resolve) => { resolveAbort = resolve; signal.addEventListener("abort", onAbort, { once: true }); })
-		: undefined;
+	let onAbort;
+	const aborted = signal && new Promise((resolve) => {
+		onAbort = () => resolve();
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+	// 状态订阅的释放必须幂等且覆盖所有出口（超时、signal.abort、正常终态）：
+	// 迟到回调看到 active=false 后直接返回，不会在等待已经结束后再触发一次 resolve。
+	let off;
+	let active = true;
+	const stop = () => {
+		if (!active) return;
+		active = false;
+		try { off?.(); } catch { /* 监听器已随连接释放：清理是幂等的 */ }
+		off = undefined;
+	};
+	// "激活结束"与"业务已连接"是两件事（P5）：`entry.ready` 只表示本插件的挂载流程走完，
+	// 真实宿主在激活后还可能处于 connecting/reconnecting/waiting-*。所以先等激活，再按状态
+	// 句柄等**业务终态**（connected / failed / closed），而不是"第一次尝试结束了就当就绪"。
+	const settled = async () => {
+		await entry.ready;
+		const handle = entry.statusHandle;
+		if (handle === undefined) return;
+		const now = connectionStatusOf(handle);
+		if (now.connected || now.state === "failed" || now.state === "closed") return;
+		await new Promise((resolve) => {
+			const finish = () => {
+				if (!active) return;
+				stop();
+				resolve();
+			};
+			const check = () => {
+				if (!active) return;
+				const status = connectionStatusOf(handle);
+				if (!status.connected && status.state !== "failed" && status.state !== "closed") return;
+				finish();
+			};
+			try {
+				off = handle.onChange?.(check);
+			} catch {
+				off = undefined;
+			}
+			// 宿主没有可用的状态订阅时立刻返回，退回"只等激活结束"，不白等满预算。
+			if (typeof off !== "function") finish();
+			else check();
+		});
+	};
 	try {
-		return await Promise.race([
-			Promise.resolve(entry.fiber).then(() => 'ready', () => 'failed'),
-			timeout,
-			aborted,
-		].filter(Boolean));
+		await Promise.race([settled(), timeout, ...(aborted ? [aborted] : [])]);
 	} finally {
 		clearTimeout(timer);
-		signal?.removeEventListener("abort", onAbort);
+		if (onAbort) signal.removeEventListener("abort", onAbort);
+		stop();
 	}
 }
 // 会话记录 + 生命周期归属：同一会话只登记一次。配置变更后的 reconcile 会重跑挂载路径，
@@ -1316,8 +1628,24 @@ function ensureAgentWorkspaceState(ctx, agentCtx, agent, wsPath) {
 	if (existing) return existing;
 	// 不允许缺少 effect()：没有生命周期归属就宁可不挂项目 MCP。
 	if (typeof agentCtx.effect !== "function") throw new Error("会话作用域没有 effect()，无法为项目 MCP 建立生命周期归属");
-	agentCtx.effect(() => () => { agentWorkspaceStates.delete(agent); }, "mcp-manager.workspaceScope");
-	const state = { root: appRoot(ctx), wsPath, restrictKey: undefined, restrictDisposer: undefined, toolLoading: undefined };
+	agentCtx.effect(() => () => {
+		const state = agentWorkspaceStates.get(agent);
+		if (state?.toolSearchRestrictDisposer) {
+			try { state.toolSearchRestrictDisposer(); } catch { /* noop */ }
+		}
+		agentWorkspaceStates.delete(agent);
+	}, "mcp-manager.workspaceScope");
+	const state = {
+		root: appRoot(ctx),
+		wsPath,
+		restrictKey: undefined,
+		restrictDisposer: undefined,
+		excludeDeny: new Set(),
+		toolLoading: undefined,
+		toolSearchRestrictKey: undefined,
+		toolSearchRestrictDisposer: undefined,
+		toolSearchDenied: new Set(),
+	};
 	agentWorkspaceStates.set(agent, state);
 	return state;
 }
@@ -1349,114 +1677,67 @@ function setAgentToolLoadingPolicy(ctx, wsPath, policy) {
 // 也能用 agent.ctx 建立作用域注册与生命周期归属——不再需要碰 agents.create/resume。
 // 监听器**绝不抛错**：宿主的语义是「a listener failure rejects」，抛出去等于否决整个会话创建，
 // 所以这里任何失败都只记账 + 告警，让会话照常开起来。
-async function mountProjectMcpForAgent(ctx, agent, generation, options = {}) {
-	// awaitReady=false 用在"会话已经活着、只是配置变了"的场合（reconcile）：那时没有"首轮"要保护，
-	// 而逐个会话各等一次就绪预算会让一次面板保存阻塞 N×预算（3 个会话 + 不可达服务器 = 十几秒）。
-	// 工具照样会到：连接就绪后 tools/change 会补投射。
-	const awaitReady = options.awaitReady !== false;
-	const signal = options.signal;
+async function mountProjectMcpForAgent(ctx, agent, options = {}) {
 	const agentCtx = agent?.ctx;
 	if (!agentCtx) {
-		// 官方契约保证载荷里的 agent 带 ctx（Agent 接口公开 ctx 与 session）。拿不到只能是契约变了：
-		// 明确告警后放行，不假装挂上了，也不拿自己的猜测去填一个 agent。
 		ctx.logger?.warn?.("mcp-manager: agent/created 未提供 agent.ctx（dsh-agent 契约已变？），本次不挂载项目 MCP");
 		return;
 	}
 	const cwd = agent.session?.header?.cwd;
-	if (typeof cwd === "string" && cwd.length > 0) {
-		const wsPath = canonicalWorkspacePath(cwd);
-		try {
-			const config = await readWorkspaceConfigCached(ctx, wsPath);
-			if (!config.error && !config.missing) {
-				// 会话记录只承载「本会话属于哪个项目 + restrict 展开到哪一步」。它不再是任何
-				// 存活性凭据：共享连接的引用由 commitSharedConnection 交给 cordis 的 effect 持有。
-				const wsState = ensureAgentWorkspaceState(ctx, agentCtx, agent, wsPath);
-				// 策略随挂载时的配置一起固定下来；改配置走 reconcile/下一次挂载（与 error/exclude 同一条语义）。
-				wsState.toolLoading = config.toolLoading;
-				// 本次挂载的共享就绪预算（见 waitForConnectionReady）：取各 server 上限里的最大值，
-				// 而不是逐个相加 —— 预算是给「这次会话创建」的，不是给每个 server 各发一份。
-				let readyDeadline = Date.now();
-				for (const server of config.servers) {
-					if (server.disabled) continue;
-					readyDeadline = Math.max(readyDeadline, Date.now() + readyTimeoutOf(server));
-				}
-				for (const server of config.servers) {
-					if (server.disabled) continue;
-					try {
-						// 配置变了就**就地重载**（而不是继续复用旧连接）：这就是宿主对配置条目的既有
-						// 语义（mcp-client README："Editing the configuration entry reloads the server
-						// connection in place, and unchanged names stay unchanged"）。工具名是
-						// (serverName, rawName) 的纯函数，所以重载不会让会话历史/权限规则失效。
-						// 挂载路径上做这件事，是为了让「手改 .dsh/mcp.json」也在下一次挂载时被采纳
-						//（面板写盘那条路径另有 reconcile 立刻对齐）。
-						// 两条"要换掉旧连接"的理由，都必须把它交出来：配置变了（就地重载），
-						// 或上一轮重连已经耗尽（按需重建）。**丢掉这个返回值就是 bug** ——
-						// 后面的 repointConnectionSlots 拿不到旧 entry，同项目其他存活会话的槽位
-						// 就会一直指向已销毁的连接，永久读不到工具（只有正在挂载的这个被顺带修好）。
-						const dead = await retireDeadConnection(ctx, wsPath, server);
-						const previous = dead ?? (await retireStaleConnection(ctx, wsPath, server));
-						// 共享连接：每 (wsPath, serverName) 全 app 只挂一份官方 mcp-client，所以 serverName
-						// 只登记一次——同项目再开多少个会话都不会再撞名。
-						const entry = await acquireSharedConnection(ctx, wsPath, server);
-					// defer 是活值：它不在 clientConfig / configFingerprint 里（不该触发重连），
-					// 所以每次挂载按当前配置刷新一次。ToolSearch 的配置桥读的就是这个字段。
-					entry.defer = server.defer === true;
-						// 就地重载：把其余会话的槽位一起改指新连接，否则旧 scope 一销毁，它们的投射
-						// 就会读到空集，随后 tools/change 的幂等重算会把工具全撤掉。
-						if (previous) repointConnectionSlots(ctx, previous, entry);
-						// 提交：把引用交给 cordis。会话在建连期间被销毁、或本插件已 HMR 卸载时返回 null，
-						// 引用已在里面归还。
-						const slot = commitSharedConnection(ctx, agentCtx, agent, entry, generation);
-						if (!slot) break;
-						if (server.failOnStartupError) {
-							// 与 mcp-client 全局语义一致：显式要求“启动失败阻止”的服务器等待就绪。
-							// 这条等待是用户显式选择的，不受共享预算约束。
-							try {
-								await entry.fiber;
-								clearWorkspaceMountError(wsPath, server.name);
-							} catch (error) {
-								recordWorkspaceMountError(ctx, wsPath, server.name, error);
-								ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${server.name} 启动失败: ${error?.message ?? error}`);
-							}
-						} else {
-							// 默认路径：在共享预算内等就绪，好让工具赶在首轮组装之前进声明
-							//（宿主契约：tools appear before the harness starts its first turn）。
-							const outcome = awaitReady ? await waitForConnectionReady(entry, readyDeadline, signal) : 'skipped';
-							if (outcome === 'ready') {
-								clearWorkspaceMountError(wsPath, server.name);
-							} else if (outcome === 'timeout' || outcome === 'skipped') {
-								// 没等到（或不打算等）就先放行；就绪后由 tools/change 补投射。
-								void Promise.resolve(entry.fiber).then(
-									() => clearWorkspaceMountError(wsPath, server.name),
-									(error) => {
-										recordWorkspaceMountError(ctx, wsPath, server.name, error);
-										ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${server.name} 加载失败: ${error?.message ?? error}`);
-									},
-								);
-							} else {
-								// fiber 自己拒绝了这条连接。**原始错误就是全部线索**（配置被宿主拒绝、
-								// serverName 已被占用…），所以再 await 一次把它取出来如实记账；
-								// 只有确实取不到时才退到「fiber N」这种没有原因的兜底话。
-								// 再 await 是安全的：cordis 的 await() 只等生命周期收尾并重抛已缓存的
-								// 启动错误，不会重跑插件（见 Fiber.await）。
-								let reason;
-								try { await entry.fiber; } catch (error) { reason = error; }
-								recordWorkspaceMountError(ctx, wsPath, server.name,
-									reason ?? new Error(`共享连接启动失败（fiber ${entry.fiber?.state}）`));
-								ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${server.name} 启动失败: ${reason?.message ?? `fiber ${entry.fiber?.state}`}`);
-							}
-						}
-						// 把当前已注册的工具投射进本会话 own 层（通常为空，等 tools/change 补）。
-						syncSessionProjectTools(ctx, slot);
-					} catch (error) {
-						recordWorkspaceMountError(ctx, wsPath, server.name, error);
-						ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${server.name} 挂载失败: ${error?.message ?? error}`);
-					}
-				}
-				applyWorkspaceRestrict(ctx, agentCtx, agent, config.exclude);
+	const provider = hostStateOf(ctx).toolSearchDeferralProvider;
+	if (typeof cwd !== "string" || cwd.length === 0) {
+		// 没有工作区路径的会话仍要受 0.3 Native 全局/继承层按需策略约束：登记状态后同步一次 restrict。
+		const state = ensureAgentWorkspaceState(ctx, agentCtx, agent, null);
+		if (typeof provider === "function") {
+			try { syncToolSearchRestrict(ctx, agent, state, provider(agent)); } catch (error) {
+				ctx.logger?.warn?.(`mcp-manager: 同步 ToolSearch restrict 失败: ${error?.message ?? error}`);
 			}
+		}
+		return;
+	}
+	const wsPath = canonicalWorkspacePath(cwd);
+	// 会话归属不依赖配置文件存在：面板首建配置后也能找回已经运行的会话。
+	ensureAgentWorkspaceState(ctx, agentCtx, agent, wsPath);
+	await reconcileWorkspaceConnections(ctx, wsPath, { creatingAgent: agent, signal: options.signal });
+}
+
+async function syncWorkspaceForAgent(ctx, agent, state, config, desired, generation, { isCurrent, readyDeadline, signal }) {
+	if (agentWorkspaceStates.get(agent) !== state) return;
+	const { wsPath } = state;
+	const agentCtx = agent.ctx;
+	for (const server of desired.values()) {
+		if (!isCurrent()) return;
+		try {
+			const entry = await acquireSharedConnection(ctx, wsPath, server, isCurrent);
+			if (!entry || !isCurrent() || entry.released) {
+				if (entry) releaseSharedConnection(ctx, entry);
+				if (!generation.active) ctx.logger?.warn?.(`mcp-manager: 插件已卸载，放弃项目 MCP ${server.name} 的建连`);
+				return;
+			}
+			entry.defer = server.defer === true;
+			const slot = commitSharedConnection(ctx, agentCtx, agent, entry);
+			if (!slot) return;
+			if (readyDeadline !== undefined) {
+				if (server.failOnStartupError) await entry.ready;
+				else await waitForConnectionReady(entry, readyDeadline, signal);
+			}
+			if (!isCurrent()) return;
+			syncSessionProjectTools(ctx, slot);
 		} catch (error) {
-			ctx.logger?.warn?.(`mcp-manager: 项目 MCP 作用域初始化失败 ${cwd}: ${error?.message ?? error}`);
+			if (!isCurrent()) return;
+			recordWorkspaceMountError(ctx, wsPath, server.name, error);
+			ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${server.name} 挂载失败: ${error?.message ?? error}`);
+		}
+	}
+	if (!isCurrent() || agentWorkspaceStates.get(agent) !== state) return;
+	state.configVersion = config.version;
+	state.hasWorkspaceConfig = !config.missing;
+	state.toolLoading = config.toolLoading;
+	applyWorkspaceRestrict(ctx, agentCtx, agent, config.exclude);
+	const provider = hostStateOf(ctx).toolSearchDeferralProvider;
+	if (typeof provider === "function") {
+		try { syncToolSearchRestrict(ctx, agent, state, provider(agent)); } catch (error) {
+			ctx.logger?.warn?.(`mcp-manager: 同步 ToolSearch restrict 失败: ${error?.message ?? error}`);
 		}
 	}
 }
@@ -1473,6 +1754,9 @@ async function mountProjectMcpForAgent(ctx, agent, generation, options = {}) {
 function installAgentRuntime(ctx) {
 	if (typeof ctx.on !== "function") throw new Error("mcp-manager: 宿主 context 没有 on()，无法订阅 agent/created");
 	if (typeof ctx.effect !== "function") throw new Error("mcp-manager: 宿主 context 没有 effect()，无法为项目 MCP 挂载器建立生命周期归属");
+	// 装配期预热工具目录（订阅 tools/change 与异步建 scope 都在首次调用时启动）：
+	// 漏掉启动早期的变化或首读必然未就绪，都会让目录/候选集在首个回合缺工具。
+	toolCatalogFor(ctx);
 	// 本代挂载器的令牌：飞行中的挂载靠它判断「我还该不该接管资源」（HMR/卸载后即失效）。
 	const generation = { active: true };
 	let disposeAgentCreated;
@@ -1503,6 +1787,7 @@ function installAgentRuntime(ctx) {
 		for (const [agent, state] of agentWorkspaceStates) {
 			if (state.root !== root) continue;
 			if (state.restrictDisposer) { try { state.restrictDisposer(); } catch { /* noop */ } }
+			if (state.toolSearchRestrictDisposer) { try { state.toolSearchRestrictDisposer(); } catch { /* noop */ } }
 			agentWorkspaceStates.delete(agent);
 		}
 		// 本实例的全部可变状态一处清（R7）：per-root 的容器、代次、以及"我在进程级表里写过
@@ -1523,6 +1808,7 @@ function installAgentRuntime(ctx) {
 	hostStateOf(ctx).generation = generation;
 	try {
 		disposeAgentCreated = ctx.on("agent/created", async (payload) => {
+			if (!generation.active || hostStateOf(ctx).generation !== generation) return;
 			// 边界（显式且必须）：宿主把本监听器的抛错当作「否决这次会话创建」。一个连不上的 MCP
 			// 服务器绝不能把用户挡在会话门外，所以这里把一切错误吞成日志——挂载失败本身由
 			// mountProjectMcpForAgent 逐 server 记账（面板可见），不靠抛错表达。
@@ -1530,7 +1816,9 @@ function installAgentRuntime(ctx) {
 			// 监听器 reject，正好破坏这条边界。签名只声明"有个载荷"，取值放在 try 里面。
 			const payloadAgent = payload?.agent;
 			try {
-				await mountProjectMcpForAgent(ctx, payloadAgent, generation, { signal: payload?.signal });
+				// 首轮之前确保工具目录就绪：0.3 PTC 的候选集/绑定与 Native 的继承层读取都依赖它。
+				await toolCatalogFor(ctx).ready;
+				await mountProjectMcpForAgent(ctx, payloadAgent, { signal: payload?.signal });
 			} catch (error) {
 				ctx.logger?.error?.(`mcp-manager: agent/created 挂载流程异常（已吞掉，不阻断会话创建）: ${error?.message ?? error}`);
 			}
@@ -1552,6 +1840,12 @@ export {
 	liveAgents,
 	assertRegisteredWorkspace,
 	canonicalWorkspacePath,
+	knownGlobalMcpNames,
+	setToolSearchDeferralProvider,
+	syncToolSearchRestrict,
+	toolSearchDeniedNamesFor,
+	workspaceExcludedToolNamesFor,
+	resyncAllLiveAgents,
 	installAgentRuntime,
 	listWorkspaceRecords,
 	liveWorkspaceAgentCount,
@@ -1566,11 +1860,18 @@ export {
 	setAgentToolLoadingPolicy,
 	toolInventoryOf,
 	toolsGenerationOf,
+	setToolVisibility,
+	resyncAgentProjections,
+	workspaceConnectionDefinitions,
 	withRegisteredWorkspaceWrite,
 	workspaceConnectionStatus,
 	workspaceMountErrorsView,
 	workspaceRestrictErrorView,
 	workspaceScopeErrorsView,
 	workspaceToolSchemas,
-	writeWorkspaceConfigFile,
 };
+
+
+
+
+

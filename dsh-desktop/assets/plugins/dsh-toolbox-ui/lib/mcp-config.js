@@ -3,6 +3,11 @@ import { isSafeExpression, makeEnvExpression, makeExpression } from './env-expre
 import { MCP_CATALOG, CATEGORY_ORDER, CATEGORY_LABELS, MCP_COPY_FIELDS, catalogById } from './mcp-catalog.js'
 import { hasOwn, setOwn } from './own-property.js'
 import { JS_TAG, getNode, getValue, nodeValue, scalarValue } from './yaml-node.js'
+import { MANAGED_VALUE_FIELDS, PLUGIN_VALUE_FIELDS, assertNewMcpValues, expressionText, isPreservedAt, preservedPathKey } from './mcp-value-schema.js'
+import { isDeepStrictEqual } from 'node:util'
+
+// Only controlled Host normalization can attach provenance; JSON payload properties cannot recreate it.
+const PRESERVED_CONFIG_VALUES = new WeakMap()
 
 export const MCP_PLUGIN_NAME = '@deepseek-ai/dsh-mcp-client'
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
@@ -10,7 +15,7 @@ const MAX_TIMER_DELAY_MS = 2147483647
 // 面板表单拥有并投影给 mcp-client 的字段面。export 出来给 RPC 层构造"同步回内存 entry 的
 // config"用——那里必须用**同一份**字段清单，另抄一份迟早和这里漂移（加了字段忘了改第二处，
 // 于是内存 config 缺字段、热加载后行为与 patch 不一致）。
-export const MANAGED_CONFIG_FIELDS = ['transport', 'command', 'args', 'env', 'cwd', 'url', 'headers', 'toolCallTimeoutMs', 'failOnStartupError', 'reconnect']
+export const MANAGED_CONFIG_FIELDS = MANAGED_VALUE_FIELDS
 // 插件自有的**全局**字段：ToolSearch 延迟加载开关。与 MANAGED_CONFIG_FIELDS 分开记账——
 // 后者是"面板表单拥有并投影给 mcp-client 的字段面"，前者由本插件自己消费
 // （tool-search-config.deferServersOf 读 loader 条目原值）。mcp-client 对未知键是
@@ -18,7 +23,7 @@ export const MANAGED_CONFIG_FIELDS = ['transport', 'command', 'args', 'env', 'cw
 // 原样透传不抛错，所以放在 patch 里安全。idleTimeoutMs/readyTimeoutMs 是项目级自有字段，
 // 不走这里（项目配置由 workspace-config 往返）。
 // export 的理由同 MANAGED_CONFIG_FIELDS：RPC 层构造"同步回内存 entry 的 config"时要用同一份清单。
-export const PLUGIN_OWN_CONFIG_FIELDS = ['defer']
+export const PLUGIN_OWN_CONFIG_FIELDS = PLUGIN_VALUE_FIELDS
 // 分类取值域与标签都来自生成的目录文件：那里是唯一真相源，顺序由生成器的 CATEGORY_ORDER
 // 决定（生成器会按它重排 MCP_CATALOG，面板的 chips 因此取到的首次出现序就是它）。
 // 再抄一份到这里就会漂移（加了分类忘了改第二处，市场的 chips 会缺一个分组）。
@@ -158,28 +163,31 @@ function expressionValue(value) {
   return makeExpression(tokens)
 }
 
-function normalizeMap(value, field, warnings, serverName) {
+function normalizeMap(value, field, warnings, serverName, preservedValues) {
   if (value === undefined) return undefined
-  if (!isObject(value)) throw new Error(`${serverName}.${field} 必须是对象`)
+  if (isPreservedAt(preservedValues, [field], value)) return value
+  if (!isObject(value) || expressionText(value) !== undefined) throw new Error(`${serverName}.${field} 必须是字符串值对象`)
   const result = {}
   for (const [key, raw] of Object.entries(value)) {
-    if (typeof raw === 'string') setOwn(result, key, expressionValue(raw))
+    if (isPreservedAt(preservedValues, [field, key], raw)) setOwn(result, key, raw)
+    else if (typeof raw === 'string') setOwn(result, key, expressionValue(raw))
     else if (raw === null) {
       setOwn(result, key, '')
       warnings.push(`${serverName}.${field}.${key} 不是字符串，已转换为空字符串`)
-    } else {
-      setOwn(result, key, expressionValue(String(raw)))
+    } else if (typeof raw === 'number' && Number.isFinite(raw) || typeof raw === 'boolean') {
+      setOwn(result, key, String(raw))
       warnings.push(`${serverName}.${field}.${key} 不是字符串，已转换为字符串`)
-    }
+    } else throw new Error(`${serverName}.${field}.${key} 必须是字符串或可转换的原始值，不能是对象`)
   }
   return result
 }
 
-function normalizeArgs(value, serverName, warnings) {
+function normalizeArgs(value, serverName, warnings, preservedValues) {
   if (value === undefined) return undefined
+  if (isPreservedAt(preservedValues, ['args'], value)) return value
   if (Array.isArray(value)) {
     if (!value.every((item) => typeof item === 'string')) throw new Error(`${serverName}.args 必须全部是字符串`)
-    return value.map(expressionValue)
+    return value.map((item) => expressionValue(item))
   }
   if (typeof value === 'string') {
     warnings.push(`${serverName}.args 是字符串，已作为一个完整参数保留；DSH 不会按 shell 规则拆分`)
@@ -211,15 +219,18 @@ function warnUnsupported(raw, serverName, warnings) {
   for (const field of Object.keys(raw)) if (!known.has(field)) warnings.push(`${serverName}.${field} 不是 DSH MCP 字段，已忽略`)
 }
 
-function normalizeEntry(name, input, warnings) {
+function normalizeEntry(name, input, warnings, preservedValues) {
   if (!isObject(input)) throw new Error(`${name} 必须是对象`)
+  assertNewMcpValues(input)
   const raw = isObject(input.transport) ? { ...input, ...input.transport } : input
+  if (raw !== input) assertNewMcpValues(raw)
+  const kept = (field) => isPreservedAt(preservedValues, [field], raw[field])
   const serverName = String(raw.serverName || raw.name || name).trim()
   if (!SERVER_NAME_PATTERN.test(serverName)) throw new Error(`${serverName || name} 不符合 DSH serverName 格式：[A-Za-z0-9_-]{1,32}`)
   warnUnsupported(raw, serverName, warnings)
-  const hasCommand = typeof raw.command === 'string' && raw.command.trim() !== ''
+  const hasCommand = kept('command') || typeof raw.command === 'string' && raw.command.trim() !== ''
   const url = raw.url ?? raw.serverUrl ?? raw.server_url
-  const hasUrl = typeof url === 'string' && url.trim() !== ''
+  const hasUrl = kept('url') || typeof url === 'string' && url.trim() !== ''
   if (hasCommand && hasUrl) throw new Error(`${serverName} 同时包含 command 和 url，无法判断传输方式`)
   let transport = raw.type ?? (typeof raw.transport === 'string' ? raw.transport : undefined)
   if (!transport) transport = hasCommand ? 'stdio' : hasUrl ? 'streamable-http' : undefined
@@ -231,19 +242,22 @@ function normalizeEntry(name, input, warnings) {
   const result = { name: serverName, transport }
   if (transport === 'stdio') {
     if (!hasCommand) throw new Error(`${serverName} 的 stdio 配置缺少 command`)
-    result.command = expressionValue(raw.command.trim())
-    const args = normalizeArgs(raw.args, serverName, warnings)
-    if (args?.length) result.args = args
-    const env = normalizeMap(raw.env, 'env', warnings, serverName)
-    if (env && Object.keys(env).length) result.env = env
+    result.command = kept('command') ? raw.command : expressionValue(raw.command.trim())
+    const args = normalizeArgs(raw.args, serverName, warnings, preservedValues)
+    if (kept('args') || args?.length) result.args = args
+    const env = normalizeMap(raw.env, 'env', warnings, serverName, preservedValues)
+    if (kept('env') || env && Object.keys(env).length) result.env = env
     if (raw.cwd !== undefined) {
-      if (typeof raw.cwd !== 'string') throw new Error(`${serverName}.cwd 必须是字符串`)
-      if (raw.cwd) result.cwd = expressionValue(raw.cwd)
+      if (kept('cwd')) result.cwd = raw.cwd
+      else {
+        if (typeof raw.cwd !== 'string') throw new Error(`${serverName}.cwd 必须是字符串`)
+        if (raw.cwd) result.cwd = expressionValue(raw.cwd)
+      }
     }
   } else {
-    const normalizedUrl = hasUrl ? expressionValue(url.trim()) : ''
+    const normalizedUrl = kept('url') ? raw.url : hasUrl ? expressionValue(url.trim()) : ''
     if (!hasUrl) throw new Error(`${serverName} 的 HTTP 配置需要 http(s):// URL`)
-    if (!normalizedUrl.startsWith('!!js ')) {
+    if (!kept('url') && !normalizedUrl.startsWith('!!js ')) {
       let parsedUrl
       try {
         parsedUrl = new URL(normalizedUrl)
@@ -253,26 +267,27 @@ function normalizeEntry(name, input, warnings) {
       if (!['http:', 'https:'].includes(parsedUrl.protocol) || !parsedUrl.hostname) throw new Error(`${serverName} 的 HTTP 配置需要有效的 http(s):// URL`)
     }
     result.url = normalizedUrl
-    const headers = normalizeMap(raw.headers, 'headers', warnings, serverName)
-    if (headers && Object.keys(headers).length) result.headers = headers
+    const headers = normalizeMap(raw.headers, 'headers', warnings, serverName, preservedValues)
+    if (kept('headers') || headers && Object.keys(headers).length) result.headers = headers
   }
   if (raw.toolCallTimeoutMs !== undefined) {
-    if (!Number.isSafeInteger(raw.toolCallTimeoutMs) || raw.toolCallTimeoutMs < 1) throw new Error(`${serverName}.toolCallTimeoutMs 必须是正整数`)
+    if (!kept('toolCallTimeoutMs') && (!Number.isSafeInteger(raw.toolCallTimeoutMs) || raw.toolCallTimeoutMs < 1)) throw new Error(`${serverName}.toolCallTimeoutMs 必须是正整数`)
     result.toolCallTimeoutMs = raw.toolCallTimeoutMs
   }
   if (raw.failOnStartupError !== undefined) {
-    if (typeof raw.failOnStartupError !== 'boolean') throw new Error(`${serverName}.failOnStartupError 必须是布尔值`)
+    if (!kept('failOnStartupError') && typeof raw.failOnStartupError !== 'boolean') throw new Error(`${serverName}.failOnStartupError 必须是布尔值`)
     result.failOnStartupError = raw.failOnStartupError
   }
   // 工具延迟加载开关（插件自有字段，不下发给 mcp-client）：true = 该服务器的工具走
   // ToolSearch 按需加载而非全量常驻（docs/mcp-tool-search-design.md）。与 idleTimeoutMs
   // 同样属于"配置面但不是 mcp-client 字段"，因此不进 MANAGED_CONFIG_FIELDS。
   if (raw.defer !== undefined) {
-    if (typeof raw.defer !== 'boolean') throw new Error(`${serverName}.defer 必须是布尔值`)
+    if (!kept('defer') && typeof raw.defer !== 'boolean') throw new Error(`${serverName}.defer 必须是布尔值`)
     result.defer = raw.defer
   }
-  if (raw.reconnect !== undefined) {
-    if (!isObject(raw.reconnect)) throw new Error(`${serverName}.reconnect 必须是对象`)
+  if (kept('reconnect')) result.reconnect = raw.reconnect
+  else if (raw.reconnect !== undefined) {
+    if (!isObject(raw.reconnect) || expressionText(raw.reconnect) !== undefined) throw new Error(`${serverName}.reconnect 必须是重连字段对象，不能是新表达式对象`)
     const reconnect = {}
     const reconnectFields = ['enabled', 'initialDelayMs', 'maxDelayMs', 'maxAttempts']
     for (const key of reconnectFields) if (raw.reconnect[key] !== undefined) reconnect[key] = raw.reconnect[key]
@@ -291,7 +306,7 @@ function normalizeEntry(name, input, warnings) {
     result.reconnect = reconnect
   }
   if (raw.disabled !== undefined) {
-    if (typeof raw.disabled !== 'boolean') throw new Error(`${serverName}.disabled 必须是布尔值`)
+    if (!kept('disabled') && typeof raw.disabled !== 'boolean') throw new Error(`${serverName}.disabled 必须是布尔值`)
     result.disabled = raw.disabled
   } else if (raw.directTools === true) result.disabled = false
   else if (raw.directTools === false) result.disabled = true
@@ -300,30 +315,37 @@ function normalizeEntry(name, input, warnings) {
   // 面板重建或插件卸载。它按 server 生效，属于项目配置面，因此**不**进 MANAGED_CONFIG_FIELDS
   // （那条清单是全局 profile patch 的投影面，写进去等于把它泄漏成全局字段）。
   if (raw.idleTimeoutMs !== undefined) {
-    if (!Number.isSafeInteger(raw.idleTimeoutMs) || raw.idleTimeoutMs < 0) throw new Error(`${serverName}.idleTimeoutMs 必须是非负整数（0 = 不回收）`)
-    if (raw.idleTimeoutMs > MAX_TIMER_DELAY_MS) throw new Error(`${serverName}.idleTimeoutMs 不能大于 ${MAX_TIMER_DELAY_MS}`)
+    if (!kept('idleTimeoutMs') && (!Number.isSafeInteger(raw.idleTimeoutMs) || raw.idleTimeoutMs < 0)) throw new Error(`${serverName}.idleTimeoutMs 必须是非负整数（0 = 不回收）`)
+    if (!kept('idleTimeoutMs') && raw.idleTimeoutMs > MAX_TIMER_DELAY_MS) throw new Error(`${serverName}.idleTimeoutMs 不能大于 ${MAX_TIMER_DELAY_MS}`)
     result.idleTimeoutMs = raw.idleTimeoutMs
   }
   // 挂载时等待这条连接就绪的**总预算**（毫秒，0 = 不等）。目的只有一个：让「首轮请求里就有工具」
   // 成为确定性结果，而不是一场竞态（mcp-client README 的第一条契约就是 tools appear before the
   // first turn）。超时不算失败：会话照常创建，面板按 fiber 状态如实显示「连接中/连接失败」。
   if (raw.readyTimeoutMs !== undefined) {
-    if (!Number.isSafeInteger(raw.readyTimeoutMs) || raw.readyTimeoutMs < 0) throw new Error(`${serverName}.readyTimeoutMs 必须是非负整数（0 = 不等就绪）`)
-    if (raw.readyTimeoutMs > MAX_TIMER_DELAY_MS) throw new Error(`${serverName}.readyTimeoutMs 不能大于 ${MAX_TIMER_DELAY_MS}`)
+    if (!kept('readyTimeoutMs') && (!Number.isSafeInteger(raw.readyTimeoutMs) || raw.readyTimeoutMs < 0)) throw new Error(`${serverName}.readyTimeoutMs 必须是非负整数（0 = 不等就绪）`)
+    if (!kept('readyTimeoutMs') && raw.readyTimeoutMs > MAX_TIMER_DELAY_MS) throw new Error(`${serverName}.readyTimeoutMs 不能大于 ${MAX_TIMER_DELAY_MS}`)
     result.readyTimeoutMs = raw.readyTimeoutMs
   }
+  if (preservedValues?.size) PRESERVED_CONFIG_VALUES.set(result, { name: serverName, values: preservedValues })
   return result
 }
 
-export function normalizeMcpImport(input) {
+export function normalizeMcpImport(input, { preservedValues } = {}) {
+  if (preservedValues !== undefined && !(preservedValues instanceof Map)) throw new TypeError('内部保留值必须是 Map')
   if (!isObject(input)) throw new Error('JSON 根节点必须是对象')
+  assertNewMcpValues(input)
   if (Array.isArray(input.inputs) && input.inputs.length) throw new Error('VS Code inputs 需要交互式取值，DSH 当前不支持安全转换')
   if (hasOwn(input, 'mcpServers') && hasOwn(input, 'servers')) throw new Error('JSON 同时包含 mcpServers 和 servers，无法确定应导入哪一组')
   let source = input.mcpServers ?? input.servers
   if (source === undefined && (input.command || input.url || input.serverUrl)) source = { [input.name || input.serverName || 'mcp-server']: input }
   if (!isObject(source)) throw new Error('JSON 中没有找到 mcpServers 或 servers 对象')
   const warnings = []
-  const servers = Object.entries(source).map(([name, value]) => normalizeEntry(name, value, warnings))
+  const servers = Object.entries(source).map(([name, value]) => {
+    const kept = preservedValues?.get(name)
+    if (kept !== undefined && !(kept instanceof Map)) throw new TypeError('内部字段保留值必须是 Map')
+    return normalizeEntry(name, value, warnings, kept)
+  })
   return { servers, warnings }
 }
 
@@ -389,7 +411,8 @@ function entrySpec(entry) {
     const value = getValue(config, field)
     if (value !== undefined) spec[field] = value
   }
-  if (getValue(entry, 'disabled') === true) spec.disabled = true
+  const disabled = getValue(entry, 'disabled')
+  if (disabled !== undefined) spec.disabled = disabled
   return spec
 }
 
@@ -507,20 +530,41 @@ export function setManagedMcpDisabled(content, name, disabled) {
 }
 
 function updateEntry(doc, entry, spec) {
-  if (Object.hasOwn(spec, 'disabled')) {
+  const plan = PRESERVED_CONFIG_VALUES.get(spec)
+  if (plan && plan.name !== entrySpec(entry).name) throw new Error('原值保留引用不属于当前 MCP 条目')
+  const values = plan?.values
+  const keepsRoot = (map, field) => {
+    const key = preservedPathKey([field])
+    if (!values?.has(key)) return false
+    const current = getValue(map, field)
+    if (!isDeepStrictEqual(current, values.get(key))) throw new Error(`保留字段 ${field} 的当前值已更改，请重新读取`)
+    return true
+  }
+  if (!keepsRoot(entry, 'disabled') && Object.hasOwn(spec, 'disabled')) {
+    if (typeof spec.disabled !== 'boolean') throw new Error('新 disabled 必须是布尔值')
     if (spec.disabled) entry.set('disabled', true)
     else entry.delete('disabled')
   }
   const config = getNode(entry, 'config')
   config.set('serverName', spec.name)
-  for (const field of MANAGED_CONFIG_FIELDS) {
-    if (spec[field] === undefined) config.delete(field)
-    else config.set(field, makeNode(doc, spec[field]))
-  }
-  // 插件自有字段同样参与增删：不删的话"关掉 defer"会在 patch 里留下 true 的残影。
-  for (const field of PLUGIN_OWN_CONFIG_FIELDS) {
-    if (spec[field] === undefined) config.delete(field)
-    else config.set(field, makeNode(doc, spec[field]))
+  for (const field of [...MANAGED_CONFIG_FIELDS, ...PLUGIN_OWN_CONFIG_FIELDS]) {
+    if (keepsRoot(config, field)) continue
+    if (spec[field] === undefined) { config.delete(field); continue }
+    const replacement = makeNode(doc, spec[field])
+    const original = getNode(config, field)
+    // A retained secret leaf reuses its exact YAML node/tag/comments; new siblings still passed normalization.
+    for (const [key, value] of values ?? []) {
+      const path = JSON.parse(key)
+      if (path.length !== 2 || path[0] !== field) continue
+      const name = path[1]
+      if (!isMap(original) || !isMap(replacement) || !isDeepStrictEqual(getValue(original, name), value)
+        || !isDeepStrictEqual(spec[field]?.[name], value)) throw new Error(`保留字段 ${field}.${name} 的当前值已更改，请重新读取`)
+      const previousPair = original.items.find((pair) => String(scalarValue(pair.key) ?? pair.key) === name)
+      const nextPair = replacement.items.find((pair) => String(scalarValue(pair.key) ?? pair.key) === name)
+      nextPair.key = previousPair.key.clone()
+      nextPair.value = previousPair.value.clone()
+    }
+    config.set(field, replacement)
   }
 }
 
@@ -547,6 +591,7 @@ export function updateManagedMcpPatch(content, specs, { replace = false, removeN
     if (insert.items.length === 0 && isMap(item) && item.items.length === 1) doc.contents.items.splice(index, 1)
   }
   const additions = specs.filter((spec) => !updated.has(spec.name))
+  if (additions.some((spec) => PRESERVED_CONFIG_VALUES.has(spec))) throw new Error('原值保留引用只能更新当前已有 MCP 条目，不能用于新增')
   if (additions.length) {
     const ids = collectIds(doc.contents, new Set(reservedIds))
     // 有既有的 MCP 块就并进去（见 findMcpInsertSeq），没有才新建。
@@ -658,10 +703,12 @@ function selectedBuiltins(ids) {
   return BUILTIN_MCP_SERVERS.filter((builtin) => selectedIds.has(builtin.id))
 }
 
-export function appendSelectedBuiltinMcpServers(content, effectiveServers, ids, { reservedIds = [] } = {}) {
+export function appendSelectedBuiltinMcpServers(content, effectiveServers, ids, { reservedIds = [], blockedNames = new Set() } = {}) {
   const selected = selectedBuiltins(ids)
-  const skipped = selected.filter((builtin) => effectiveServers.some((server) => matchesBuiltinIdentity(server, builtin)))
-  const skippedIds = new Set(skipped.map((builtin) => builtin.id))
+  const blocked = selected.filter((builtin) => blockedNames.has(builtin.name))
+  const blockedIds = new Set(blocked.map((builtin) => builtin.id))
+  const skipped = selected.filter((builtin) => !blockedIds.has(builtin.id) && effectiveServers.some((server) => matchesBuiltinIdentity(server, builtin)))
+  const skippedIds = new Set([...skipped.map((builtin) => builtin.id), ...blockedIds])
   const additions = selected.filter((builtin) => !skippedIds.has(builtin.id))
   const updated = additions.length
     ? updateManagedMcpPatch(content, additions.map(builtinSpec), { replace: false, reservedIds })
@@ -670,6 +717,7 @@ export function appendSelectedBuiltinMcpServers(content, effectiveServers, ids, 
   return {
     content: updated,
     added: additions.map((builtin) => builtin.id),
-    skipped: skipped.map((builtin) => builtin.id),
+    skipped: selected.filter((builtin) => skippedIds.has(builtin.id)).map((builtin) => builtin.id),
+    blocked: blocked.map((builtin) => builtin.id),
   }
 }

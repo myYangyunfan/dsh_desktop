@@ -59,15 +59,11 @@ const DYNAMIC_SETTINGS_ANCHOR = 'namespaces: settings.describe({ redactSecrets: 
 // derives a package-scoped fallback key for those instead of letting one plugin
 // take the whole loader down.
 const SLOT_KEY_COMPAT_MARKER = 'dsh-desktop compat: accept legacy keyed-slot id as key';
-const SLOT_KEY_COMPAT_OLD = '\t\tconst spec = rec.spec;\n\t\tconst priority = options.priority ?? 0;';
-const SLOT_KEY_COMPAT_NEW = [
-  '\t\tconst spec = rec.spec;',
-  '\t\tif (spec.kind === "keyed" && options.key === void 0 && options.id !== void 0) {',
-  '\t\t\t// ' + SLOT_KEY_COMPAT_MARKER + '.',
-  '\t\t\toptions = { ...options, key: options.id };',
-  '\t\t}',
-  '\t\tconst priority = options.priority ?? 0;',
-].join('\n');
+// 0.3.0-rc.2：ui-slots 的 register 逻辑迁到 lib/client.js 并整体压缩成单行——
+// `const spec=rec.spec;const priority=options.priority??0;`。锚点按压缩字节逐字录；
+// 注入体也写单行、只用 /* */ 注释（单行文件里的 // 会吃掉后半份产物）。
+const SLOT_KEY_COMPAT_OLD = 'const spec=rec.spec;const priority=options.priority??0;';
+const SLOT_KEY_COMPAT_NEW = 'const spec=rec.spec;if(spec.kind==="keyed"&&options.key===void 0&&options.id!==void 0){options={...options,key:options.id};/* ' + SLOT_KEY_COMPAT_MARKER + ' */}const priority=options.priority??0;';
 const SLOT_UNKEYED_COMPAT_MARKER = 'dsh-desktop compat: derive keyed slot key for unkeyed registrations';
 // 0.2.2-rc.2 重锚：cordis-client-runner 的 slots.register 包装体在 rc.2 里改写并
 // 压缩成无明显空白的形态（`const spec=slots.spec(slot);let priority=options.priority;`
@@ -252,33 +248,24 @@ const PERSISTENCE_CORRUPT_MARKER = 'dsh-desktop-corrupt-guard-v1';
 // （assertNoRetiredHeaderFields、生成文件名与 header 版本不符 :3081、
 // assertStoredIdentity），单个坏文件仍会以 throw 掀掉整棵 plugin tree 初始化。
 // 语义照旧：读首行失败一律告警跳过该会话，不击穿启动扫描。
-// 0.2.1-rc.1 重锚：listArtifacts 的读首行 catch 不再 `continue`，而是
-// `return { selected, metadata: void 0 }`（消费侧 `if (metadata === void 0) continue`
-// 等效跳过）。上游白名单两类的先行分支原样保留，本补丁的增量不变：其余裸 Error
-// （assertNoRetiredHeaderFields、生成文件名与 header 版本不符、assertStoredIdentity 等）
-// 也告警跳过——否则它以 settleLimited 的 rejected 回来，下面 `throw outcome.reason`
-// 照样掀掉整棵 plugin tree 初始化。
+// 0.3.0-rc.2 重锚：listArtifacts/listHeaders 的读首行 catch 收进
+// `readListedHeader(selected, signal)`（返回 undefined = 不是 listed Session，消费侧
+// `identity === void 0 || metadata === void 0` 跳过），上游白名单两类的先行分支原样
+// 保留，本补丁的增量不变：其余裸 Error（assertNoRetiredHeaderFields、生成文件名与 header
+// 版本不符、assertStoredIdentity 等）也告警跳过，不得以 settleLimited 的 rejected 掀掉
+// 整棵 plugin tree 初始化。锚点按新字节（2-tab 缩进）重录。
 const PERSISTENCE_CORRUPT_OLD =
-  '\t\t\t} catch (error) {\n' +
-  '\t\t\t\tif (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) return {\n' +
-  '\t\t\t\t\tselected,\n' +
-  '\t\t\t\t\tmetadata: void 0\n' +
-  '\t\t\t\t};\n' +
-  '\t\t\t\tthrow error;\n' +
-  '\t\t\t}';
+  '\t\t} catch (error) {\n' +
+  '\t\t\tif (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) return;\n' +
+  '\t\t\tthrow error;\n' +
+  '\t\t}';
 const PERSISTENCE_CORRUPT_NEW = [
-  '\t\t\t} catch (error) {',
-  '\t\t\t\tif (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) return {',
-  '\t\t\t\t\tselected,',
-  '\t\t\t\t\tmetadata: void 0',
-  '\t\t\t\t};',
-  '\t\t\t\t// ' + PERSISTENCE_CORRUPT_MARKER + ': 损坏会话日志告警跳过，不得击穿启动扫描。',
-  '\t\t\t\tconsole.warn(`[dsh-session-persistence] skipping corrupt session log: ${selected.sourcePath} (${error?.message ?? error})`);',
-  '\t\t\t\treturn {',
-  '\t\t\t\t\tselected,',
-  '\t\t\t\t\tmetadata: void 0',
-  '\t\t\t\t};',
-  '\t\t\t}',
+  '\t\t} catch (error) {',
+  '\t\t\tif (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) return;',
+  '\t\t\t// ' + PERSISTENCE_CORRUPT_MARKER + ': 损坏会话日志告警跳过，不得击穿启动扫描。',
+  '\t\t\tconsole.warn(`[dsh-session-persistence] skipping corrupt session log: ${selected.sourcePath} (${error?.message ?? error})`);',
+  '\t\t\treturn;',
+  '\t\t}',
 ].join('\n');
 
 function transformPersistenceCorruptGuard(src, file) {
@@ -396,11 +383,10 @@ function transformLegacySlotKey(src, file) {
   if (src.includes(SLOT_KEY_COMPAT_OLD)) {
     return { status: 'changed', src: src.replace(SLOT_KEY_COMPAT_OLD, SLOT_KEY_COMPAT_NEW) };
   }
-  // 正则回退锚点：精确字符串未匹配（dsh 版本差异导致缩进/空行变化）时，
-  // 用正则搜索 `const spec = rec.spec;` 后紧跟 `options.priority` 的模式。
-  // 仅匹配 ui-slots register 函数内的特征代码（rec.spec + priority），
-  // 注入逻辑与精确补丁完全一致。
-  const regexFallback = /([ \t]*)const spec = rec\.spec;\s*\n([ \t]*)const priority = options\.priority/;
+  // 正则回退锚点：精确字符串未匹配（空格/换行形态差异）时，用正则匹配
+  // `const spec=rec.spec;const priority=options.priority…` 的压缩形态（0.3.0-rc.2 起）。
+  // 仅匹配 ui-slots register 函数内的特征代码（rec.spec + priority）。
+  const regexFallback = /([ \t]*)const spec\s*=\s*rec\.spec;\s*(const priority\s*=\s*options\.priority)/;
   const m = regexFallback.exec(src);
   if (!m) {
     return {
@@ -408,15 +394,7 @@ function transformLegacySlotKey(src, file) {
       detail: '未找到 keyed slot 兼容锚点（版本可能已变更），跳过 ' + file,
     };
   }
-  const indent = m[1]; // 保留实际缩进
-  const injected = [
-    indent + 'const spec = rec.spec;',
-    indent + 'if (spec.kind === "keyed" && options.key === void 0 && options.id !== void 0) {',
-    indent + '\t// ' + SLOT_KEY_COMPAT_MARKER + ' (regex fallback).',
-    indent + '\toptions = { ...options, key: options.id };',
-    indent + '}',
-    m[2] + 'const priority = options.priority',
-  ].join('\n');
+  const injected = m[1] + 'const spec=rec.spec;if(spec.kind==="keyed"&&options.key===void 0&&options.id!==void 0){options={...options,key:options.id};/* ' + SLOT_KEY_COMPAT_MARKER + ' (regex fallback) */}' + m[2];
   return { status: 'changed', src: src.replace(m[0], injected), note: 'regex fallback' };
 }
 /**
@@ -466,7 +444,9 @@ const SLOT_ERROR_ISOLATE_MARKER = 'dsh-desktop compat: isolate keyed-slot regist
 // throw」，真正实现「缺 key 时派生而非拖垮 loader」。
 const SLOT_ERROR_ISOLATE_MARKER_V2 = SLOT_ERROR_ISOLATE_MARKER + ' (v2)';
 // 原始单行 throw：`if (options.key === void 0) throw ...`（错误消息任意）。
-const SLOT_ERROR_ISOLATE_ORIGINAL = /([ \t]*)if \(options\.key === void 0\)[ \t]*throw[^\n]*/;
+// 0.3.0-rc.2 起 client.js 被压缩成单行（`if(options.key===void 0)throw new Error(`keyed slot "${options.name}" requires options.key`);`），
+// 旧 `throw[^\n]*` 在单行文件里会把后半份产物整段吃掉——按语句边界 `);` 收口，且不写死空格形态。
+const SLOT_ERROR_ISOLATE_ORIGINAL = /([ \t]*)if\s*\(options\.key\s*===\s*void 0\)\s*throw new Error\(`keyed slot "\$\{options\.name\}" requires options\.key`\);/;
 // v1 buggy 输出：`if (options.key === void 0) // marker...` + 3 行（注释/warn/派生）+ 独立 throw 行。
 const SLOT_ERROR_ISOLATE_V1 = /([ \t]*)if \(options\.key === void 0\)[^\n]*\n(?:[^\n]*\n){3}[ \t]*throw[^\n]*/;
 // v1 buggy 输出（standalone throw 源）：旧 SLOT_ERROR_ISOLATE_REGEX 匹配独立
@@ -562,6 +542,8 @@ const RUNCODE_SCHEMA_OPTIONAL = "\t\t\tdescription: {\n\t\t\t\ttype: \"string\",
 const RUNCODE_SCHEMA_OLD_NESTED = "\t\t\t\tdescription: {\n\t\t\t\t\ttype: \"string\",\n\t\t\t\t\trequired: true,\n\t\t\t\t\tdescription: RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION";
 const RUNCODE_SCHEMA_OPTIONAL_NESTED = "\t\t\t\tdescription: {\n\t\t\t\t\ttype: \"string\",\n\t\t\t\t\tdescription: RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION";
 const RUNCODE_VALIDATE_OLD = "\t\t\tif (args.description.trim().length === 0) throw new Error(\"invalid description: expected a non-empty string\");";
+// 0.3.0-rc.2：run_code 校验移到 dsh-tool-registry-ptc，抛错改 ToolArgsError（3-tab 缩进）。
+const RUNCODE_VALIDATE_OLD_RC2 = "\t\t\tif (args.description.trim().length === 0) throw new ToolArgsError([\"invalid description: expected a non-empty string\"]);";
 const RUNCODE_VALIDATE_NEW = "\t\t\tif (typeof args.description !== \"string\" || args.description.trim().length === 0) {\n\t\t\t\t// " + RUNCODE_DESC_MARKER + ": description is only for UI/log; derive one from the program when the model omits it.\n\t\t\t\targs.description = args.code.trim().split(/\\r?\\n/)[0].slice(0, 80) || \"Run program\";\n\t\t\t}";
 
 /** shell / run_code description 兜底变换（幂等，锚点逐字节一致）。
@@ -576,6 +558,7 @@ function transformShellDescriptionOptional(src, file) {
   if (out.includes(RUNCODE_SCHEMA_OLD_NESTED)) { out = out.replaceAll(RUNCODE_SCHEMA_OLD_NESTED, RUNCODE_SCHEMA_OPTIONAL_NESTED); notes.push("run_code: description 改为可选（nested schema 块）"); }
   if (out.includes(RUNCODE_SCHEMA_OLD)) { out = out.replaceAll(RUNCODE_SCHEMA_OLD, RUNCODE_SCHEMA_OPTIONAL); notes.push("run_code: description 改为可选（两处 schema 块）"); }
   if (out.includes(RUNCODE_VALIDATE_OLD)) { out = out.replace(RUNCODE_VALIDATE_OLD, RUNCODE_VALIDATE_NEW); notes.push("run_code: validate 兜底"); }
+  else if (out.includes(RUNCODE_VALIDATE_OLD_RC2)) { out = out.replace(RUNCODE_VALIDATE_OLD_RC2, RUNCODE_VALIDATE_NEW); notes.push("run_code: validate 兜底（rc.2 ToolArgsError 形态）"); }
   // === shell (pwsh/bash) 家族 ===
   if (out.includes(SHELL_DESC_SCHEMA_NEW)) { out = out.replace(SHELL_DESC_SCHEMA_NEW, SHELL_DESC_SCHEMA_OPTIONAL); notes.push("shell: 清理历史 required:false"); }
   let shellSchemaReplaced = false;

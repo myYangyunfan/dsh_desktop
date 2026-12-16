@@ -1,3 +1,5 @@
+import { profilePatchPath } from './host-runtime.js';
+import { rootContextOf } from './host-context.js';
 // profile patch 的存储层：读-改-写、HMR 锁、托管条目定位、以及从 patch 内容派生的视图。
 //
 // 从 lib/index.js 整块搬出来的（R6 第 2 步），**一个字符都没改**：缩进、注释、常量名、判定
@@ -46,13 +48,7 @@ function managedLiveEntry(ctx, state, name) {
 	return resolveManagedEntry(state, name, entriesForName(ctx, name));
 }
 
-function patchPath(ctx) {
-	const entry = [...ctx.loader.entries()].find((candidate) => candidate.options.id === ROOT_INCLUDE_ID && candidate.options.name === "cordis:include");
-	const path = entry?.options.config?.path;
-	if (typeof path !== "string") return null;
-	const filename = path.startsWith("file:") ? fileURLToPath(path) : path;
-	return join(dirname(filename), "cordis.patch.yml");
-}
+const patchPath = profilePatchPath;
 // Profile persistence is a Host-owned configuration capability, not a session workspace mutation.
 // `ctx.fs` is intentionally fenced by the active workspace-write policy, so this target is
 // derived only from the trusted root include and committed through the Host atomic writer.
@@ -66,11 +62,12 @@ async function readProfilePatchFile(path) {
 }
 /**
  * 本 app root 当前是否已经持有 HMR 事务锁（用于拒绝嵌套）。
- * 键是 ctx：同一个 root 可能并存多个插件实例（测试/HMR），锁深度必须各自计。
+ * HMR 深度属于调用实例；写入队列属于共享应用根。
  */
 const hmrLockDepth = new WeakMap();
 function withPatchWrite(ctx, operation) {
-	const previous = patchWriteQueues.get(ctx) || Promise.resolve();
+	const owner = rootContextOf(ctx);
+	const previous = patchWriteQueues.get(owner) || Promise.resolve();
 	const run = async () => {
 		const path = patchPath(ctx);
 		if (!path) throw new Error("root include unavailable; cannot locate profile patch");
@@ -93,7 +90,7 @@ function withPatchWrite(ctx, operation) {
 		}
 	};
 	const current = previous.then(run, run);
-	patchWriteQueues.set(ctx, current.catch(() => {}));
+	patchWriteQueues.set(owner, current.catch(() => {}));
 	return current;
 }
 
@@ -185,23 +182,6 @@ function applyDeferMask(entries, defer) {
 	for (const entry of entries) entry.options.config.defer = defer;
 }
 
-/**
- * 全局族的旧 `defer` 值（true 压 false，都没写 = undefined）。
- *
- * 工具页的组头要显示“跟随（按需/常驻）”。跟随值必须用**当前作用域**的旧 defer 算：
- * 全局页不能把某个项目的 defer 算进来，否则一台全局服务器的默认值会随项目漂移。
- */
-function legacyDeferOf(ctx, serverName) {
-	let value;
-	for (const entry of allMcpEntries(ctx)) {
-		if (entry.options?.config?.serverName !== serverName) continue;
-		const defer = entry.options.config.defer;
-		if (defer === true) return true;
-		if (defer === false) value = false;
-	}
-	return value;
-}
-
 /** 刚写出的 patch 内容 → 该 serverName 对应的 loader 条目 id。
  *  `resolveManagedEntry` 靠这个 id 认人（认不上的条目会被划成 external，面板既不能改也不能卸），
  *  所以创建活条目时用的 id 必须与 patch 行一致，不能另起一个。 */
@@ -210,7 +190,7 @@ function entryIdOf(patchContent, name) {
 	return Object.hasOwn(ids, name) ? ids[name] : null;
 }
 function profileMcpEntries(ctx) {
-	const include = [...ctx.loader.entries()].find((entry) => entry.options.id === ROOT_INCLUDE_ID && entry.options.name === "cordis:include");
+	const include = [...ctx.loader.entries()].find((entry) => entry.id === ROOT_INCLUDE_ID && entry.options.name === "cordis:include");
 	const entries = include?.subtree?.entries?.();
 	return entries ? new Set(entries) : null;
 }
@@ -254,7 +234,6 @@ export {
   entryIdOf,
   externalMcpEntries,
   hasExternalMcpName,
-  legacyDeferOf,
   managedLiveEntry,
   managedState,
   mutationResult,

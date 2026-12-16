@@ -1,0 +1,3 @@
+import { createRequire as __biliCreateRequire } from 'node:module';
+const require = __biliCreateRequire(import.meta.url);
+import{randomBytes}from"crypto";var LANE_TOKEN_MARKER="bili-lane-token:";var LANE_TOKEN_HEX_LEN=12;var LANE_TOKEN_RE=new RegExp(`(?<![0-9a-f])${LANE_TOKEN_MARKER}([0-9a-f]{${LANE_TOKEN_HEX_LEN}})(?![0-9a-f])`);function isClaudeLaneToken(value){return typeof value==="string"&&/^[0-9a-f]{12}$/.test(value)}function mintClaudeLaneToken(){return randomBytes(6).toString("hex")}function claudeLaneTokenIn(text){const m=LANE_TOKEN_RE.exec(text);return m===null?void 0:m[1]}export{LANE_TOKEN_MARKER,isClaudeLaneToken,mintClaudeLaneToken,claudeLaneTokenIn};

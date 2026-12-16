@@ -1,6 +1,7 @@
 // Yandex Search API (official, paid). REST returns Base64-encoded XML in
 // rawData; the engine decodes it and maps <doc> entries to the common shape.
 import { stripTags, uniqueSources } from "./shared.js";
+import { proxyFetch } from "../proxy_fetch.js";
 
 const YANDEX_URL = "https://searchapi.api.cloud.yandex.net/v2/web/search";
 const MAX_RESULTS = 50;
@@ -108,7 +109,7 @@ export async function searchYandex(query, maxResults, apiKey, folderId, options 
 
   let response;
   try {
-    response = await fetch(YANDEX_URL, {
+    response = await proxyFetch(YANDEX_URL, {
       method: "POST",
       redirect: "error",
       headers: {
@@ -147,7 +148,15 @@ export async function searchYandex(query, maxResults, apiKey, folderId, options 
 
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
-    throw new Error(yandexErrorMessage(response.status, detail));
+    // DSH-FS-YANDEX-RATELIMIT: surface a real Retry-After so the cooldown honours it
+    // instead of guessing a long quota pause. Only a 429 carries the hint,
+    // and only when the header is actually present: a synthetic one would
+    // shorten a genuine monthly quota cooldown from 45 minutes to 5 seconds.
+    const retryAfter = String(response.headers?.get?.("retry-after") ?? "").trim();
+    const hint = response.status === 429 && retryAfter !== ""
+      ? ` retry-after: ${/^\d+$/.test(retryAfter) ? `${retryAfter}s` : retryAfter}`
+      : "";
+    throw new Error(yandexErrorMessage(response.status, detail) + hint);
   }
 
   let data;

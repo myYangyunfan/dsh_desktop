@@ -1,27 +1,49 @@
-![ソーシャルプレビュー](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/social-preview.png)
+![ソーシャルプレビュー](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/social-preview.png)
 
 # dsh-context
 
 [简体中文](https://github.com/bowenliang123/dsh-context/blob/main/README.md) · [English](https://github.com/bowenliang123/dsh-context/blob/main/README_en.md) · [日本語](https://github.com/bowenliang123/dsh-context/blob/main/README_ja.md) · [Español](https://github.com/bowenliang123/dsh-context/blob/main/README_es.md) · [Français](https://github.com/bowenliang123/dsh-context/blob/main/README_fr.md) · [Deutsch](https://github.com/bowenliang123/dsh-context/blob/main/README_de.md) · [Русский](https://github.com/bowenliang123/dsh-context/blob/main/README_ru.md) · [Português](https://github.com/bowenliang123/dsh-context/blob/main/README_pt.md)
 
-[![npm version](https://img.shields.io/npm/v/dsh-context)](https://www.npmjs.com/package/dsh-context)
+[![NPM Downloads](https://img.shields.io/npm/d18m/dsh-context?logo=npm&logoColor=red&label=npm%20downloads)](https://www.npmjs.com/package/dsh-context)
 [![GitHub stars](https://img.shields.io/github/stars/bowenliang123/dsh-context?style=social)](https://github.com/bowenliang123/dsh-context)
 [![dshfind](https://dshfind.com/api/badge/bowenliang123/dsh-context)](https://dshfind.com/en/plugins/bowenliang123/dsh-context?ref=badge)
 
 **Agent のコンテキストを可視化・管理するための最高の [DeepSeek Harness プラグイン](https://www.deepseek.com/harness/)。**
 
+> **DeepSeek Harness 公式が dsh-context プラグインを推薦** — WeChat の記事「[DeepSeek Harness 与插件社区共同成长](https://mp.weixin.qq.com/s/xqyrRaiBpIcf0jeJzP7W0g)」（中国語）と [X の投稿](https://x.com/DeepSeekHarness/status/2119431663642153128)をご覧ください。
+
 > DeepSeek Harness チームのメンバー [@tianyicui](https://github.com/tianyicui) と [@turtle1999](https://github.com/turtle1999) が推薦し、スターを付けています。[X の投稿](https://x.com/tianyi/status/2105256532657267119)をご覧ください。
 
 [`dsh-context`](https://www.npmjs.com/package/dsh-context) は、コンテキストのライフサイクル全体を管理する機能を提供します。
 - **Context Insights ページ** — セッション横断の概要を、第 1 レベルのサイドバーパネル（Plugins と Automation tasks と同列）として提供。7 日間の Token/費用チャート付き KPI バンド、アクティビティヒートマップ、構成全体のリング、フィルター可能で任意のセッションへ直接移動できるセッションカードを備えています。
-- **Context タブ** — DeepSeek Harness のコンテキスト統計、構成、推移、イベント、メッセージ、コマンド実行を表示する UI コンテキストダッシュボード。
+- **Context タブ** — DeepSeek Harness のコンテキスト統計、構成、タイムライン、イベント、メッセージ、コマンド実行を表示する UI コンテキストダッシュボード。
 - **Fleet タブ** — Agent ファミリー専用のページ。現在の Agent、その親、すべてのサブ Agent をそれぞれ 1 枚のリアルタイムカードで表示します。
 - **Context パネル** — 同じダッシュボードを右サイドバーのタブとしても利用可能。サイドバーのガイドページで **Context** を選択すると、Agent ネットワークを含むパネルがチャットの横に開きます。
 - **`/context` コマンド** — 現在のコンテキスト構成と最近のコンテキストの変遷を表示するスラッシュコマンド。
 
 ▶️ **4 分間の動画ツアー** — [Bilibili で視聴](https://www.bilibili.com/video/BV1bn4K6TEEV/)（中国語）。
 
-[![dsh-context と DeepSeek Harness：コンテキストの構成、変遷、マルチ Agent チーム](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/video-cover.jpg)](https://www.bilibili.com/video/BV1bn4K6TEEV/)
+[![dsh-context と DeepSeek Harness：コンテキストの構成、変遷、マルチ Agent チーム](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/video-cover.jpg)](https://www.bilibili.com/video/BV1bn4K6TEEV/)
+
+## ❤️ スポンサー
+
+> [ここに掲載しませんか？](mailto:liang.bowen.123@qq.com)
+
+<details open>
+<summary>折りたたむ</summary>
+
+dsh-context の継続的な開発を支援してくださるスポンサー各社に感謝します：
+
+| スポンサー | 概要 |
+| --- | --- |
+| [<img src="https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/sponsors/zilliz-cloud.png" alt="Zilliz Cloud" width="96" height="96">](https://dsh-context.dev/c/zilliz-cloud) | **Zilliz Cloud**<br>Milvus の開発元によるフルマネージドベクトルデータベース。知識ベース、セマンティック検索、Agent の記憶を手軽に構築できます。 **[無料トライアル →](https://dsh-context.dev/c/zilliz-cloud)** |
+| [<img src="https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/sponsors/fastai.png" alt="FastAI" width="96" height="96">](https://dsh-context.dev/c/fastai) | **FastAI**<br>Alibaba Cloud・Tencent Cloud 提携チャネルの企業向け大規模言語モデル API。法人振込・請求書に対応し、登録で 100 万 Token 進呈、DeepSeek が 30% オフ。 **[登録する →](https://dsh-context.dev/c/fastai)** |
+| [<img src="https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/sponsors/modelgo.png" alt="ModelGo" width="96" height="96">](https://modelgo.ai/?utm_source=dsh-context&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-context&ad_group_id=readme) | **ModelGo**<br>エンタープライズ向け AI モデル API。1 つのキーで Claude、GPT、Gemini、DeepSeek などの人気モデルや画像・音声・動画のマルチモーダルモデルを利用可能。DeepSeek V4.1 Flash が 40% オフ、初回チャージで最大 25 ドルの特典。 **[登録する →](https://modelgo.ai/?utm_source=dsh-context&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-context&ad_group_id=readme)** |
+| [<img src="https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/sponsors/88api.png" alt="88API" width="96" height="96">](https://dsh-context.dev/c/88api) | **88API**<br>1 つのキーで Claude、GPT、Gemini などの主要モデルに接続。従量課金で、請求書の発行にも対応します。 **[登録する →](https://dsh-context.dev/c/88api)** |
+| [<img src="https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/sponsors/subrouter.png" alt="SubRouter" width="96" height="96">](https://dsh-context.dev/c/subrouter) | **SubRouter**<br>1 つのキーで Claude、GPT、Gemini、DeepSeek など数百のモデルを呼び出せ、価格は公式より安価。登録時に 100 万 Token を進呈。 **[登録する →](https://dsh-context.dev/c/subrouter)** |
+| [<img src="https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/sponsors/powercontext.png" alt="PowerContext" width="96" height="96">](https://dsh-context.dev/c/powercontext) | **PowerContext**<br>OceanBase が公開するオープンソースの Agent 記憶・コンテキストエンジン。セッションをまたいで呼び出せ、SWE-bench Pro の実測で入力 Token が約 25% 減少しました。 **[GitHub →](https://dsh-context.dev/c/powercontext)** |
+
+</details>
 
 ## インストール / 更新
 
@@ -29,7 +51,7 @@
 
 **Add plugin** ウィザードの検索ボックスに `dsh-context` と入力し、**Install** をクリックします。
 
-![プラグイン追加ウィザード](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/add-plugin-wizard.png)
+![プラグイン追加ウィザード](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/add-plugin-wizard.png)
 
 ### `dsh` CLI でインストール
 
@@ -54,16 +76,16 @@ dsh plugin --profile web update dsh-context@latest
 | 入口 | 機能 |
 | --- | --- |
 | **Context Insights ページ** | すべてのセッションを一覧：使用量、費用、キャッシュヒット率、毎日のアクティビティ、セッションごとのコンテキスト概要。期間、日付、グループ、検索で絞り込み、ワンクリックで移動できます。 |
-| **Context タブ** | 完全なダッシュボード：統計、構成、リクエストごとの推移、イベント、ファイルアクティビティ、コマンド実行を各セッションで確認できます。 |
+| **Context タブ** | 完全なダッシュボード：統計、構成、リクエストごとのタイムライン、イベント、ファイルアクティビティ、コマンド実行を各セッションで確認できます。 |
 | **Fleet タブ** | Agent ネットワーク：現在の Agent、その親、すべてのサブ Agent をリアルタイムで表示します。 |
 | **`/context` コマンド** | チャットを離れずに、同じ構成情報とコンテキストブラウザーを中央のモーダルで表示します。 |
-| **Preferences カード** | ユーザーごとのデフォルト設定：パネルの入口、Insights の期間、推移と並び順のデフォルト、各セッションのシステムプロンプトの前後に連結する接頭辞/接尾辞。 |
+| **Preferences カード** | ユーザーごとのデフォルト設定：パネルの入口、Insights の期間、タイムラインと並び順のデフォルト、各セッションのシステムプロンプトの前後に連結する接頭辞/接尾辞。 |
 
 ## 🗂️ Context Insights ページ
 
 サイドバーのパネル一覧で **Context Insights / コンテキストインサイト**（**Plugins** と **Automation tasks** と同じ階層）をクリックすると、中央カラム全体のパネルとしてページが開きます。
 
-![Context Insights ページ](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-dashboard.png)
+![Context Insights ページ](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-dashboard.png)
 
 | セクション | 答えられる疑問 |
 | --- | --- |
@@ -81,7 +103,7 @@ dsh plugin --profile web update dsh-context@latest
 
 任意のセッションを開き、**Context / コンテキスト** タブをクリックします。
 
-![Context パネルの概要](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-overview.png)
+![Context パネルの概要](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-overview.png)
 
 | カード | 答えられる疑問 |
 | --- | --- |
@@ -89,7 +111,7 @@ dsh plugin --profile web update dsh-context@latest
 | **Token Stats** | 課金 Token がどこで使われたか——合計は入力欄の下のチャット統計行と同じで、システムプロンプト、ツール定義、ユーザーメッセージ、注入コンテキスト、スキル注入、ツール呼び出し、推論、応答に内訳表示します。ツール呼び出しには、ツール名と引数（プロンプトで再生された分と出力で生成された分）、およびそれらのツールが返した結果を含めます。応答は同じアシスタント内容と出力からモデルの応答本文を切り出し、推論も同様に思考内容を切り出します。セッションのキャッシュヒット率は隅に表示されます。 |
 | **Timing Stats** | アクティブ時間がモデル呼び出し、ツール実行、オーバーヘッドにどう配分されたか。 |
 | **Current Context** | この瞬間にウィンドウにある内容。 |
-| **Context Trend** | 各リクエストのサイズとその変化の経緯。 |
+| **Context Timeline** | 各リクエストのサイズとその変化の経緯。 |
 | **Context Browser** | 任意のリクエストが実際に何から構成されていたか。 |
 | **Context Events** | ウィンドウがいつ、なぜ変化したか。 |
 | **File Activity** | Agent がファイルに対して何をしたか。 |
@@ -104,20 +126,20 @@ dsh plugin --profile web update dsh-context@latest
 ### Context Stats
 
 #### Token Stats と Timing Stats
-![Token Stats と Timing Stats](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/token-stats-and-timing-stats.png)
+![Token Stats と Timing Stats](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/token-stats-and-timing-stats.png)
 
 #### Context Stats
-![Context Stats](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-stats.png)
+![Context Stats](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-stats.png)
 
 ### 🧱 現在のコンテキスト — この瞬間のコンテキストウィンドウの内容
 
-![Current Context カード](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/current-context.png)
+![Current Context カード](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/current-context.png)
 
 モデルのウィンドウ全体を基準にした 6 色の積み上げバーです（末尾の斜線付きの 2 つの領域 = 自動圧縮の予約領域。順にヘッドルーム、リクエスト用に予約された出力ウィンドウ）。システムプロンプト、ツール定義、ユーザーメッセージ、注入コンテキスト、アシスタント応答、ツール結果のそれぞれに、およその Token 数と割合を表示します。会話の品質が低下し始めたとき、*具体的にどの部分*が原因かをここで確認できます。
 
-### 📈 コンテキストの推移 — ターンまたはステップごとのコンテキストの増大と変遷
+### 📈 コンテキストタイムライン — ターンまたはステップごとのコンテキストの増大と変遷
 
-![ステップ概要付きの Context Trend](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-trend.png)
+![ステップ概要付きの Context Timeline](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-timeline.png)
 
 モデルリクエストごとに 1 本の積み上げ棒を表示します。メッセージ単位より細かく、ウィンドウの増大をターンごとに追えます。
 
@@ -125,9 +147,9 @@ dsh plugin --profile web update dsh-context@latest
 - **イベント旗** — 圧縮・剪定・技能注入・サブエージェント作成・エージェント連携・モデル切替、目標の作成/達成、タスク追加/完了、ユーザーへの質問、チームタスク作成/完了、さらに最長所要と最大増加を、それぞれのアイコン旗として該当ステップに表示します。破線の旗竿は基準線まで伸び、ホバーで内容、クリックでそのステップを開けます。概要モードでは近接イベントを 1 つの集約旗にまとめ、クリックでそのステップへ戻ります。
 - **好みの方法で表示** — **Step / Turn** の粒度、**Total**（累積構成）または **Delta**（各リクエストの符号付き変化）を選択でき、横スクロールでセッション全体を確認できます。Delta モードでは、増加は基準線の上に積み上がり、圧縮は下へ伸びます。
 
-![Delta モードの Context Trend](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/history-delta.png)
+![Delta モードの Context Timeline](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/history-delta.png)
 
-- **概要** — 1 つのスイッチでセッション全体（ステップまたはターン）をパネル幅に収め、連続した積み上げリボンとして表示します。横スクロールや追加読み込みなしに、各圧縮による減少と構成変化を一望できます。マーカーは四分位点と全範囲を示します。ホバーで数値を読み、分類帯にホバーするとその分類をリボン全体で強調し、クリックするとステップを固定してコンテキストブラウザーでその分類を展開します（DNA モードと Adaptive とは排他）。
+- **概要** — 1 つのスイッチでセッション全体（ステップまたはターン）をパネル幅に収め、連続した積み上げリボンとして表示します。追加読み込みなしに、各圧縮による減少と構成変化を一望できます。ホイールでカーソル中心に横方向へ拡大、Shift+ホイールまたは横方向のジェスチャーで移動、×N 表示をクリックすると幅に合わせて戻ります。マーカーは四分位点と全範囲を示します。ホバーで数値を読み、分類帯にホバーするとその分類をリボン全体で強調し、クリックするとステップを固定してコンテキストブラウザーでその分類を展開します（DNA モードと Adaptive とは排他）。
 - **ホバーと固定** — ホバーでツールチップを即時表示。クリックで完全な内訳を固定し、推定値の横にプロバイダーが報告した **Actual Prompt / Output / Cache** を表示します。
 - **リアルタイム連動** — 棒にホバーすると、グラフの横の Context ブラウザーでそのステップに組み立てられたコンテキストをプレビューします。グラフから離れると自分で選択した内容に戻ります。
 
@@ -135,37 +157,41 @@ dsh plugin --profile web update dsh-context@latest
 
 **現在** または保持されている任意のステップを選択すると、そのリクエストの構成内容を参照できます。7 つの折りたたみ可能な分類を展開すると項目ごとの行と Token 消費を表示し、各項目をさらに展開すると**実際の内容**——システムプロンプト、各ツールの JSON schema、メッセージテキスト、推論内容、ツール引数、ツール出力——を確認できます。スキルの内容（利用可能なスキルのカタログ、`/skill` 呼び出し、`skill` ツールによる読み込み）には独立した **Skill Injections** 分類があるため、見えにくいスキルのコンテキスト使用量が注入コンテキストやツール結果の分類に隠れることはありません。
 
+- **システムプロンプトのブロック表示** — System Prompt カテゴリを展開すると、現在有効なプロンプト全体がドキュメントとして読めます。各ブロックの右上に連番バッジ、本文は Markdown で描画、更新されたブロックの左側に行単位の差分（古い行 − と新しい行 + が隣接、未変更行はそのまま）を表示します。原文と Markdown は同じ行レールを共有し、コピーは表示どおりです:
+
+![ブロック番号と行単位の差分付きシステムプロンプトのブロック表示](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-browser-system-prompt.png)
+
 - **各ツールの提供者** — 各ツール定義行には、可能な範囲で特定した提供元ラベルが付きます。`tool-*` はファーストパーティパッケージ、`dsh-*` は機能パッケージ、`mcp:<server>` はプロキシ、あるいは `tools.register()` からリアルタイムに監視した正確なプラグインを表示します。**サイズ / 名前** で並び替え、各分類固有の検索フィールドで絞り込めます。
 
-![提供元チップ、フィルター、並び替え付きのツールスキーマ](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-browser-tools.png)
+![提供元チップ、フィルター、並び替え付きのツールスキーマ](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-browser-tools.png)
 
 - **種類でアシスタント応答を絞り込み** — アシスタント分類の検索ボックスには **Thinking / Tools / Answer** タグがあり、現在の検索結果内でその種類を含む応答数をそれぞれ表示します（1 つの応答が複数の種類を含む場合あり）。タグをクリックすると一致する応答だけを残し、再クリックでフィルターを解除します。
 
-![種類フィルターチップ付きのアシスタント応答](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-browser-assistant-kinds.png)
+![種類フィルターチップ付きのアシスタント応答](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-browser-assistant-kinds.png)
 
 - **ツール結果を展開して呼び出し全体を表示** — ツール名、引数、**OK/error** 状態に加え、行数と **Raw / Markdown** 切り替え付きの結果本文を表示します。
 
-![Raw/Markdown 切り替え付きで展開したツール結果](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-browser-tool-result.png)
+![Raw/Markdown 切り替え付きで展開したツール結果](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-browser-tool-result.png)
 
 - **添付ファイルを順序どおりにカード表示** — メッセージ内の `image` と `file` ブロックをメッセージ内の順序で並べ、ブロックごとに 1 枚のカードを表示します。画像にはサムネイル、寸法、保存サイズ、DeepSeek 公式の画像 Token 推定を表示し、その他のファイルには種類のアイコン、拡張子、保存サイズを表示します。1 回クリックすると、実際のファイル名で dsh 内蔵のプレビュー欄（Markdown、コード、PDF、Office、画像ビューアー）に添付ファイルを開きます。
 
-![寸法、保存サイズ、Token 推定を表示した画像添付カード](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-browser-images.png)
+![寸法、保存サイズ、Token 推定を表示した画像添付カード](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-browser-images.png)
 
 - **前のターンとの比較** — 分類ごとの符号付き差分バッジ（`+N` 項目、`±Nk` Token）で、そのターンで追加または回収された内容が一目で分かります。圧縮前の古いステップは削除済みメッセージのアーカイブから再構成します。ステップの構成が近似値だけの場合は、カードにその旨を明示します。
 
-- **DNA モードでコンテキストを平坦に展開** — 棒グラフをモデルの読み取り順に項目ごとの色帯で描画し、その下に同じ内容を平坦な一覧として表示します。最新メッセージが最上部です（モデルは古い順に読むため、一覧はその逆順）。各行にはプロンプト内の位置（`#12`）、分類、導入ステップ、Token 消費が付き、展開すると同じ完全な内容を確認できます。ツール定義とシステムプロンプトは 2 つのグループ行として一覧の末尾を締めます。カードの高さは横の構成カードと推移カードにそろえられ、完全に平坦化したセッションはカード内でスクロールするため、ページ全体を埋め尽くしません。
+- **DNA モードでコンテキストを平坦に展開** — 棒グラフをモデルの読み取り順に項目ごとの色帯で描画し、その下に同じ内容を平坦な一覧として表示します。最新メッセージが最上部です（モデルは古い順に読むため、一覧はその逆順）。各行にはプロンプト内の位置（`#12`）、分類、導入ステップ、Token 消費が付き、展開すると同じ完全な内容を確認できます。ツール定義とシステムプロンプトは 2 つのグループ行として一覧の末尾を締めます。カードの高さは横の構成カードとタイムラインカードにそろえられ、完全に平坦化したセッションはカード内でスクロールするため、ページ全体を埋め尽くしません。
 
 ### ⚡ コンテキストイベント — ウィンドウがいつ、なぜ変化したか
 
-![圧縮イベントを含む Context Events](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-events.png)
+![圧縮イベントを含む Context Events](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-events.png)
 
 すべての注入、圧縮、剪定、モデル切り替え、プランモード切り替えを、発生元（指示ファイル、プラグイン ID、スキル名）、Token の正味変化量（圧縮イベントでは回収量）、ターン / ステップ、時刻とともに記録します。**すべて / 注入 / 圧縮 / 剪定 / モデル切替** タグでログを単一の種類に絞り込めます。各タグにはセッション全体の対応イベント総数を表示します。
 
 ### 📁 ファイルアクティビティ — Agent がファイルに対して行ったこと
 
-![ファイルアクティビティ](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/file-activity.png)
+![ファイルアクティビティ](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/file-activity.png)
 
-操作されたファイルごとに 1 行——読み取り、書き込み、検索——を表示し、推移グラフで選択したステップまで集計します。
+操作されたファイルごとに 1 行——読み取り、書き込み、検索——を表示し、タイムライングラフで選択したステップまで集計します。
 
 - **用途ごとの回数** を集計し、タイトルバーのタグ（**Read / Written / Searched / Images**）をフィルターとしても使えます。パス検索ボックスも利用できます。
 - **行数変化** — 各 `edit` / `write` 操作の推定 `+追加 / −削除` 行数を、ファイルごとと合計で確認できます。
@@ -176,7 +202,7 @@ dsh plugin --profile web update dsh-context@latest
 
 ### 🖥️ コマンド実行 — Agent が実行した内容
 
-![コマンド実行](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/command-executions.png)
+![コマンド実行](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/command-executions.png)
 
 各 Shell とコード実行の状態、実経過時間、ステップ位置に加え、セッション概要、注目項目へのショートカット、プログラム分布を表示します。注目項目とプログラム分布は常にセッション全体を対象とし、検索と状態フィルターだけが右側の一覧を絞り込みます。左側をクリックするたびに対応する視点がフィルターボックスに反映されます。プログラムをクリックすると名前を入力してその行を強調し、再クリックすると両方を解除します。フィルターボックスには常に現在有効なフィルターが表示されます。
 
@@ -184,7 +210,7 @@ dsh plugin --profile web update dsh-context@latest
 
 任意のセッションを開き、**Context** の右にある **Fleet / フリート** タブをクリックします。Agent ファミリー専用のページで、上部にサマリー帯、その下に **Agent ネットワーク** と **Agent 間の協調**、さらに **協調タスク** と **イベント検査** が並びます。
 
-![6 個の Agent のフリート概要：フリートサマリー、Agent ネットワーク、Agent 間の協調、協調タスク、イベント検査](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/fleet-overview.png)
+![6 個の Agent のフリート概要：フリートサマリー、Agent ネットワーク、Agent 間の協調、協調タスク、イベント検査](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/fleet-overview.png)
 
 サマリー帯には Agent 数、実行中、作業項目、メッセージ数が並びます。グラフまたはレーンで Agent を選ぶと、協調ビューがその Agent に絞り込まれ、ページは常に 1 人のメンバーについて答えます。
 
@@ -210,27 +236,27 @@ dsh plugin --profile web update dsh-context@latest
 
 `/context` と入力するか（または `/` メニューから選択し）、Enter を押します。
 
-![Context コマンドを含むスラッシュメニュー](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-command-entry.png)
+![Context コマンドを含むスラッシュメニュー](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-command-entry.png)
 
 中央のダイアログに **Current Composition** カードと **Context browser** が表示されます。タブと同じ構成バー、ステップごとのセレクター、`vs previous turn` 差分バッジを備えています。
 
-![/context モーダル](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/context-command.png)
+![/context モーダル](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/context-command.png)
 
 ## ⚙️ 設定
 
-**Context** Preferences カードには、このプラグインのユーザー単位の設定を保存します。**コンテキストパネルの入口**（**Context** セッションタブ、右側の Sidebar パネル、その両方、または非表示。非表示では返信行のジャンプボタンも非表示）、**Fleet** タブ自体の表示 / 非表示スイッチ（コンテキストパネルの入口の影響を受けない）、**Context Insights** ページのデフォルト期間（今日 / 過去 7 日 / 過去 30 日。デフォルトは過去 30 日。ページで期間プリセットをクリックするとこの設定に書き戻す）、推移の粒度（Step/Turn）、推移モード（Total/Delta）、デフォルトで表示する推移の時間曲線、推移の自動概要しきい値、Context Browser の比較基準、ツールと File Activity の並び順、Context Insights の表示 / 非表示スイッチです。このカードは **Plugins** ページにあります。サイドバーの **Plugins** 入口 → **dsh-context** プラグインパッケージのページ → **Configuration** セクション（カードはこの入口のリアルタイム Config フォームから提供）。
+**Context** Preferences カードには、このプラグインのユーザー単位の設定を保存します。**コンテキストパネルの入口**（**Context** セッションタブ、右側の Sidebar パネル、その両方、または非表示。非表示では返信行のジャンプボタンも非表示）、**Fleet** タブ自体の表示 / 非表示スイッチ（コンテキストパネルの入口の影響を受けない）、セッションパネル内の**コンテキストカード**の表示 / 非表示スイッチ（オフにするとカード全体がセッションパネルに表示されません。返信行のジャンプ、タブ、`/context` は変わりません）、**Context Insights** ページのデフォルト期間（今日 / 過去 7 日 / 過去 30 日。デフォルトは過去 30 日。ページで期間プリセットをクリックするとこの設定に書き戻す）、タイムラインの粒度（Step/Turn）、タイムラインのモード（Total/Delta）、タイムラインの指標のデフォルト（所要時間 / 毎秒トークン数 / キャッシュヒット率 / 空。デフォルトは所要時間）、タイムラインの自動概要しきい値、Context Browser の比較基準、ツールと File Activity の並び順、Context Insights の表示 / 非表示スイッチです。このカードは **Plugins** ページにあります。サイドバーの **Plugins** 入口 → **dsh-context** プラグインパッケージのページ → **Configuration** セクション（カードはこの入口のリアルタイム Config フォームから提供）。**残高の表示元** 設定は、ピルに **DeepSeek アカウント残高** と **DeepSeek API 残高** のどちらを表示するかを選びます（デフォルトはアカウント）。読み取れない表示元は表示されません。
 
 **System Prompt · Prefix / Suffix** 行には自由なテキストを入力し、各セッションのシステムプロンプトの先頭 / 末尾に連結して、すべての Agent（サブ Agent を含む）に適用します。Harness 自身のプロンプト組み立てフローとともに適用される、デプロイ単位の役割設定または行動ルールです。変更は次のターンから有効になり、行を空欄にすると対応する設定を無効にできます。
 
 Context Insights の期間プリセットボタンは、選択をデフォルト値として保存します。その他のグラフやカード内の切り替えは現在のビューだけに適用され、保存済みの設定を上書きしません。
 
-![Context 設定カード](https://raw.githubusercontent.com/bowenliang123/dsh-context/main/docs/settings.png)
+![Context 設定カード](https://cdn.jsdelivr.net/gh/bowenliang123/dsh-context@main/docs/settings.png)
 
 ## 補足
 
 - **キャッシュ使用量** — プラグインが dsh のプロジェクションキャッシュに書き込むのは、セッションごとの簡潔な概要（構成、カウント、費用/時間、モデル情報）だけです。サイズの大きいイベントごとの詳細（surface テキスト、リクエスト内訳、ファイル操作、コマンドプログラム、span）は、パネルで必要になったときに永続ログから再集計するため、長いセッションでもキャッシュを小さく保てます。詳細ビューは永続ログからリクエスト・ターン・イベント・surface ノード・アーカイブ・ファイル操作・コマンド・span の全履歴を段階的に読み込み、対応するカードを開いたときにコレクションごとに必要分を読み込みます。
-- **推定値と実測値** — 各分類の数値には dsh 自身の固定密度ヒューリスティック（内蔵 Token メーターと同じ）を使用します。推移グラフでステップを固定すると、詳細には推定値の横にプロバイダー報告の実測値を表示します。Token カードでは ≈ 推定の構成割合と、プロバイダーが正確に報告した課金合計を並べて表示します。
-- **互換性** — データ形状に基づく同じコードパスで、V4 セッションログ形式の `@deepseek-ai/dsh` **0.2.0-rc.2 以降**をサポートします（`0.2.0` と `0.2.1` 系列はそれぞれの rc.2 リリースで、`0.2.2` 系列は rc.1 と rc.3 で検証済み）。リリースごとのサポート状況と検証方法は [docs/compatibility.md](docs/compatibility.md) を参照してください。
+- **推定値と実測値** — 各分類の数値には dsh 自身の固定密度ヒューリスティック（内蔵 Token メーターと同じ）を使用します。タイムライングラフでステップを固定すると、詳細には推定値の横にプロバイダー報告の実測値を表示します。Token カードでは ≈ 推定の構成割合と、プロバイダーが正確に報告した課金合計を並べて表示します。
+- **互換性** — データ形状に基づく同じコードパスで、V4 セッションログ形式の `@deepseek-ai/dsh` **0.2.0-rc.2 以降**をサポートします（`0.2.0` と `0.2.1` 系列はそれぞれの rc.2 リリースで、`0.2.2` 系列は rc.1 で、`0.3.0` 系列は `0.3.0-rc.2` で検証済み）。リリースごとのサポート状況と検証方法は [docs/compatibility.md](docs/compatibility.md) を参照してください。
 - **国際化** — UI は簡体字中国語、英語、日本語、スペイン語、フランス語、ドイツ語、ロシア語、ポルトガル語に対応しています（言語の切り替えには dsh 0.2.2 以降が必要です。それ以前のサポート版では中国語と英語のみ）。
 
 ## 気に入りましたか？

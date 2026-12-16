@@ -12,7 +12,7 @@ DSH Desktop 集成了大量开源组件。本文件汇总主要第三方项目�
 | [koffi](https://koffi.dev/) | 3.1.5 | MIT | 原生 FFI（目录选择器 / 原子写 / 会话持久化） |
 | [Electron](https://www.electronjs.org/) | 43.4.0 | MIT | 桌面壳运行时 |
 | [Chromium](https://www.chromium.org/) | 随 Electron | BSD 风格（见 `LICENSES.chromium.html`） | 渲染引擎 |
-| [Node.js](https://nodejs.org/) | 24.15.0 | MIT（部分依赖各有许可） | 内置运行时 |
+| [Node.js](https://nodejs.org/) | 24.24.0 | MIT（部分依赖各有许可） | 内置运行时 |
 | [React](https://react.dev/) | 18.3.1 | MIT | Web UI 框架 |
 | [zod](https://zod.dev/) | 4.4.3 | MIT | Zat-DSH Engine 依赖 |
 | [electron-builder](https://www.electron.build/) | 26.15.3 | MIT | 打包工具（仅构建期） |

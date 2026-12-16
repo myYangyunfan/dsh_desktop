@@ -11,7 +11,7 @@ import { useT } from './i18n.js'
 const REPO_URL = 'https://github.com/Y1X1n/dsh-prompt-optimizer'
 
 /**
- * 设置页(0.2.0 原生风格):注册为 `settings.plugins.tab` 的标签页,平铺行布局
+ * 设置卡(0.2.0 原生风格):插件详情与旧版设置页共用，平铺行布局
  * 与官方设置页同构 —— 行标题 14px、描述 12px 次级色、行间 0.5px 分隔线,
  * 枚举项用官方 SegmentedControl 同款分段控件、布尔项用同款开关(样式取自
  * dsh-client-ui-primitives 的对应 CSS,手写注入以保持跨版本零依赖)。
@@ -201,7 +201,7 @@ function TextField(props: {
 function ModelSelect(props: {
   label: string
   value: string
-  groups: OptimizerModelGroup[] | null
+  groups: readonly OptimizerModelGroup[] | null
   catalogState: 'loading' | 'ready' | 'error'
   catalogHint: string | null
   noneLabel: string
@@ -252,8 +252,7 @@ function catalogChevron(): string {
 }
 
 /**
- * 设置页:注册为 `settings.plugins.tab`(插件页的一个标签),读写走统一的
- * SettingsFace(configForms,见 settings-face.ts)。
+ * 设置卡读写走统一的 SettingsFace (0.1.x settingsScope / 0.2+ configForms)。
  */
 export function createSettingsCard(ctx: ClientContext, face: SettingsFace) {
   ensureStyles()
@@ -309,16 +308,16 @@ export function createSettingsCard(ctx: ClientContext, face: SettingsFace) {
       }
     }
 
-    // 模型下拉需要目录:挂载时经连接层 RPC(session/modelCatalog)拉取一次,
+    // 模型下拉需要目录:挂载时拉取一次,
     // 失败或后续新增 provider 时可手动刷新。个别提供方失败不影响其余分组。
-    const [groups, setGroups] = useState<OptimizerModelGroup[] | null>(null)
+    const [groups, setGroups] = useState<readonly OptimizerModelGroup[] | null>(null)
     const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>('loading')
     const [catalogHint, setCatalogHint] = useState<string | null>(null)
     const loadCatalog = async () => {
       setCatalogState('loading')
       setCatalogHint(null)
       try {
-        const result = await sessionCatalog(ctx.connection)
+        const result = await sessionCatalog(ctx)
         if (result.ok) {
           setGroups(result.value.groups)
           setCatalogState('ready')
@@ -346,7 +345,7 @@ export function createSettingsCard(ctx: ClientContext, face: SettingsFace) {
     const runTest = async () => {
       setTest({ status: 'testing' })
       try {
-        const resp = await fetch('/dsh-prompt-optimizer/test-model', {
+        const resp = await fetch('dsh-prompt-optimizer/test-model', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: '{}',

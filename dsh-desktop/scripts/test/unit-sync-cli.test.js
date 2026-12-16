@@ -128,7 +128,8 @@ test('sync CLI: --with-patches 应用闪跳与 slot 兼容补丁且幂等', (t) 
   // 0.1.2-alpha.1：dsh-client-runtime 分解为 dsh-api-session-controller，闪跳
   // 修复（mergeOrderedBaseline 保留本地新会话）落点迁至 session-controller。
   const runtimeFile = path.join(home, 'profiles', 'node_modules', '@deepseek-ai', 'dsh-api-session-controller', 'lib', 'client.js');
-  const slotsFile = path.join(home, 'profiles', 'node_modules', '@deepseek-ai', 'dsh-client-ui-slots', 'lib', 'index.js');
+  // 0.3.0-rc.2：ui-slots 的 register 实现从 lib/index.js 迁到 lib/client.js（exports './client'）。
+  const slotsFile = path.join(home, 'profiles', 'node_modules', '@deepseek-ai', 'dsh-client-ui-slots', 'lib', 'client.js');
   const runnerFile = path.join(home, 'profiles', 'node_modules', '@deepseek-ai', 'dsh-cordis-client-runner', 'lib', 'client.js');
   fs.mkdirSync(path.dirname(runtimeFile), { recursive: true });
   fs.mkdirSync(path.dirname(slotsFile), { recursive: true });
@@ -140,7 +141,7 @@ test('sync CLI: --with-patches 应用闪跳与 slot 兼容补丁且幂等', (t) 
   const runtime = fs.readFileSync(runtimeFile, 'utf8');
   assert.ok(runtime.includes(FLASH_NEW) && !runtime.includes(FLASH_OLD), '闪跳修复应落盘');
   const slots = fs.readFileSync(slotsFile, 'utf8');
-  assert.ok(slots.includes(SLOT_KEY_COMPAT_MARKER) && slots.includes('options = { ...options, key: options.id };'), 'keyed slot 旧 id 兼容补丁应落盘');
+  assert.ok(slots.includes(SLOT_KEY_COMPAT_MARKER) && slots.includes('options={...options,key:options.id}'), 'keyed slot 旧 id 兼容补丁应落盘');
   const runner = fs.readFileSync(runnerFile, 'utf8');
   assert.ok(runner.includes(SLOT_UNKEYED_COMPAT_MARKER) && runner.includes('env.pkg.pluginId || env.pkg.packageId'), 'keyed slot 无 key 兼容补丁应落盘');
   // 幂等：二次运行字节级不变

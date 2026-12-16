@@ -9,6 +9,7 @@
 // 用户在面板改开关），运行时的每次视图重建都重新读一遍（视图按 revision 判失效）。
 
 import { allMcpEntries } from './mcp-registry.js'
+import { hostMcpServerNames } from './host-mcp-servers.js'
 import { canonicalWorkspacePath, projectMcpServers } from './workspace-runtime.js'
 
 /** 全局开关：置 off 时所有服务器视同 defer=false，本功能整体短路。 */
@@ -24,16 +25,42 @@ export function toolSearchDisabled() {
  * 归属只能按 serverName——工具名只编码它。所以同名的任一条目 defer，该名字就 defer
  * （DSH 0.1.5 起各注册作用域允许同名，这不是冲突，是命字）。
  */
-export function serverDeferTable(ctx, agent) {
+export function serverDeferTable(ctx, agent, globalEntries = globalDeferEntries(allMcpEntries(ctx))) {
+  // 宿主管辖（ctx.mcpManager）的服务器同样进入全局表：defer 置 undefined 跟随整体策略，
+  // 让 ToolSearch 归属/「工具」页分组能识别它，而连接/启停配置仍只读。
+  const known = new Set(globalEntries.map((entry) => entry.name))
+  const merged = [...globalEntries]
+  for (const name of hostMcpServerNames(ctx)) {
+    if (known.has(name)) continue
+    known.add(name)
+    merged.push({ name, defer: undefined })
+  }
+  return deferTableFor({ globalEntries: merged, projectServers: projectMcpServers(ctx), wsPath: agentWorkspace(agent) })
+}
+
+/** Also used for global-only group defaults; read the loader just once per settings request. */
+export function globalDeferEntries(entries) {
   const globalEntries = []
-  for (const entry of allMcpEntries(ctx)) {
+  for (const entry of entries) {
     const serverName = entry.options?.config?.serverName
     if (typeof serverName !== 'string' || serverName === '') continue
     // 原值带出去（true / false / undefined）：`false` 是用户**明确关掉**延迟，
     // 在统一策略下它是"这台常驻"的有效覆盖；undefined 才是"没表态，跟随整体方案"。
     globalEntries.push({ name: serverName, defer: entry.options.config.defer })
   }
-  return deferTableFor({ globalEntries, projectServers: projectMcpServers(ctx), wsPath: agentWorkspace(agent) })
+  return globalEntries
+}
+
+/** Loader 全局条目 ∪ 宿主管辖服务器（defer 未表态）的合并口径，供 groupDefaults 等消费。 */
+export function combinedGlobalEntries(ctx, entries = allMcpEntries(ctx)) {
+  const merged = globalDeferEntries(entries)
+  const known = new Set(merged.map((entry) => entry.name))
+  for (const name of hostMcpServerNames(ctx)) {
+    if (known.has(name)) continue
+    known.add(name)
+    merged.push({ name, defer: undefined })
+  }
+  return merged
 }
 
 /**

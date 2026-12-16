@@ -45,6 +45,8 @@ export const REASONS = Object.freeze({
   DEFAULT_RESIDENT: 'default-resident',
 })
 
+export const protectedToolNames = (searchName) => [searchName ?? 'tool_search', 'run_code']
+
 const isPolicy = (value) => value === 'resident' || value === 'deferred'
 
 function asObject(value) {
@@ -227,8 +229,10 @@ export function deferredNamesOf(resolution) {
  * @returns {'resident'|'deferred'}
  */
 export function groupPolicyOf({ serverName, policy, projectPolicy, legacyDefer } = {}) {
-  const global = normalizePolicyConfig(policy)
-  const project = normalizePolicyConfig(projectPolicy)
+  return normalizedGroupPolicy(serverName, normalizePolicyConfig(policy), normalizePolicyConfig(projectPolicy), legacyDefer)
+}
+
+function normalizedGroupPolicy(serverName, global, project, legacyDefer) {
   if (isPolicy(project.groups[serverName])) return project.groups[serverName]
   if (isPolicy(global.groups[serverName])) return global.groups[serverName]
   if (legacyDefer === true) return 'deferred'
@@ -249,16 +253,13 @@ export function groupPolicyOf({ serverName, policy, projectPolicy, legacyDefer }
 export function groupStatesOf({ owners, ownPolicy, inheritedPolicy, inheritedProjectPolicy, legacyOf = () => undefined }) {
   const own = normalizePolicyConfig(ownPolicy)
   const inherited = normalizePolicyConfig(inheritedPolicy)
-  const inheritedProject = inheritedProjectPolicy === undefined ? undefined : normalizePolicyConfig(inheritedProjectPolicy)
+  const inheritedProject = normalizePolicyConfig(inheritedProjectPolicy)
+  const parentGlobal = inheritedProjectPolicy === undefined ? { ...inherited, groups: {} } : inherited
+  const parentProject = { ...inheritedProject, groups: {} }
   return [...new Set(owners)].map((owner) => ({
     owner,
     configured: own.groups[owner] ?? 'inherit',
-    inherited: groupPolicyOf({
-      serverName: owner,
-      policy: inheritedProject === undefined ? { ...inherited, groups: {} } : inherited,
-      projectPolicy: inheritedProject === undefined ? undefined : { ...inheritedProject, groups: {} },
-      legacyDefer: legacyOf(owner),
-    }),
+    inherited: normalizedGroupPolicy(owner, parentGlobal, parentProject, legacyOf(owner)),
   })).sort((left, right) => (left.owner < right.owner ? -1 : left.owner > right.owner ? 1 : 0))
 }
 

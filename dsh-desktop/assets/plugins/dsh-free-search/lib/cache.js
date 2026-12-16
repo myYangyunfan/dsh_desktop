@@ -12,6 +12,9 @@ try {
   const { DatabaseSync } = req("node:sqlite");
   // 缓存位置可配置：RESEARCH_CACHE_DIR 优先（放哪、是否随备份走由用户决定），
   // 默认 ~/.cache/dsh-free-search/research.db；删掉该目录即清空缓存，无后台任务残留。
+  // DSH Desktop 随包改动：缓存位置可配置——RESEARCH_CACHE_DIR 优先（放哪、是否随备份走由用户决定），
+  // 其次 DSH_HOME/cache/dsh-free-search（桌面壳的 home 重定向能把它带进隔离目录），
+  // 默认 ~/.cache/dsh-free-search/research.db；删掉该目录即清空缓存，无后台任务残留。
   const dir = process.env.RESEARCH_CACHE_DIR
     || (process.env.DSH_HOME
       ? join(process.env.DSH_HOME, "cache", "dsh-free-search")

@@ -1,18 +1,18 @@
 {
-  "generatedAt": "2026-11-18T16:46:45.223Z",
+  "generatedAt": "2026-12-16T04:13:28.752Z",
   "kernelRoot": "@deepseek-ai",
   "markerCount": 87,
   "surface": [
     {
       "file": "cordis-plugin-loader/lib/index.js",
-      "sha256": "b544c0bbb33c5713",
+      "sha256": "75c418bd95e55856",
       "markers": [
         "loader import failures keep their original error on stderr"
       ]
     },
     {
       "file": "dsh-agent-preset-registry/lib/index.js",
-      "sha256": "17867d22f02d125e",
+      "sha256": "dba3994cc6c42d16",
       "markers": [
         "agent-preset-fallback",
         "the profile"
@@ -20,28 +20,28 @@
     },
     {
       "file": "dsh-agent-preset-registry/lib/types/mount.js",
-      "sha256": "38edd77190849c93",
+      "sha256": "46708b7f6c2a1715",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-api-gateway/lib/client.browser.js",
-      "sha256": "1d43e2b9c074db71",
+      "sha256": "e7ad647d2bf709f6",
       "markers": [
         "continue history past seq gap"
       ]
     },
     {
       "file": "dsh-api-gateway/lib/client.node.js",
-      "sha256": "604319540ffae947",
+      "sha256": "f47aba3a38d332c1",
       "markers": [
         "continue history past seq gap"
       ]
     },
     {
       "file": "dsh-api-remotes/lib/client.js",
-      "sha256": "735059e07c747433",
+      "sha256": "4712a8427f76d446",
       "markers": [
         "session manage",
         "the profile"
@@ -49,7 +49,7 @@
     },
     {
       "file": "dsh-api-session-controller/lib/index.js",
-      "sha256": "a4d221e75dd3e40e",
+      "sha256": "bc090510f1a970c6",
       "markers": [
         "larger history page",
         "prompt admission keeps its original error on stderr"
@@ -57,7 +57,7 @@
     },
     {
       "file": "dsh-api-settings-controller/lib/index.js",
-      "sha256": "acf2da11c154ca2a",
+      "sha256": "febff77739b6abdb",
       "markers": [
         "credentials-absent guidance",
         "the profile"
@@ -65,35 +65,35 @@
     },
     {
       "file": "dsh-api-settings-controller/lib/typert.host.js",
-      "sha256": "4fac40a3715c2be4",
+      "sha256": "96495cd91dae6747",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-api-settings-controller/lib/typert.remote-client.js",
-      "sha256": "b05d27b44055a9c7",
+      "sha256": "cf861dc5c1cac290",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-api-settings-controller/lib/types/index.js",
-      "sha256": "0d67d4b26cd08314",
+      "sha256": "e667cbbce81efd37",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-api-workspace-controller/lib/client.js",
-      "sha256": "fc0fb6545e13f714",
+      "sha256": "a25450a1a6179dd7",
       "markers": [
         "session manage"
       ]
     },
     {
       "file": "dsh-api-workspace-controller/lib/index.js",
-      "sha256": "774981592caf257b",
+      "sha256": "6177bc6fb58cf593",
       "markers": [
         "session manage",
         "session orphans"
@@ -101,14 +101,14 @@
     },
     {
       "file": "dsh-api-workspace-controller/lib/typert.host.js",
-      "sha256": "d73f5853da4c4f05",
+      "sha256": "632a4cd9052082f4",
       "markers": [
         "session manage"
       ]
     },
     {
       "file": "dsh-app-boot/lib/index.js",
-      "sha256": "55e940978c95d149",
+      "sha256": "d72067520fd725a0",
       "markers": [
         "a broken profile bundle must not brick",
         "a broken profile bundle must not brick the surface.",
@@ -121,43 +121,71 @@
     },
     {
       "file": "dsh-app-boot/lib/worker/profile-resolution-bootstrap.js",
-      "sha256": "4ccdf0cb1177a6fc",
+      "sha256": "7c1300e08ddf6aab",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-attachment-local/lib/index.js",
-      "sha256": "f0e2afc6709536a4",
+      "sha256": "0480bae9acfec1fb",
       "markers": [
         "trust decoded image bytes"
       ]
     },
     {
       "file": "dsh-client-modules/lib/client.js",
-      "sha256": "306d019a8ada9508",
+      "sha256": "25b1056810894fc8",
       "markers": [
         "bundle script transient-fetch retry"
       ]
     },
     {
       "file": "dsh-client-ui-agent-preset/lib/client.js",
-      "sha256": "29af5e7ebb096e0b",
+      "sha256": "9093a3ade9be610c",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-client-ui-chat/lib/client.js",
-      "sha256": "5797c84cbcc655b7",
+      "sha256": "01d16375b6439fdb",
       "markers": [
         "auto-load older via top sentinel",
         "reasoning row collapse width (contain:size removed)"
       ]
     },
     {
+      "file": "dsh-client-ui-connectors/lib/client.js",
+      "sha256": "bf34d8da78872363",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-client-ui-connectors/lib/index.js",
+      "sha256": "8a7837167c8ce469",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-client-ui-connectors/lib/typert.host.js",
+      "sha256": "ebc9b9c346c8cabb",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-client-ui-connectors/lib/typert.remote-client.js",
+      "sha256": "f189ef220b3df04b",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
       "file": "dsh-client-ui-conversation/lib/client.js",
-      "sha256": "83f2948987592ebc",
+      "sha256": "0f91484deb4f1265",
       "markers": [
         "recover swallowed conversation assembly fault",
         "workspace chip keeps cwd label across projection gap"
@@ -165,14 +193,14 @@
     },
     {
       "file": "dsh-client-ui-plugin-manager/lib/client.js",
-      "sha256": "ec1e18683032730b",
+      "sha256": "9d75c17b7d3f3642",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-client-ui-settings-account/lib/client.js",
-      "sha256": "fc565819bd382211",
+      "sha256": "368270059e522805",
       "markers": [
         "onboarding silent update/complete guards report which guard fired",
         "onboarding step advance must not depend on a rendering frame"
@@ -180,29 +208,22 @@
     },
     {
       "file": "dsh-client-ui-settings-models/lib/client.js",
-      "sha256": "a38dd32891696ddf",
+      "sha256": "bb3aad9492b82b79",
       "markers": [
         "settings-conflict retry",
         "settings-models namespace heal"
       ]
     },
     {
-      "file": "dsh-client-ui-settings-plugins/lib/client.js",
-      "sha256": "9b786321640abebe",
-      "markers": [
-        "hide inventory tab"
-      ]
-    },
-    {
       "file": "dsh-client-ui-settings-web-search/lib/client.js",
-      "sha256": "155197a3dd5b93ed",
+      "sha256": "8db3c4da7dfc5419",
       "markers": [
         "issue #20"
       ]
     },
     {
-      "file": "dsh-client-ui-slots/lib/index.js",
-      "sha256": "224e6cf2ef2fce11",
+      "file": "dsh-client-ui-slots/lib/client.js",
+      "sha256": "32482bf86b1d6b65",
       "markers": [
         "accept legacy keyed-slot id as key",
         "isolate keyed-slot registration errors"
@@ -210,7 +231,7 @@
     },
     {
       "file": "dsh-client-ui-workspace/lib/client.js",
-      "sha256": "2444fd40330c12bb",
+      "sha256": "3da9936f00f183f4",
       "markers": [
         "manual sort drag sync",
         "open project dir",
@@ -219,22 +240,50 @@
       ]
     },
     {
+      "file": "dsh-config-editor/lib/index.js",
+      "sha256": "344dc25df017178e",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
       "file": "dsh-cordis-client-runner/lib/client.js",
-      "sha256": "9a0e2cb0143c803c",
+      "sha256": "d761bd88f1c5734f",
       "markers": [
         "derive keyed slot key for unkeyed registrations"
       ]
     },
     {
+      "file": "dsh-cordis-host-runner/lib/index.js",
+      "sha256": "b07267216f49e64c",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-cordis-host-runner/lib/types/api-catalog.js",
+      "sha256": "c81a5c07a8cbdc72",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-cordis-host-runner/lib/types/inspect-config.js",
+      "sha256": "ab30c49d15e59dd1",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
       "file": "dsh-creation-recommendations/lib/index.js",
-      "sha256": "ee47ef1853c21772",
+      "sha256": "c916bb2ab8f8acc5",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-creation-recommendations/lib/types/index.js",
-      "sha256": "bbf673aa01b808a4",
+      "sha256": "cda1c6ea2c9f1905",
       "markers": [
         "the profile"
       ]
@@ -247,15 +296,57 @@
       ]
     },
     {
+      "file": "dsh-cua-mcp/lib/index.js",
+      "sha256": "dcf787a588a13620",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-cua-windows/lib/index.js",
+      "sha256": "306335ae220f76c9",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-cua/lib/index.js",
+      "sha256": "ccf867252dc48a05",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
       "file": "dsh-deepseek-account/lib/index.js",
-      "sha256": "de9da454098b7e8c",
+      "sha256": "23f282775261fc30",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-deepseek-account/lib/types/index.js",
-      "sha256": "22bcec353d64e88b",
+      "sha256": "dbb167694546c085",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-exec-host/lib/daemon.js",
+      "sha256": "cf4a4d414d05d9f9",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-exec-host/lib/types/sandbox.js",
+      "sha256": "4c0e60c1e33ece50",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-experimental-inspector/lib/client.settings.js",
+      "sha256": "e4addbd48accb153",
       "markers": [
         "the profile"
       ]
@@ -268,64 +359,85 @@
       ]
     },
     {
+      "file": "dsh-experimental-inspector/lib/index.js",
+      "sha256": "4bc00231b84081f0",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-experimental-inspector/lib/worker.js",
+      "sha256": "56c5a78a31467bc0",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-experimental-liveshare/lib/index.js",
+      "sha256": "adad2b0ac89bb4c2",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
       "file": "dsh-experimental-speech-to-text/lib/index.js",
-      "sha256": "3bf6dd33e37a6b68",
+      "sha256": "dd096dc7d1fd34e9",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-experimental-speech-to-text/lib/types/index.js",
-      "sha256": "bddb99f9b02922bd",
+      "sha256": "89c334a9ba6f7502",
       "markers": [
         "the profile"
       ]
     },
     {
-      "file": "dsh-experimental-webworker-packer/lib/repository-DOo5hmf7.js",
-      "sha256": "9f7e73fa84f888c7",
+      "file": "dsh-experimental-webworker-packer/lib/repository-C1YQY5AG.js",
+      "sha256": "db8d5e8e2a015795",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-experimental-webworker-runtime/lib/index.js",
-      "sha256": "b4ceddebaaf3a751",
+      "sha256": "94eb363fea1c48a2",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-experimental-webworker-runtime/lib/worker.js",
-      "sha256": "b305c8fa3aa3524f",
+      "sha256": "ae39ad7cd06d39c9",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-headless/lib/index.js",
-      "sha256": "5625b3c7fb7b0e63",
+      "sha256": "8619bc14be16802b",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-hmr/lib/index.js",
-      "sha256": "d4990a34a9874f94",
+      "sha256": "f021dd78f59b9eac",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-host-directory-picker-auto/lib/index.js",
-      "sha256": "1fe21bb5bcd45aec",
+      "sha256": "2958b632da1d4a66",
       "markers": [
         "WSL picker must browse, not zenity into WSLg"
       ]
     },
     {
       "file": "dsh-llm-deepseek/lib/index.js",
-      "sha256": "bfe9bf9e1e7b134a",
+      "sha256": "aaafce99674a4b31",
       "markers": [
         "device-auth guidance",
         "ds tool schema sanitize"
@@ -333,7 +445,7 @@
     },
     {
       "file": "dsh-llm-pi-ai/lib/index.js",
-      "sha256": "f59d8e8f35d59c03",
+      "sha256": "8cda016da13d781e",
       "markers": [
         "hand-declared reasoning defaults",
         "pi-ai tool name wire",
@@ -341,8 +453,15 @@
       ]
     },
     {
+      "file": "dsh-llm-pi-ai/lib/provider-row.js",
+      "sha256": "f4b6e0b6841c8a9d",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
       "file": "dsh-llm/lib/index.js",
-      "sha256": "27aadd5e39ca8db4",
+      "sha256": "ddf89167e2d5f33e",
       "markers": [
         "adapter prepareCall guard",
         "contentHasImage non-array guard"
@@ -350,63 +469,42 @@
     },
     {
       "file": "dsh-llm/lib/typert.host.js",
-      "sha256": "c4fa1dd96a60367b",
+      "sha256": "dc11e0d74258aee1",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-llm/lib/typert.remote-client.js",
-      "sha256": "cfe47dec917e6b36",
-      "markers": [
-        "the profile"
-      ]
-    },
-    {
-      "file": "dsh-office-kit/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js",
-      "sha256": "ebbdbc16ec83cd50",
-      "markers": [
-        "the profile"
-      ]
-    },
-    {
-      "file": "dsh-office-kit/node_modules/@deepseek-ai/libreoffice-kit/lib/editor.js",
-      "sha256": "b00d8aa35eb5acbb",
-      "markers": [
-        "the profile"
-      ]
-    },
-    {
-      "file": "dsh-office-kit/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js",
-      "sha256": "8e8003c76fde812d",
+      "sha256": "39c3cf539f11a94e",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-official-bundles/lib/index.js",
-      "sha256": "8ab7b656752709ea",
+      "sha256": "b2e24f93a3b30f88",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-plugin-manager/lib/index.js",
-      "sha256": "33cbad2bdce9679a",
+      "sha256": "38c364fab0d24b29",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-plugin-manager/lib/typert.host.js",
-      "sha256": "7e10ba8c4320185f",
+      "sha256": "59253901ccc0375c",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-plugin-manager/lib/typert.remote-client.js",
-      "sha256": "6c26d24addac16bf",
+      "sha256": "81ab4a1889a27b53",
       "markers": [
         "the profile"
       ]
@@ -414,6 +512,13 @@
     {
       "file": "dsh-plugin-manager/lib/types/build-approval.js",
       "sha256": "5ffe2262501c6300",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-plugin-manager/lib/types/error.js",
+      "sha256": "d8afef0e3e8dc3f0",
       "markers": [
         "the profile"
       ]
@@ -427,7 +532,7 @@
     },
     {
       "file": "dsh-plugin-manager/lib/types/index.js",
-      "sha256": "b6b01310227c0956",
+      "sha256": "dbfbce1f56183d0c",
       "markers": [
         "the profile"
       ]
@@ -454,6 +559,13 @@
       ]
     },
     {
+      "file": "dsh-plugin-manager/lib/types/plugin-reference.js",
+      "sha256": "fa3e07ad495e7be7",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
       "file": "dsh-plugin-manager/lib/types/run-tree.js",
       "sha256": "3e65f458bd298dd2",
       "markers": [
@@ -462,56 +574,91 @@
     },
     {
       "file": "dsh-plugin-manager/lib/types/tools.js",
-      "sha256": "7bd2398447d97b4c",
+      "sha256": "6140003629f35014",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-plugin-market/lib/index.js",
-      "sha256": "953e933454a9c3cd",
+      "sha256": "e638361ee355073d",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-plugin-market/lib/typert.host.js",
-      "sha256": "a0ff302ce832b586",
+      "sha256": "14b42494483474a0",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-plugin-market/lib/typert.remote-client.js",
-      "sha256": "aa2ec365522afc33",
+      "sha256": "e19b2991f0ce2e1c",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-plugin-market/lib/types/index.js",
-      "sha256": "976c63d69b3e6bcf",
+      "sha256": "597497a989eb3e0a",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-plugin-recommendations/lib/index.js",
+      "sha256": "fcb50139466ca393",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-plugin-recommendations/lib/typert.host.js",
+      "sha256": "f1509d2a672b5dc6",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-plugin-recommendations/lib/typert.remote-client.js",
+      "sha256": "7aba5b2aa914d303",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-plugin-recommendations/lib/types/index.js",
-      "sha256": "d0ea68c16d20500f",
+      "sha256": "cc9116e5cfc29e2f",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-plugin-recommendations/lib/types/skill.js",
+      "sha256": "283d7c618ba3165a",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-ptc-runtime-node/lib/configuration.js",
-      "sha256": "179c0d936407b6c6",
+      "sha256": "1ff70e1105287d66",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-sandbox-local/lib/index.js",
-      "sha256": "3557bb25aaabd8c8",
+      "sha256": "193cfd0d56101d37",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-sdk-jsonrpc-server/lib/index.js",
+      "sha256": "e6054d45aee17d81",
       "markers": [
         "the profile"
       ]
@@ -525,7 +672,7 @@
     },
     {
       "file": "dsh-session-persistence-jsonl/lib/index.js",
-      "sha256": "4cb40c179f5d2cc8",
+      "sha256": "b30d2084a35ac18d",
       "markers": [
         "degrade session load to last complete frame",
         "recover complete zstd frame torn JSONL tail",
@@ -541,44 +688,50 @@
       ]
     },
     {
-      "file": "dsh-session/lib/index.js",
-      "sha256": "cecaf50a1030f4e1",
+      "file": "dsh-session-store/lib/index.js",
+      "sha256": "05bfd007764993b7",
       "markers": [
-        "session manage",
+        "session manage"
+      ]
+    },
+    {
+      "file": "dsh-session/lib/index.js",
+      "sha256": "f26c028229a4dbbd",
+      "markers": [
         "tolerate empty tool source"
       ]
     },
     {
       "file": "dsh-settings/lib/index.js",
-      "sha256": "041a2682ed77a702",
+      "sha256": "a5a49667701ca1d8",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-settings/lib/types/index.js",
-      "sha256": "d8b5df22ab36a5f9",
+      "sha256": "564c43cae2c313ff",
       "markers": [
         "the profile"
       ]
     },
     {
       "file": "dsh-skill-filesystem/lib/index.js",
-      "sha256": "61fb537e5017349d",
+      "sha256": "525a18110529c3af",
       "markers": [
         "skill-dirs-compat"
       ]
     },
     {
       "file": "dsh-subagent-claude-code/lib/index.js",
-      "sha256": "6e9960ebb6b49b3c",
+      "sha256": "0b120a2e9e014828",
       "markers": [
         "claude-local-bin-fallback"
       ]
     },
     {
       "file": "dsh-system-prompt/lib/index.js",
-      "sha256": "2ab54e809a44371d",
+      "sha256": "e3aa031f54e5c500",
       "markers": [
         "prompt-context-literal"
       ]
@@ -591,6 +744,27 @@
       ]
     },
     {
+      "file": "dsh-text-to-speech/lib/index.js",
+      "sha256": "ea6f169b4606ee08",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-text-to-speech/lib/types/index.js",
+      "sha256": "58bcb08bca4b9728",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "dsh-timeline/lib/index.js",
+      "sha256": "6bada8dcda12d8cf",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
       "file": "dsh-tool-bash-persistent/lib/index.js",
       "sha256": "56107c5baa8dfc73",
       "markers": [
@@ -599,31 +773,9 @@
     },
     {
       "file": "dsh-tool-bash/lib/index.js",
-      "sha256": "1d3e8c94c8554cb3",
+      "sha256": "eb8308a2510272c3",
       "markers": [
         "optional shell description"
-      ]
-    },
-    {
-      "file": "dsh-tool-cordis/lib/types/api-catalog.js",
-      "sha256": "9ea9ab1244ab4c2b",
-      "markers": [
-        "the profile"
-      ]
-    },
-    {
-      "file": "dsh-tool-cordis/lib/types/config.js",
-      "sha256": "dcda10b36438639d",
-      "markers": [
-        "the profile"
-      ]
-    },
-    {
-      "file": "dsh-tool-executor-ptc/lib/index.js",
-      "sha256": "93ab09a0f51281bf",
-      "markers": [
-        "contentHasImage non-array guard",
-        "optional run_code description"
       ]
     },
     {
@@ -635,56 +787,92 @@
     },
     {
       "file": "dsh-tool-pwsh/lib/index.js",
-      "sha256": "44d4cf76feafed75",
+      "sha256": "e1cfa31d730c8e05",
       "markers": [
         "optional shell description"
       ]
     },
     {
-      "file": "dsh-tools/lib/pipeline.js",
-      "sha256": "0612a37e523e259b",
+      "file": "dsh-tool-registry-ptc/lib/index.js",
+      "sha256": "fe402ccb009a3d3e",
+      "markers": [
+        "contentHasImage non-array guard",
+        "optional run_code description"
+      ]
+    },
+    {
+      "file": "dsh-tools/lib/shared-DQyaYz78.js",
+      "sha256": "f65a09f6a0f997d7",
       "markers": [
         "synthesize empty tool-call ids"
       ]
     },
     {
+      "file": "dsh-upstream-skills/lib/index.js",
+      "sha256": "fa65a0f03b83a7b0",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
       "file": "dsh-web-frontend/dist/index.html",
-      "sha256": "5253ba0282290b83",
+      "sha256": "81598904084efda1",
       "markers": [
         "kernel web boot watchdog"
       ]
     },
     {
       "file": "dsh-web-search-deepseek/lib/index.js",
-      "sha256": "a97546a66d3f406e",
+      "sha256": "fe90a5917bd88a34",
       "markers": [
         "issue #20"
       ]
     },
     {
-      "file": "dsh/lib/bin-CwxESKe-.js",
-      "sha256": "6d6f81facede1b4a",
+      "file": "dsh/lib/bin-W6I3O0EG.js",
+      "sha256": "2bd4d727edb90f1c",
       "markers": [
         "the profile"
       ]
     },
     {
-      "file": "dsh/lib/dump-config-CKGOvlAq.js",
-      "sha256": "c367fa59eb2d431b",
+      "file": "dsh/lib/dump-config-DV6RfqSc.js",
+      "sha256": "c395210020f6cac0",
       "markers": [
         "the profile"
       ]
     },
     {
-      "file": "dsh/lib/dump-config-schema-Dq_QZISg.js",
-      "sha256": "fcab60a4b7651892",
+      "file": "dsh/lib/dump-config-schema-Cr7ybnze.js",
+      "sha256": "ae04f53fbd654ddd",
       "markers": [
         "the profile"
       ]
     },
     {
-      "file": "dsh/lib/profile-boot-QhDEDXsF.js",
-      "sha256": "c7ff07e9b156cddb",
+      "file": "dsh/lib/profile-boot-CNviJeja.js",
+      "sha256": "7c882bae3a490752",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "libreoffice-kit/lib/cli.js",
+      "sha256": "362610610428ec54",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "libreoffice-kit/lib/editor.js",
+      "sha256": "8092c134600fb1d7",
+      "markers": [
+        "the profile"
+      ]
+    },
+    {
+      "file": "libreoffice-kit/lib/index.js",
+      "sha256": "316e76ba243b139a",
       "markers": [
         "the profile"
       ]

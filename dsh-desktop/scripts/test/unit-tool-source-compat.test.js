@@ -31,7 +31,8 @@ const sessionTarget = path.join(nmRoot, '@deepseek-ai', SESSION_VALIDATION_REL);
 function writeTarget() {
   const hits = resolveEmptyToolCallTargets(nmRoot);
   assert.equal(hits.length, 1, '写端锚点应唯一命中 dsh-tools/lib 下一个文件，实得: ' + JSON.stringify(hits));
-  assert.equal(path.basename(hits[0]), 'pipeline.js', '写端落点应为 dsh-tools/lib/pipeline.js，实得: ' + hits[0]);
+  // 0.3.0-rc.2：executeToolBatch 本体在 shared-<hash>.js（pipeline.js 只剩 re-export）。
+  assert.ok(/^shared-[0-9A-Za-z_-]+\.js$/.test(path.basename(hits[0])), '写端落点应为 dsh-tools/lib/shared-<hash>.js，实得: ' + hits[0]);
   return hits[0];
 }
 
@@ -76,7 +77,7 @@ test('读端变换：真实 vendored 文件锚点命中、幂等', () => {
   }
 });
 
-test('写端变换：真实 dev 树 dsh-tools/lib/pipeline.js 锚点命中、幂等', () => {
+test('写端变换：真实 dev 树 dsh-tools/lib/shared-<hash>.js 锚点命中、幂等', () => {
   const file = writeTarget();
   const src = fs.readFileSync(file, 'utf8');
   const r1 = transformEmptyToolCallGuard(src, file);

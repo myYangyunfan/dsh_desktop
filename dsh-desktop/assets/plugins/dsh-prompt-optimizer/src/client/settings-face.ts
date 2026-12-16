@@ -1,11 +1,16 @@
 /**
- * 设置读写的统一面。
+ * 设置读写的跨版本统一面。
  *
- * 宿主按插件 Config schema 自动生成表单(SettingsForms),客户端经
+ * 0.2.0 移除了 `settingsScope` 服务与 `settings.plugin.item` 槽位:设置改为
+ * 宿主按插件 Config schema 自动生成的表单(SettingsForms),客户端经
  * `configForms`(dsh-client-ui-settings 提供)按 **组合行 entry id** 读写,
- * 快照形状 { status, value, writable }。
+ * 快照形状 { status, value, writable } 与旧 settingsScope 一致。
  *
- * 服务是可选注入:缺席时保持 loading(设置卡显示加载中,其他功能不受影响)。
+ * 本模块把两条后端折进同一个快照面,组件与 controller 都只面向这里:
+ *  - attachLegacy:0.1.x 的 `ctx.settingsScope.bind({ namespace })`;
+ *  - attachForms:0.2.0 的 `ctx.configForms.get(entryId)`。
+ * 两个服务都是可选注入:谁先到谁生效(configForms 优先),缺席时保持
+ * loading(设置卡显示加载中,其他功能不受影响)。
  */
 
 /** 与 Host 侧 Config 对应的设置分节形状(仅客户端使用)。 */
@@ -47,7 +52,14 @@ export interface SettingsFace {
   set: SettingsSetter
 }
 
-/** configForms 表单控制器的最小结构面。 */
+/** 旧版 settingsScope 的最小结构面(0.1.x,服务 0.2.0 起移除)。 */
+export interface LegacySettingsScopeLike {
+  subscribe(fn: () => void): () => void
+  getSnapshot(): { status?: string; value?: OptimizerSettingsValue; writable?: boolean }
+  set(key: string, value: unknown): Promise<unknown>
+}
+
+/** 0.2.0 configForms 表单控制器的最小结构面。 */
 export interface ConfigFormLike {
   subscribe(fn: () => void): () => void
   getSnapshot(): { status?: string; value?: OptimizerSettingsValue; writable?: boolean }
@@ -60,6 +72,7 @@ export interface ConfigFormsLike {
 }
 
 interface Backend {
+  readonly via: 'legacy' | 'forms'
   subscribeRaw(fn: () => void): () => void
   getSnapshot(): { status?: string; value?: OptimizerSettingsValue; writable?: boolean }
   set(key: string, value: unknown): Promise<unknown>
@@ -67,10 +80,12 @@ interface Backend {
 
 /**
  * 创建统一设置面。face 维护自己的监听集合;后端到达时建立**单条**后端订阅,
- * 把后端变更统一转发给全部监听者——组件可以先订阅、后端后到达,不影响通知链。
+ * 把后端变更统一转发给全部监听者——组件可以先订阅、后端后到达(两个服务都是
+ * 可选注入,到达顺序不定),不影响通知链。
  */
 export function createSettingsFace(): {
   face: SettingsFace
+  attachLegacy(scope: LegacySettingsScopeLike): void
   attachForms(forms: ConfigFormsLike, entryId: string): void
 } {
   let backend: Backend | null = null
@@ -88,6 +103,8 @@ export function createSettingsFace(): {
   }
 
   function use(next: Backend): void {
+    // configForms(0.2.0)优先:已经在用时忽略后来的 legacy 绑定。
+    if (backend?.via === 'forms' && next.via === 'legacy') return
     if (backend === next) return
     offBackend?.()
     backend = next
@@ -123,9 +140,18 @@ export function createSettingsFace(): {
 
   return {
     face,
+    attachLegacy(scope: LegacySettingsScopeLike): void {
+      use({
+        via: 'legacy',
+        subscribeRaw: (fn) => scope.subscribe(fn),
+        getSnapshot: () => scope.getSnapshot(),
+        set: (key, value) => scope.set(key, value),
+      })
+    },
     attachForms(forms: ConfigFormsLike, entryId: string): void {
       const form = forms.get(entryId)
       use({
+        via: 'forms',
         subscribeRaw: (fn) => form.subscribe(fn),
         getSnapshot: () => form.getSnapshot(),
         set: (field, value) => form.set(field, value),

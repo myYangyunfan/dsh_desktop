@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { admitImportedServers } from "./import-admission.js";
 import { normalizeMcpImport, updateManagedMcpPatch } from "./mcp-config.js";
+import { hostMcpServerNames } from "./host-mcp-servers.js";
 import { missingEnvNames } from "./mcp-import-sources.js";
 import { REDACTED_VALUE, redactUrl } from "./mcp-projection.js";
 import { commitPatch, doomedMcpIds, entryIdOf, externalMcpEntries, managedState, withPatchWrite } from "./patch-store.js";
@@ -96,9 +97,13 @@ function externalConflictNames(ctx, state, normalized) {
 		if (!liveByName.has(name)) liveByName.set(name, []);
 		liveByName.get(name).push(entry);
 	}
+	const hostNames = hostMcpServerNames(ctx);
 	return normalized.servers.filter((server) => {
-		const live = liveByName.get(server.name) || [];
 		const managedId = state.entryIds.get(server.name);
+		// 宿主管辖（ctx.mcpManager）的同名服务器：没有本 profile 自己那条可更新时，导入会
+		// 写出同作用域重名条目，必须像其他配置层占用一样跳过并提示。
+		if (hostNames.has(server.name) && !managedId) return true;
+		const live = liveByName.get(server.name) || [];
 		return live.length > 0 && (!managedId || live.some((entry) => entry.options.id !== managedId));
 	}).map((server) => server.name);
 }

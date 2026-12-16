@@ -145,7 +145,7 @@ async function fetchCross(platform, arch) {
   }
   console.log(`    -> ${archive} (${size} bytes)`);
   // tar.gz 顶层目录名 = node-<version>-<platform>-<arch>（如
-  // node-v24.15.0-darwin-x64），单文件提取需要它定位 bin/node。
+  // node-v24.24.0-darwin-x64），单文件提取需要它定位 bin/node。
   const pkgTop = isWin ? null : `node-${version}-${platform}-${arch}`;
   const bin = extractNodeBinary(archive, tmpDir, isWin, pkgTop);
   const dest = destPath();

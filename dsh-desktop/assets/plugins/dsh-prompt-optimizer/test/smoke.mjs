@@ -26,7 +26,7 @@ function makeReq(body, method = 'POST', headers) {
 }
 
 /** 调用插件注册的 handler 并收集响应。raw 为字符串时按原样发送(用于畸形 JSON 用例);headers 供来源围栏用例透传。 */
-async function call(handler, body, method, headers) {
+async function call(handler, body, method, headers, peer) {
   const res = {
     status: 0,
     headers: {},
@@ -52,7 +52,7 @@ async function call(handler, body, method, headers) {
     typeof body === 'string'
       ? Object.assign(Readable.from([body]), { method: method ?? 'POST', headers: headers ?? {} })
       : makeReq(body, method, headers)
-  await handler(req, res)
+  await handler(req, res, peer)
   return res
 }
 
@@ -77,16 +77,21 @@ function doneOf(res) {
   return done
 }
 
-async function setup({ config = {}, llmOverrides = {} } = {}) {
+async function setup({ config = {}, llmOverrides = {}, trustedHosts, serverProtocol, defaultModel } = {}) {
   const routes = {}
   let lastOptions = null
   const ctx = new Context()
-  ctx.provide('httpServer', {
-    register(r) {
-      routes[r.path] = r
-      return () => {}
-    },
-  })
+  const register = (r) => {
+    routes[r.path] = r
+    return () => {}
+  }
+  // 真实 webServer 暴露监听协议(https 时默认端口按 scheme 归一);旧宿主只有 httpServer。
+  if (serverProtocol !== undefined) ctx.provide('webServer', { protocol: serverProtocol, register })
+  else ctx.provide('httpServer', { register })
+  // core 的 webStartup 服务(dsh-web-app/startup):--trusted-host 的落点。
+  // 缺席时插件应退回空列表(旧宿主的既有行为)。
+  if (trustedHosts !== undefined) ctx.provide('webStartup', { openBrowser: false, trustedHosts })
+  if (defaultModel) ctx.provide('agentDefaultModel', { currentSelection: defaultModel })
   ctx.provide('llm', {
     async *stream(options) {
       lastOptions = options
@@ -102,12 +107,28 @@ async function setup({ config = {}, llmOverrides = {} } = {}) {
   await ctx.plugin(plugin, config)
   assert.ok(routes['/dsh-prompt-optimizer/optimize'], '插件应注册优化路由')
   assert.ok(routes['/dsh-prompt-optimizer/test-model'], '插件应注册测试路由')
+  for (const route of Object.values(routes)) assert.equal(route.auth, 'required')
   return {
     ctx,
     handler: routes['/dsh-prompt-optimizer/optimize'].handler,
     testHandler: routes['/dsh-prompt-optimizer/test-model'].handler,
     getOptions: () => lastOptions,
   }
+}
+
+// 0.3 的 WebServer 传入已认证的 peer。非 owner 不得使用宿主模型额度。
+{
+  const { handler, testHandler, getOptions } = await setup({ serverProtocol: 'http:' })
+  for (const run of [handler, testHandler]) {
+    const res = await call(run, { text: '只读访客' }, 'POST', {}, { principal: { kind: 'viewer' } })
+    assert.equal(res.status, 403)
+  }
+  assert.equal(getOptions(), null)
+  for (const run of [handler, testHandler]) {
+    const res = await call(run, { text: '本人请求' }, 'POST', {}, { principal: { kind: 'owner' } })
+    assert.equal(res.status, 200)
+  }
+  console.log('✓ 0.3 优化与探活都要求鉴权，拒绝非 owner')
 }
 
 // 1. 正常路径:分析 + 优化结果按标记解析
@@ -122,6 +143,25 @@ async function setup({ config = {}, llmOverrides = {} } = {}) {
   assert.equal(data.provider, 'session-p')
   assert.equal(data.model, 'session-m')
   console.log('✓ 1 正常路径')
+}
+
+// 首个提供方没有凭据时，设置页探活与无会话选择的优化都应使用宿主默认路由。
+{
+  let model = 'a'
+  const opts = {
+    defaultModel: () => ({ provider: 'local', model }),
+    llmOverrides: { listProviders: () => [{ id: 'empty' }], listModels: async () => [] },
+  }
+  const { handler, testHandler } = await setup(opts)
+  const probe = JSON.parse((await call(testHandler, {})).body)
+  assert.equal(probe.provider, 'local')
+  assert.equal(probe.model, 'a')
+  model = 'b'
+  assert.equal(doneOf(await call(handler, { text: '无会话选择' })).model, 'b')
+  assert.equal(doneOf(await call(handler, { text: '会话优先', provider: 'p', model: 'c' })).model, 'c')
+  const pinned = await setup({ ...opts, config: { model: 'p/d' } })
+  assert.equal(JSON.parse((await call(pinned.testHandler, {})).body).model, 'd')
+  console.log('✓ 1a 实时读取宿主默认模型，保留固定模型与会话选择优先级')
 }
 
 // 1b. 会话标注:客户端携带的 sessionId 原样标注到 llm 调用(opencode 等提供方
@@ -665,11 +705,152 @@ async function setup({ config = {}, llmOverrides = {} } = {}) {
     host: '127.0.0.1:3080',
   })
   assert.equal(same.status, 200, '同源调用应放行')
+  // 回环按 core 口径:127/8 全段与大小写不敏感
+  const loopback8 = await call(handler, { text: 'x', provider: 'p', model: 'm' }, 'POST', {
+    origin: 'http://127.0.0.2:3080',
+    host: '127.0.0.2:3080',
+  })
+  assert.equal(loopback8.status, 200, '127/8 内的回环地址应放行')
+  const upperLocal = await call(handler, { text: 'x', provider: 'p', model: 'm' }, 'POST', {
+    origin: 'http://LOCALHOST:3080',
+    host: 'LOCALHOST:3080',
+  })
+  assert.equal(upperLocal.status, 200, '回环判定应大小写不敏感')
+  // Sec-Fetch-Site: cross-site 即使 Origin/Host 同域也拒绝(core 同规则)
+  const marked = await call(handler, { text: 'x' }, 'POST', {
+    origin: 'http://127.0.0.1:3080',
+    host: '127.0.0.1:3080',
+    'sec-fetch-site': 'cross-site',
+  })
+  assert.equal(marked.status, 403, 'cross-site 标记必须拒绝')
   // 探活路由同样受围栏保护
   const { testHandler } = await setup()
   const testCsrf = await call(testHandler, {}, 'POST', { origin: 'https://evil.example', host: '127.0.0.1:3080' })
   assert.equal(testCsrf.status, 403, 'test-model 同样拒绝跨站请求')
   console.log('✓ 19 来源围栏(CSRF / rebinding)')
+}
+
+// 19b. 反代+自定义域名(issue #22):core 的 --trusted-host 进入
+//      webStartup.trustedHosts 后,Host 围栏必须放行同一份声明;
+//      Origin===Host 的同域检查与未声明域名的拒绝保持不变
+{
+  const trusted = await setup({ trustedHosts: ['dsh.nas.rockrock.top'] })
+  // 合法的反代请求:Host 是公网域名,socket 本地地址对不上也应放行
+  const proxied = await call(trusted.handler, { text: 'x', provider: 'p', model: 'm' }, 'POST', {
+    origin: 'https://dsh.nas.rockrock.top',
+    host: 'dsh.nas.rockrock.top',
+  })
+  assert.equal(proxied.status, 200, '已声明的 trustedHost 必须放行(修复前必然 403)')
+  // 跨站 Origin 仍被拒:Origin===Host 的检查不变
+  const crossSite = await call(trusted.handler, { text: 'x' }, 'POST', {
+    origin: 'https://evil.example',
+    host: 'dsh.nas.rockrock.top',
+  })
+  assert.equal(crossSite.status, 403, 'trustedHost 不得绕过跨站 Origin 检查')
+  // 未声明的伪 Host(rebinding)仍被拒
+  const rebind = await call(trusted.handler, { text: 'x' }, 'POST', {
+    origin: 'https://evil.example',
+    host: 'evil.example',
+  })
+  assert.equal(rebind.status, 403, '未声明的 Host 仍按 rebinding 拒绝')
+  // 拒绝声明之外的另一个域名
+  const other = await call(trusted.handler, { text: 'x' }, 'POST', {
+    origin: 'https://other.example',
+    host: 'other.example',
+  })
+  assert.equal(other.status, 403, '未在 trustedHosts 中的域名不得放行')
+  // 探活路由使用同一份声明
+  const testRes = await call(trusted.testHandler, {}, 'POST', {
+    origin: 'https://dsh.nas.rockrock.top',
+    host: 'dsh.nas.rockrock.top',
+  })
+  assert.equal(testRes.status, 200, 'test-model 同样放行 trustedHost')
+  assert.equal(JSON.parse(testRes.body).ok, true)
+
+  // 端口口径与 core 一致:带端口条目精确匹配,无端口条目匹配任意端口
+  const portless = await setup({ trustedHosts: ['dsh.nas.rockrock.top'] })
+  const anyPort = await call(portless.handler, { text: 'x', provider: 'p', model: 'm' }, 'POST', {
+    origin: 'http://dsh.nas.rockrock.top:8443',
+    host: 'dsh.nas.rockrock.top:8443',
+  })
+  assert.equal(anyPort.status, 200, '无端口 trustedHost 应匹配任意端口')
+  const exact = await setup({ trustedHosts: ['dsh.nas.rockrock.top:8443'] })
+  const wrongPort = await call(exact.handler, { text: 'x' }, 'POST', {
+    origin: 'http://dsh.nas.rockrock.top:3080',
+    host: 'dsh.nas.rockrock.top:3080',
+  })
+  assert.equal(wrongPort.status, 403, '带端口条目必须精确匹配端口')
+  const rightPort = await call(exact.handler, { text: 'x', provider: 'p', model: 'm' }, 'POST', {
+    origin: 'http://dsh.nas.rockrock.top:8443',
+    host: 'dsh.nas.rockrock.top:8443',
+  })
+  assert.equal(rightPort.status, 200, '带端口条目命中时放行(反代常保留端口)')
+
+  // 大小写按 WHATWG 归一化,不影响信任判定
+  const upper = await setup({ trustedHosts: ['DSH.NAS.rockrock.top'] })
+  const lowerHost = await call(upper.handler, { text: 'x', provider: 'p', model: 'm' }, 'POST', {
+    origin: 'https://dsh.nas.rockrock.top',
+    host: 'dsh.nas.rockrock.top',
+  })
+  assert.equal(lowerHost.status, 200, 'trustedHost 的大小写不应影响匹配')
+
+  // 默认端口按监听协议归一(core 同口径):HTTPS 监听下 :443 条目与不带端口的 Host 等价
+  const tls = await setup({ trustedHosts: ['dsh.nas.rockrock.top:443'], serverProtocol: 'https:' })
+  const tlsDefault = await call(tls.handler, { text: 'x', provider: 'p', model: 'm' }, 'POST', {
+    origin: 'https://dsh.nas.rockrock.top',
+    host: 'dsh.nas.rockrock.top',
+  })
+  assert.equal(tlsDefault.status, 200, 'HTTPS 监听下 :443 条目应匹配不带端口的 Host')
+  // 同一份声明在 HTTP 监听下不匹配(core 也拒绝)::443 不是 http 的默认端口
+  const httpListener = await setup({ trustedHosts: ['dsh.nas.rockrock.top:443'] })
+  const httpDefault = await call(httpListener.handler, { text: 'x' }, 'POST', {
+    origin: 'https://dsh.nas.rockrock.top',
+    host: 'dsh.nas.rockrock.top',
+  })
+  assert.equal(httpDefault.status, 403, 'HTTP 监听下 :443 条目不得匹配无端口 Host(与 core 一致)')
+  const http80 = await setup({ trustedHosts: ['dsh.nas.rockrock.top:80'] })
+  const http80Match = await call(http80.handler, { text: 'x', provider: 'p', model: 'm' }, 'POST', {
+    origin: 'http://dsh.nas.rockrock.top',
+    host: 'dsh.nas.rockrock.top',
+  })
+  assert.equal(http80Match.status, 200, 'HTTP 监听下 :80 条目应匹配不带端口的 Host')
+
+  // Origin 同域按 Origin 的 scheme 归一:Host 带冗余 :443、Origin 不带端口仍同域
+  const redundantPort = await call(trusted.handler, { text: 'x', provider: 'p', model: 'm' }, 'POST', {
+    origin: 'https://dsh.nas.rockrock.top',
+    host: 'dsh.nas.rockrock.top:443',
+  })
+  assert.equal(redundantPort.status, 200, 'Host 的冗余默认端口不应让同域 Origin 被误判为跨站')
+
+  // 子域后缀混淆:声明域名是另一个 host 的后缀时不得放行
+  const suffix = await call(trusted.handler, { text: 'x' }, 'POST', {
+    origin: 'https://dsh.nas.rockrock.top.evil.example',
+    host: 'dsh.nas.rockrock.top.evil.example',
+  })
+  assert.equal(suffix.status, 403, '子域后缀混淆(trusted 作为前缀)必须拒绝')
+
+  // 非法条目与 core 加载期校验同口径:带 userinfo / 路径 / 悬空冒号的声明不产生授权
+  const invalid = await setup({ trustedHosts: ['user@dsh.nas.rockrock.top', 'dsh.nas.rockrock.top/path', 'dsh.nas.rockrock.top:'] })
+  const invalidHit = await call(invalid.handler, { text: 'x' }, 'POST', {
+    origin: 'https://dsh.nas.rockrock.top',
+    host: 'dsh.nas.rockrock.top',
+  })
+  assert.equal(invalidHit.status, 403, '非法 trustedHosts 条目不得放行任何 Host')
+
+  // 畸形声明(非数组 / 混入非字符串)不崩溃,合法条目仍生效
+  const malformed = await setup({ trustedHosts: 'not-an-array' })
+  const malformedHit = await call(malformed.handler, { text: 'x' }, 'POST', {
+    origin: 'https://dsh.nas.rockrock.top',
+    host: 'dsh.nas.rockrock.top',
+  })
+  assert.equal(malformedHit.status, 403, '非数组 trustedHosts 视同未声明')
+  const mixed = await setup({ trustedHosts: ['dsh.nas.rockrock.top', 42, null, ''] })
+  const mixedHit = await call(mixed.handler, { text: 'x', provider: 'p', model: 'm' }, 'POST', {
+    origin: 'https://dsh.nas.rockrock.top',
+    host: 'dsh.nas.rockrock.top',
+  })
+  assert.equal(mixedHit.status, 200, '混入非法值时合法条目仍应生效')
+  console.log('✓ 19b trustedHosts 接入(反代+自定义域名)')
 }
 
 // 20. 回归:非对象 JSON 体(尤其 `null`)必须被拒绝并应答——旧实现在

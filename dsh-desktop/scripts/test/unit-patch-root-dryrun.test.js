@@ -40,10 +40,10 @@ const {
 // 夹具（最小 pristine 源，仅含 transform 判定的锚点原文；与实现同源）
 // ---------------------------------------------------------------------------
 
-// 0.2.2-rc.2 的 dsh-client-modules/lib/client.js 是压缩产物：defaultLoadBundle 压成单行、
-// 不再有空格式与 `/* @__PURE__ */`，字符串改模板字面量。夹具逐字节照真字节录（下面这行就是
-// pristine 里那一整条语句）。
-const LOADER_PRISTINE = "const defaultLoadBundle=url=>new Promise((resolve,reject)=>{const el=document.createElement(`script`);el.async=true;el.src=url;el.addEventListener(`load`,()=>{el.remove();resolve()},{once:true});el.addEventListener(`error`,()=>{el.remove();reject(new Error(`client-modules: bundle script ${url} failed to load`))},{once:true});document.head.append(el)});";
+// 0.3.0-rc.2 的 dsh-client-modules/lib/client.js 仍是压缩产物：函数名由 defaultLoadBundle
+// 改成 loadPageBundle（MainScriptRealm 的 default 参数），语句本身仍是一条单行；夹具逐字节
+// 照真字节录。
+const LOADER_PRISTINE = "const loadPageBundle=url=>new Promise((resolve,reject)=>{const el=document.createElement(`script`);el.async=true;el.src=url;el.addEventListener(`load`,()=>{el.remove();resolve()},{once:true});el.addEventListener(`error`,()=>{el.remove();reject(new Error(`client-modules: bundle script ${url} failed to load`))},{once:true});document.head.append(el)});";
 
 // ⚠ 夹具逐字节即生产锚点：0.2.0-rc.2 把 callId 的镜像位从 content[0] 块
 // （block["toolCallId"]）上移到消息记录自身（messageRecord["toolCallId"]），此前这里没随迁，
@@ -59,8 +59,10 @@ const TOOL_SESSION_PRISTINE = [
 // index.js + pipeline.js + shared-<hash>.js，哈希名逐版变，故按目录 + 文件名定位，
 // 绝不在用例里写死哈希）。锚点 = executeToolBatch 的 calls 拆包行。
 const TOOL_PIPELINE_REL = path.join(TOOLS_LIB_DIR_REL, 'pipeline.js');
+// 0.3.0-rc.2：executeToolBatch 本体在 shared-<hash>.js（pipeline.js 只剩 re-export），
+// calls 拆包的 toolSet 字段改成 toolStep。生产 applier 按 lib/*.js 扫锚点，不写死哈希名。
 const TOOL_WRITE_PRISTINE = [
-  '\tconst { calls: toolCalls, signal, agent, toolSet, maxParallelToolCalls } = input;',
+  '\tconst { calls: toolCalls, signal, agent, toolStep, maxParallelToolCalls } = input;',
 ].join('\n');
 
 const AW_PRISTINE = [
@@ -238,7 +240,20 @@ test('settings-models-resilience: anchor-missing 计入 stats.anchorMissing', ()
 // 这里直接核对「夹具每一行逐字节出现在真实 pristine 内核文件里」，把漂移变成响亮失败。
 // ---------------------------------------------------------------------------
 
-const { findPristineFile, describePristineRoots } = require('../lib/pristine-kernel-roots');
+const { findPristineFile, pristineRoots, describePristineRoots } = require('../lib/pristine-kernel-roots');
+
+/** 0.3.0-rc.2：写端锚点落在 dsh-tools/lib/shared-<hash>.js（哈希逐版变），按内容找真实 pristine 文件。 */
+function findPristineToolsWriteFile() {
+  for (const root of pristineRoots()) {
+    const dir = path.join(root, '@deepseek-ai', TOOLS_LIB_DIR_REL);
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.js'))) {
+      const file = path.join(dir, name);
+      if (fs.readFileSync(file, 'utf8').includes(TOOL_WRITE_PRISTINE)) return file;
+    }
+  }
+  return null;
+}
 
 /** 返回夹具里在真实 pristine 中找不到的行（空数组 = 夹具仍与生产同源）。 */
 function driftedFixtureLines(fixture, pkgRel) {
@@ -258,10 +273,12 @@ const VERBATIM_FIXTURES = [
 ];
 
 for (const [label, fixture, rel] of VERBATIM_FIXTURES) {
-  const pristineFile = findPristineFile(rel);
+  const pristineFile = label === 'tool-source 写端' ? findPristineToolsWriteFile() : findPristineFile(rel);
   test(`夹具漂移守卫：${label} 的每一行都在真实 pristine 里`, { skip: pristineFile ? false : '无 pristine ' + rel + '（先跑 node scripts/install-pristine-kernel.mjs）' }, () => {
+    const pristineSrc = fs.readFileSync(pristineFile, 'utf8');
+    const drifted = String(fixture).split('\n').filter((line) => line !== '' && !pristineSrc.includes(line));
     assert.deepEqual(
-      driftedFixtureLines(fixture, rel),
+      drifted,
       [],
       `夹具 ${label} 相对 pristine ${rel} 已漂移——内核换代后生产锚点重靶了，夹具没随迁`,
     );

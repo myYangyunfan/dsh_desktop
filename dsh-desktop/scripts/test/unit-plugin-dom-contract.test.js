@@ -725,6 +725,9 @@ const INERT_CLASS_TOKENS = new Map([
 		+ ' 等自有锚，这条前缀今日惰性，按“上游字节不动”的纪律登记而非改写 GPL 之外的第三方产物。'],
 	['usg_', 'dsh-pocket 引用的使用统计行前缀（usg_statsRow/usg_stat 等），rc.2 已重构该区域；'
 		+ '第三方 GPL 插件的 CSS 不宜频繁改动，规则惰性保留。'],
+	['text_', 'dsh-pocket 2.13.3 的 [class*="_text_"] 指向 0.2.x 内核 CSS Module 的消息文本类；'
+		+ '0.3.0 的 dsh-client-ui-conversation 重构后该局部名已不在内核 CSS，选择器惰性保留'
+		+ '（第三方 GPL 产物字节不动；同条规则链上还有 data-phase/子元素锚）。'],
 ]);
 
 test('G9 [class*="X"] 的局部名必须仍在内核 CSS 里在场（或逐条登记为惰性）', () => {

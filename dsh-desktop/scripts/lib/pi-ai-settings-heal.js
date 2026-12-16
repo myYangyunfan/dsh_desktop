@@ -68,6 +68,10 @@ function probeWithKernel(piAiApply, section) {
     on: noop,
     get: () => undefined,
     fiber: {}, // settingsNs 回落内核默认命名空间；entry 不存在时 apply 用 ?. 兜住
+    // 0.3.0-rc.2：apply 会 new PiAiProviderRegistry(ctx, ...)（cordis Service 子类），
+    // Service 构造器调 ctx.reflect.provide 注册服务；缺它 apply 直接 TypeError。
+    reflect: { provide: noop },
+    effect: noop,
     llm: new Proxy({}, { get: () => () => ({ replace: noop }) }),
     authorization: { registerFlow: noop },
   };

@@ -144,10 +144,17 @@ async function makeHost(t, opts = {}) {
     constructor(ctx) { super(ctx, 'agents'); }
     list() { return agents; }
   }
+  // 0.3.0-rc.2：dsh-system-prompt 的 Service.inject 改为 ['sessionProjections']，
+  // 启动时 await sessionProjections.register(definition)；缺它 SystemPrompt 永久 pending。
+  class FakeSessionProjections extends Service {
+    constructor(ctx) { super(ctx, 'sessionProjections'); }
+    register() { return { stateOf: () => undefined }; }
+  }
 
   const root = new Context();
   await root.plugin(FakeWebServer, {});
   await root.plugin(FakeAgents, {});
+  await root.plugin(FakeSessionProjections, {});
   await root.plugin(SystemPrompt, { personaPrefix: OFFICIAL_PREFIX, personaSuffix: OFFICIAL_SUFFIX });
 
   const makeAgent = (id) => {
@@ -248,13 +255,15 @@ test('replace 模式：同名节遮蔽官方 persona、不污染全局、根层�
   assert.ok(effective.includes('CUSTOM-PERSONA-MARKER'), 'replace 后 agent 作用域应只剩自定义文本');
   assert.ok(!effective.includes(OFFICIAL_PREFIX) && !effective.includes(OFFICIAL_SUFFIX), '官方 prefix/suffix 均应被遮蔽');
 
-  // 负对照：在根层重放旧逻辑（注册同名节）必须仍抛重名错 ——
-  // 证明遮蔽不是「测试台失效导致的假通过」，而是真的走的分层语义。
-  assert.throws(
-    () => h.sp.section({ name: 'deployment:persona-prefix', order: 0, text: 'X' }),
-    /already registered/,
-    '根层注册同名节应抛重名错（分层语义在场的证明）'
-  );
+  // 负对照（0.3.0-rc.2 语义）：根层同名注册是允许的（同层后者覆盖前者，不再抛
+  // already registered），但 agent 作用域的同名节仍应遮蔽根层——证明遮蔽不是
+  // 「测试台失效导致的假通过」，分层语义确实在场。
+  h.sp.section({ name: 'deployment:persona-prefix', order: 0, text: 'ROOT-NEG-PROBE' });
+  const officialAfter = h.textOf(await h.assemble());
+  assert.ok(officialAfter.includes('ROOT-NEG-PROBE'), '根层同名注册应对根装配生效（0.3.0-rc.2 允许同层覆盖）');
+  const effectiveAfter = h.textOf(await h.assemble(h.agents[0]));
+  assert.ok(effectiveAfter.includes('CUSTOM-PERSONA-MARKER'), 'agent 作用域同名节仍应生效');
+  assert.ok(!effectiveAfter.includes('ROOT-NEG-PROBE'), 'agent 作用域的同名节仍应遮蔽根层（分层语义在场的证明）');
 });
 
 test('append 模式：官方 persona 保留、自定义节在末尾、不污染全局', async (t) => {
@@ -586,21 +595,21 @@ test('反证：写盘变异回整文件重写 → 0.3.4 判据变红', async (t)
   assert.equal(h.readCfg().prefix, undefined, '变异后陌生键应被抹掉（证明判据能红）');
 });
 
-test('反证：注册变异回插件根 ctx → 0.3.0 判据变红（重名错 + 未注入）', async (t) => {
+test('反证：注册变异回插件根 ctx → 全局被污染（证明「不污染全局」判据能红）', async (t) => {
   const h = await makeHost(t, {
     config: { enabled: true, mode: 'replace', text: 'CUSTOM-MUTANT-MARKER' },
     preAgents: ['agent-1'],
     mutate: [['fiber = agent.ctx.inject([\'systemPrompt\'], (scope) => {', 'fiber = ctx.inject([\'systemPrompt\'], (scope) => {']]
   });
-  const st = await h.status();
-  // 变异体在根层注册同名节 → 抛重名错 → 插件自己的 try/catch 把它吞进 lastError
-  // （这正是历史静默失效的形状：记账觉得装上了，实际没装）。要锁的不是 injected
-  // 记账，而是用户可见行为——replace 不生效、官方 persona 未被遮蔽。
-  assert.match(String(st.lastError || ''), /already registered/i, '重名错必须被 lastError 捕获（0.3.0 的可见性修复）');
-  assert.ok(!String(st.lastError).includes('undefined'), 'lastError 应是内核原文');
+  await h.status();
+  // 0.3.0-rc.2：根层同名注册不再抛 already registered，而是同层后者覆盖前者——
+  // 变异体因此直接把自定义节写进全局层，污染官方 persona。正面用例的
+  // 「不污染全局」断言必须能在这种变异下变红。
+  const polluted = h.textOf(await h.assemble());
+  assert.ok(polluted.includes('CUSTOM-MUTANT-MARKER'), '变异后根层全局出现自定义节（「不污染全局」判据应因此变红）');
+  assert.ok(!polluted.includes(OFFICIAL_PREFIX), '变异后根层官方 persona 被遮蔽');
   const effective = h.textOf(await h.assemble(h.agents[0]));
-  assert.ok(!effective.includes('CUSTOM-MUTANT-MARKER'), '变异后 replace 不生效（证明「遮蔽生效」判据能红）');
-  assert.ok(effective.includes(OFFICIAL_PREFIX), '变异后官方 persona 未被遮蔽（证明判据能红）');
+  assert.ok(effective.includes('CUSTOM-MUTANT-MARKER'));
 });
 
 test('反证：拿掉 sanitizeCards 的畸形条目丢弃 → 0.4.0 净化判据变红', async (t) => {

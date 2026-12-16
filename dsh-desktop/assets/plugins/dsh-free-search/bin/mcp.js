@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 // stdio MCP server. Protocol messages go to stdout; diagnostics go to stderr.
 import readline from "node:readline";
+import { discoverMcpExtensions } from "../lib/mcp_engines.js";
 import { createMcpHandler } from "../lib/mcp_server.js";
 
+await discoverMcpExtensions({
+  logger: { warn: (message) => process.stderr.write(`${message}\n`) },
+});
 const handle = createMcpHandler();
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });

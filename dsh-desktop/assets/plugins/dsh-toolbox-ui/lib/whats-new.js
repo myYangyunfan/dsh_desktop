@@ -982,4 +982,270 @@ export const WHATS_NEW = [
       },
     ],
   },
+  {
+    version: '1.15.0',
+    items: [
+      {
+        text: {
+          zh: '**修复表达式配置导致面板报错（#15）**：展示、搜索不再接收原始表达式对象或执行表达式；数字、布尔及敏感字段按类型和隐私规则显示',
+          en: '**Fixed expression configs breaking the panel (#15)**: display and search no longer receive raw expression objects or evaluate expressions; numbers, booleans and sensitive fields follow their type and privacy rules',
+        },
+        where: { zh: 'MCP 列表、详情与搜索', en: 'MCP list, details and search' },
+      },
+      {
+        text: {
+          zh: '**编辑保存保留原来源**：未修改字段保留 YAML 标签和注释，不写入虚构默认值；取消表达式保留后必须明确提供替换，新值的 JS 准入不变',
+          en: '**Edits preserve the original source**: unchanged fields retain YAML tags and comments without writing invented defaults; replacing a preserved expression requires an explicit new value, with JavaScript admission unchanged',
+        },
+        where: { zh: 'MCP → 编辑', en: 'MCP → Edit' },
+      },
+      {
+        text: {
+          zh: '**ToolSearch 新增只读能力浏览**：陌生工具可先查看来源、用途和声明参数名，再搜索加载完整定义；有限提示优先覆盖不同来源，无额外模型部署',
+          en: '**ToolSearch adds read-only capability browsing**: inspect an unfamiliar tool’s source, purpose and declared parameter names before searching for its full definition; bounded hints prioritize different sources, with no extra model deployment',
+        },
+        where: { zh: '按需加载会话中的 ToolSearch', en: 'ToolSearch in on-demand loading sessions' },
+      },
+      {
+        text: {
+          zh: '**改进通用检索与工具恢复**：支持驼峰、缩写和 Unicode 标识符，按真实 MCP 归属筛选；修复现代宿主异步投影及 native/PTC 回执恢复时序',
+          en: '**Improved generic search and tool recovery**: handles camel case, acronyms and Unicode identifiers, filters by actual MCP ownership, and fixes asynchronous projection and native/PTC receipt recovery ordering on modern hosts',
+        },
+      },
+      {
+        text: {
+          zh: '**修复项目配置与页面竞态**：并发写入核对当前快照，旧建连不能恢复已删除工具；切换作用域或技能后，过期响应不再覆盖当前视图',
+          en: '**Fixed project-config and view races**: concurrent writes check the current snapshot, stale connections cannot restore removed tools, and responses from an old scope or skill no longer overwrite the current view',
+        },
+        where: { zh: '项目 MCP 与技能管理', en: 'Project MCP and skill management' },
+      },
+    ],
+  },
+  {
+    version: '1.15.1',
+    items: [
+      {
+        text: {
+          zh: '**工具箱遮罩与原生弹窗一致**：全屏遮罩改用 DSH 的半透明 mask 语义令牌，背景界面可见；面板本身保持不变，不引入全屏模糊',
+          en: '**Toolbox overlay now matches native dialogs**: full-screen masks use DSH’s translucent mask token so the background stays visible; the panel itself is unchanged and no full-screen blur is introduced',
+        },
+        where: { zh: '工具箱面板与弹窗', en: 'Toolbox panel and dialogs' },
+      },
+    ],
+  },
+  {
+    version: '1.16.0',
+    items: [
+      {
+        text: {
+          zh: '**上下文页重做成分层仪表盘**：总量、缓存与工具三条指标并排在第一屏；「被谁占着」的左图与右表联动，点图例即可只看这一类；每轮趋势柱把缓存命中与新增分成两层，并标出首尾轮次',
+          en: '**Context page rebuilt as a layered dashboard**: usage, cache and tools sit side by side on the first screen; the composition chart and the detail table are linked — click a legend entry to see just that category; each turn bar splits cached from newly paid tokens and labels the first and last turn',
+        },
+        where: { zh: '「上下文」页', en: 'The "Context" page' },
+      },
+      {
+        text: {
+          zh: '**检索更准、命中更省**：查询里 `a`/`the` 一类语法词不再凑出假命中；一次关键词搜索除完整定义外，还给出最多 8 个「只列名字」的候选；`select:` 拼错时给出只读近名候选；中文查询遇到纯英文目录时会直说「这些工具是英文命名的」',
+          en: '**Sharper search, cheaper hits**: grammar words like `a`/`the` no longer manufacture false matches; a keyword search now also lists up to 8 name-only candidates beyond the full definitions; a mistyped `select:` returns read-only near-name candidates; and a Chinese query against an all-English catalog is told so directly',
+        },
+        where: { zh: '按需加载会话中的 ToolSearch', en: 'ToolSearch in on-demand loading sessions' },
+      },
+      {
+        text: {
+          zh: '**按钮层级与键盘焦点**：MCP 页「全部延迟」改为强调描边，不再与主按钮抢焦点；按钮、开关、分段控件补齐可见的键盘焦点轮廓；工具页的搜索设置改为标签与输入同一行，首屏还给工具列表',
+          en: '**Button hierarchy and keyboard focus**: "Defer all" is now an outlined emphasis instead of a filled primary; buttons, switches and segmented controls gained a visible keyboard focus ring; search settings on the Tools page put label and input on one line, giving the first screen back to the tool list',
+        },
+        where: { zh: 'MCP 页 / 工具页', en: 'The MCP and Tools pages' },
+      },
+    ],
+  },
+  {
+    version: '1.16.1',
+    items: [
+      {
+        text: {
+          zh: '**工具设置读取提速**：全局与项目设置复用一次服务器和工具事实，批量计算实际值与继承值；保留完整参数校验、作用域和逐工具覆盖，不改变加载策略',
+          en: '**Faster tool-settings reads**: global and project settings reuse one server/tool snapshot and compute effective and inherited policies in batches; full parameter validation, scope and per-tool overrides are preserved, with no loading-policy change',
+        },
+        where: { zh: '「工具」页与项目工具设置', en: 'The Tools page and project tool settings' },
+      },
+      {
+        text: {
+          zh: '**上下文总览按需生成**：多会话总览只取正在展示的摘要，不再计算未展示的详情；点进会话仍返回完整报告，单会话、3 秒刷新与切换保护保持原样',
+          en: '**On-demand context overview**: the multi-session overview reads only the summaries it displays instead of computing unused detail; selecting a session still returns the full report, while single-session behavior, the 3-second refresh and selection guards stay unchanged',
+        },
+        where: { zh: '「上下文」页', en: 'The Context page' },
+      },
+      {
+        text: {
+          zh: '**技能正文诊断去重**：名称、诊断与调用权限复用同一份正文的解析结果；技能详情与旧残留列表不再重复解析，正文、启停和错误语义不变',
+          en: '**Deduplicated skill-document diagnosis**: names, diagnostics and invocation permissions reuse one parse of the same document; skill detail and legacy-leftover listing no longer parse it again, with document content, enable/disable behavior and errors unchanged',
+        },
+        where: { zh: '技能详情与旧残留列表', en: 'Skill detail and legacy-leftover listing' },
+      },
+    ],
+  },
+  {
+    version: '1.16.2',
+    items: [
+      {
+        text: {
+          zh: '**修复条件导出环境下项目 MCP 被误拒绝**：当宿主包只提供 ESM 入口，或 `import` 与 `require` 指向不同模块时，无-internals 路径现在按 Host 实际使用的 ESM 入口校验身份；项目隔离与真实应用根保持不变',
+          en: '**Fixed project MCP being rejected with conditional exports**: when a host package is ESM-only or `import` and `require` point to different modules, the no-internals path now checks the ESM entry actually used by the Host; project isolation and the real application root are preserved',
+        },
+        where: { zh: '项目 MCP 连接', en: 'Project MCP connections' },
+      },
+      {
+        text: {
+          zh: '**嵌套 include 与 file URL 技能提供器配置保持可用**：MCP profile 写入只指向 Host 根配置；通过 file URL 加载 filesystem provider 时，自定义技能目标、详情与文件操作正常保留',
+          en: '**Nested includes and file-URL skill providers remain usable**: MCP profile writes target only the Host root config, while custom skill targets, details and file operations are preserved for filesystem providers loaded by file URL',
+        },
+        where: { zh: 'MCP profile 与技能管理', en: 'MCP profiles and skill management' },
+      },
+    ],
+  },
+  {
+    version: '1.16.3',
+    items: [
+      {
+        text: {
+          zh: '**修复 MCP 页一打开就报「cannot get property "webStartup" without inject」**：定位 profile patch 时只解析真正读取的 path，不再替整棵组合补丁里的其它行求值 `!!js` 表达式',
+          en: '**Fixed the MCP page failing with `cannot get property "webStartup" without inject`**: locating the profile patch now resolves only the `path` it reads instead of evaluating `!!js` expressions of every other row in the composed patch tree',
+        },
+        where: { zh: '「MCP」页与「工具」页', en: 'The MCP and Tools pages' },
+      },
+      {
+        text: {
+          zh: '**「全部延迟」与单条延迟恢复可用**：列表读取恢复后，批量与单台开关都能正常翻转为按需并写入 profile；技能提供器配置也只解析本插件消费的字段',
+          en: '**Bulk and per-server defer controls work again**: once listing recovers, both the bulk and single-server switches flip to on-demand and persist to the profile; skill provider configs likewise resolve only the fields this plugin consumes',
+        },
+        where: { zh: '「MCP」页的延迟开关与技能页', en: 'The defer controls on the MCP page and the Skills page' },
+      },
+    ],
+  },
+  {
+    version: '1.16.4',
+    items: [
+      {
+        text: {
+          zh: '**项目技能目标的注册表故障现在可诊断且默认拒绝**：显式请求项目技能位置时，缺少或损坏的 `workspaceRegistry` 会明确报错并保留原因，不再冒出 TypeError；工作区导航仍告警并显示空列表。技能目标与项目 MCP 共用同一套注册路径读取与规范化规则，未登记项目仍拒绝；空项目请求不依赖注册表',
+          en: '**Project skill-target registry failures are now diagnosable and fail closed**: when a project skill location is explicitly requested, a missing or invalid `workspaceRegistry` reports a contextual error with its cause instead of a TypeError; workspace navigation still warns and shows an empty list. Skill targets and project MCPs share one registry reader and path normalizer, unregistered projects remain rejected, and empty project requests do not depend on the registry',
+        },
+        where: { zh: '技能页的项目目标', en: 'Project targets on the Skills page' },
+      },
+    ],
+  },
+  {
+    version: '2.0.0',
+    items: [
+      {
+        text: {
+          zh: '**同一个插件版本同时支持 DSH 0.2.2 与 0.3.0**：一个包名、一个版本、一份制品覆盖 `0.2.2-rc.4` / `0.2.2-rc.5` / `0.3.0-rc.1`，你不需要判断宿主该装哪条插件线。代次在初始化时按宿主的**公开能力**判一次（判不出或能力冲突就明确失败，不猜），代次专有模块按选定的宿主懒加载——不再出现"另一代在链接期直接报错、插件起不来"。`0.2.1-rc.5` 及更早不再支持，那批用户留在 `1.16.4`',
+          en: '**One plugin version supports DSH 0.2.2 and 0.3.0 at the same time**: one package name, one version and one artifact cover `0.2.2-rc.4` / `0.2.2-rc.5` / `0.3.0-rc.1`, so you never pick which plugin line matches your host. The generation is decided once during initialization from the host\'s **public capabilities** (an unknown or contradictory host fails loudly instead of guessing), and generation-specific modules load lazily for the selected host — no more "the other generation fails at link time and the plugin never starts". `0.2.1-rc.5` and earlier are no longer supported; those users stay on `1.16.4`',
+        },
+        where: { zh: '安装与宿主识别', en: 'Install and host detection' },
+      },
+      {
+        text: {
+          zh: '**俄语界面本地化（缺失内容回落英文）**：Host 的语言列表提供 Русский 时选中它，整片面板（按钮、页签、状态、提示、升级说明）显示俄语；俄语词典暂未覆盖的词条按 Host 的 `ru → en` 回落链显示英文，而不是空缺或中文。尚未提供俄语选项的旧 Host 行为不变；MCP 市场与「这次变了什么」这类只有中英双语的文案，在俄语界面下取英文／发布方原文',
+          en: '**Russian UI localization (untranslated content falls back to English)**: pick Русский from the Host\'s language list and the whole panel (buttons, tabs, statuses, hints, upgrade notes) turns Russian. Entries the Russian dictionary does not cover yet follow the Host\'s own `ru → en` fallback chain and show English — not a blank and not Chinese. Older hosts without a Russian option behave exactly as before; copy that only exists in Chinese and English (the MCP market, "what changed") takes English or the publisher\'s original under a Russian UI',
+        },
+        where: { zh: '面板全部文案', en: 'All panel copy' },
+      },
+      {
+        text: {
+          zh: '**退休不再吞掉关闭确认**：旧实现在关闭失败或未确认时照样把连接从池里删掉，下一次建连可能对着一个还没归还的 serverName 再挂一条。现在关闭结果被消费：只有 `closeConfirmed: true` 且无 `cleanupError` 才算确认，`undefined` 仅表示从未注册过连接；句柄存在但未确认就保留记录、标 blocked、阻止替换，手动重连是唯一解除入口',
+          en: '**Retiring a connection no longer swallows the close result**: the old implementation dropped the pool record even when closing failed or was unconfirmed, so the next mount could attach a second connection to a serverName that had not been returned yet. The close result is now consumed: only `closeConfirmed: true` with no `cleanupError` counts as confirmed, and `undefined` means only that no connection was ever registered; if a handle exists without confirmation the record is kept, marked blocked, and replacement is refused until you reconnect manually',
+        },
+        where: { zh: '项目 MCP 的生命周期', en: 'Project MCP lifecycle' },
+      },
+      {
+        text: {
+          zh: '**面板换项目连接前先确认旧连接已关**：改配置、点「重连」或移除项目 MCP 时，面板先消费宿主对旧连接的关闭结果；未确认就保留记录、拒绝替换，项目行会说明「上一次连接释放未确认」，确认服务端已退出后手动重连才解除——不会对着同一个 `serverName` 建起第二条连接',
+          en: '**The panel confirms the old project connection closed before replacing it**: when you change config, press "Reconnect" or remove a project MCP, the panel consumes the Host\'s close result for the old connection first. An unconfirmed close keeps the record and refuses the replacement, the project row says "the previous connection release was unconfirmed", and manual reconnect (after you confirm the server exited) is what clears it — so no second connection is built against the same `serverName`',
+        },
+        where: { zh: '项目 MCP 的「重连」/ 改配置 / 移除', en: 'Project MCP "Reconnect" / config changes / removal' },
+      },
+      {
+        text: {
+          zh: '**上下文统计：提示词规模补上缓存写入**：提示词规模改为 `输入 + 缓存读 + 缓存写`（与宿主 `token-meter` 同口径）。此前漏掉缓存写入，真机上 `input=100 / cacheRead=100 / cacheWrite=800` 被算成 200，正确值是 1000；逐轮规模、命中率分母、会话合计与「新增」四处现在读同一处公式',
+          en: '**Context stats: prompt size now counts cache writes**: prompt size is `input + cacheRead + cacheWrite`, the same basis as the Host\'s `token-meter`. The old formula dropped cache writes — on a real host `input=100 / cacheRead=100 / cacheWrite=800` read as 200 instead of 1000. Per-turn size, the hit-rate denominator, the session total and "fresh" all read one formula now',
+        },
+        where: { zh: '面板「上下文」页', en: 'The panel\'s "Context" page' },
+      },
+      {
+        text: {
+          zh: '**上下文统计：系统提示词按存活节点合计**：以前合计只取最后一条、明细只留一行，多个存活的 `system/message` 节点会让合计与明细自相矛盾（真机：合计 120K、明细 24.7K）。现在按宿主投影的存活集合合计（没有投影时按 `surfaceOp` 重放），并跳过 0.3 压缩/重建写入的空内容替换墓碑；合计与明细是同一个数，任一条缺价就整体留 `null`，不拿部分和冒充合计',
+          en: '**Context stats: the system prompt now sums the surviving nodes**: the total used to take only the last entry while the detail kept one row, so several surviving `system/message` nodes made the total contradict the detail (real host: 120K total vs 24.7K detail). The total now sums the surviving set from the Host projection (replaying `surfaceOp` when there is none) and ignores the empty-content replacement tombstones written by 0.3 compaction/rebuild, so total and detail are the same number; if any entry lacks a price the whole value stays `null` rather than passing a partial sum off as the total',
+        },
+        where: { zh: '面板「上下文」页的系统提示词一行', en: 'The system-prompt row on the panel\'s "Context" page' },
+      },
+      {
+        text: {
+          zh: '**0.3 标准模式真正隐藏按需工具**：项目工具继续按发现集注册/撤销；全局与继承层工具（全局 MCP、置为按需的内置工具等）现在通过每个 Agent 上独立的 `tools.restrict` 从声明中真正移除，请求不再携带完整 Schema；被隐藏工具的盲调仍走 `tools.guard` 返回带 `tool_search` 指引的自愈提示且不触发审批，发现后下一步声明出现并可真实调用，同时不会解除项目的「屏蔽」或其它限制。PTC 仍保留全部绑定、只裁 `tools:sdk` 手册',
+          en: '**0.3 standard mode really hides on-demand tools**: project tools keep registration-level hiding by discovered set, and global/inherited tools (global MCP servers, built-ins set to on-demand, and so on) are now genuinely removed from the declarations through an independent `tools.restrict` on each Agent — requests no longer carry their full schemas. A blind call to a hidden tool still reaches `tools.guard` and gets the self-healing `tool_search` guidance without triggering approval; after discovery the next step declares it and calls it for real, without lifting the project "exclude" or any other restriction. PTC keeps every binding and only trims the `tools:sdk` manual',
+        },
+        where: { zh: '0.3 宿主上的按需加载会话', en: 'On-demand sessions on DSH 0.3' },
+      },
+      {
+        text: {
+          zh: '**0.2.2 按需项目 MCP 首轮可用**：修复 0.2.2 上误启用 0.3 注册级隐藏导致按需项目工具从不注册、标准模式永久搜不到、PTC 首轮漏工具的缺陷；现在 0.2.2 项目工具全量注册、隐藏交给声明装饰桥与 `tools:sdk` 裁剪，首轮即可搜索并真实调用。候选集同时改为按 Agent 作用域取真值，项目「屏蔽」、Preset 限制与条件工具不再泄漏，0.3 PTC 的手册裁剪也不再因前提不一致而静默失效',
+          en: '**On-demand project MCP works on the first turn in 0.2.2**: fixed the 0.2.2 bug where the 0.3 registration-level hiding hook was enabled by mistake, so on-demand project tools were never registered, standard mode could never find them, and PTC missed tools on the first turn. On 0.2.2 project tools are now always registered and hiding is left to the declaration decorator and `tools:sdk` trimming, so the first turn can search and call them. Candidate sets now read the Agent-scoped truth, so project "exclude", Preset restrictions and conditional tools no longer leak, and 0.3 PTC manual trimming no longer silently fails on a premise mismatch',
+        },
+        where: { zh: '0.2.2 宿主上的按需项目 MCP / MCP 工具页', en: 'On-demand project MCP on DSH 0.2.2 / the Tools page' },
+      },
+      {
+        text: {
+          zh: '**策略热更新、会话恢复与宿主管辖 MCP 闭环**：切换加载策略或重装延迟参数会立刻同步存活会话的注册/隐藏集合；会话恢复投影未就绪时不再用空发现集毒化恢复种子。宿主管辖（`ctx.mcpManager`）的 MCP 纳入全局服务器名：项目页「屏蔽」真生效、同名项目级延迟开关不再被误拒、导入与内置安装会拦截同名冲突、工具页与列表正确分组并只读展示；`hostShadowed`、宿主读取失败与「已移除但释放失败」状态在面板可见，宿主错误/原因走三语词典，列表不再把宿主管辖行标成 stdio',
+          en: '**Hot policy updates, session restore and host-managed MCP closed the loop**: switching loading policy or reinstalling deferral parameters now immediately synchronizes live sessions\' registered/hidden sets, and a pending discovery projection no longer poisons the restore seed with an empty set. Host-managed MCP (`ctx.mcpManager`) is included in global server names: project-page "exclude" takes effect, a same-named project-level defer switch is no longer wrongly rejected, import and built-in install block same-name conflicts, and the Tools page and lists group them correctly as read-only. `hostShadowed`, host read failures and "removed but release failed" are visible in the panel, host errors/reasons go through the three-language dictionary, and lists no longer label host-managed rows as stdio',
+        },
+        where: { zh: '面板 MCP 列表 / 项目页 / 工具页 / 上下文页', en: 'Panel MCP lists / project page / Tools page / Context page' },
+      },
+    ],
+  },
+  {
+    version: '2.0.1',
+    items: [
+      {
+        text: {
+          zh: '**内置工具别名跟随界面语言切换**：工具加载页的内置工具短名（如「读取文件」「运行命令」）现在随界面语言显示为英文或俄文，搜索时同时匹配显示别名、中文原名与 API 名称；切换语言无需刷新',
+          en: '**Built-in tool aliases now follow the UI language**: built-in tool short labels on the Tools page (such as "Read file" and "Run command") now switch to English or Russian with the interface language, and search matches the displayed alias, the Chinese original alias and the API name; switching languages needs no refresh',
+        },
+        where: { zh: '面板「工具」页', en: 'The panel\'s "Tools" page' },
+      },
+      {
+        text: {
+          zh: '**MCP 市场占位符提示指向实际参数**：安装后需替换的参数提示现在直接显示写入配置的真实占位符 token（如 `<仓库路径>`），不再显示翻译后的提示名，避免让你去替换一个配置里并不存在的占位符',
+          en: '**MCP market placeholder hints now point at the actual argument token**: the "replace after install" hint now shows the exact placeholder token written into the config (for example `<仓库路径>`), never the translated display label, so you are not told to replace a token that does not exist',
+        },
+        where: { zh: '面板「发现市场」的 MCP 卡片', en: 'MCP cards in the panel\'s "Market"' },
+      },
+    ],
+  },
+  {
+    version: '2.0.2',
+    items: [
+      {
+        text: {
+          zh: '**0.3 PTC 工具发现只追加单工具 SDK 增量段（Issue #28）**：基础 `tools:sdk` 只渲染非受管工具并保持字节稳定，每个已发现受管工具单独追加 `tools:sdk:discovered:<name>` 声明块；目录、能力线索与引导段改为基于全量受管集的稳定基线，不再随发现、重复搜索或 LRU 淘汰重发。0.2.2 继续使用单段裁剪，Native 模式两代都保持发现期间不新增 `system/message`',
+          en: '**0.3 PTC tool discovery appends only per-tool SDK deltas (Issue #28)**: the base `tools:sdk` renders only non-managed tools and stays byte-stable, and each discovered managed tool appends its own `tools:sdk:discovered:<name>` declaration block; the catalog, capability cues and guidance switch to a stable baseline over all managed tools instead of being re-emitted on discovery, repeated searches or LRU eviction. 0.2.2 keeps single-section trimming, and discovery adds zero `system/message` entries in Native mode on both generations',
+        },
+        where: { zh: 'DSH 0.3 PTC 会话', en: 'DSH 0.3 PTC sessions' },
+      },
+      {
+        text: {
+          zh: '**撤回按事实分流，切换/关闭延迟无滞留与误导**：单工具 SDK 段被撤回时按原因准确提示：LRU 淘汰指向 `tool_search` 重新加载；转常驻、关闭 defer、关闭 `requireDiscovery` 或回退单段指向基础 `tools:sdk`；MCP 断连说明不再可用；PTC→Native 说明仅在 PTC 生效。所有路径统一补撤旧段，避免旧增量段滞留或与基础手册双份共存；重开 defer 不再插入多余的 `"The following replaces..."` 提示，compaction 重建只保留存活段',
+          en: '**Withdrawals match the facts, with no stale sections or misleading prompts when switching or disabling defer**: withdrawn per-tool SDK sections now explain the exact reason: LRU eviction points back to `tool_search`; becoming resident, disabling defer, disabling `requireDiscovery` or falling back to a single section points to the base `tools:sdk`; an MCP disconnect says the binding is no longer available; a PTC-to-Native switch says the binding applies only in PTC. Every path reconciles stale sections so old deltas cannot linger or coexist with the base manual; reopening defer avoids a redundant `"The following replaces..."` notice, and compaction rebuilds keep only surviving sections',
+        },
+        where: { zh: 'MCP 延迟工具 / 切换与关闭 defer', en: 'MCP deferred tools / switching or disabling defer' },
+      },
+      {
+        text: {
+          zh: '**SDK 拆段与回退稳态缓存**：运行时按视图版本缓存基础段、单工具段与回退单段文本；稳态组装（含前提失配与单段回退路径）不再重复渲染 SDK，仅在发现新工具或版本变化时重建',
+          en: '**Steady-state caches for SDK splitting and fallback**: the runtime caches the base section, per-tool sections and fallback single-section text per view revision; steady-state assemblies (including premise mismatch and single-section fallback paths) stop re-rendering the SDK and rebuild only when a new tool is discovered or the revision changes',
+        },
+        where: { zh: 'DSH 0.3 PTC 会话', en: 'DSH 0.3 PTC sessions' },
+      },
+    ],
+  },
 ]

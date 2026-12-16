@@ -7,10 +7,9 @@
 // 本层只读：不写盘、不做启停（那些在 lib/skills-file-ops.js）。
 
 import { access, readdir, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 // 宿主 loader 的表达式求值器（peer 依赖，两代都导出）：复用同一套语义，不自己实现 !!js。
-import { interpolate } from '@deepseek-ai/cordis-plugin-loader'
+import { registeredSkillWorkspaces, skillHomeRoots, skillProviderConfigs } from './host-runtime.js'
 import { readSkillDocument, resolveSkillTarget, SkillNotFoundError } from './skills-file-ops.js'
 
 // 宿主的 source 标签（见 dsh-skill-filesystem 的 roots()）：project-* 属项目级，
@@ -93,9 +92,10 @@ async function physicalDirectory(path) {
  * 目标精确相等，返回 realpath 会让所有文件操作对不上）。
  *
  * @param {object} summary - 宿主 SkillSummary。
+ * @param {Map<string, Promise<Map<string, string>>>} flatRoots - 本次目录读取拥有的索引。
  * @returns {Promise<{ root?: string, kind?: 'bundle'|'flat', entry?: string }>}
  */
-async function locateSkill(summary) {
+async function locateSkill(summary, flatRoots) {
   const base = summary?.resourceBase?.path
   const path = summary?.path
   if (typeof base !== 'string' || base === '' || typeof path !== 'string' || path === '') return {}
@@ -111,8 +111,9 @@ async function locateSkill(summary) {
   }
   if (!file.endsWith('.md')) return {}
 
-  // 扁平：以「根下的直接条目里，有哪个的真实路径就等于宿主报的 path」为准。
-  const matched = await matchFlatEntry(base, path)
+  // 只在本次读取内复用索引，写入/启停仍由 Host 重新核对磁盘上的真实目标。
+  if (!flatRoots.has(base)) flatRoots.set(base, readFlatEntryIndex(base))
+  const matched = (await flatRoots.get(base)).get(toSlashes(path))
   if (matched !== undefined) return { root: base, kind: 'flat', entry: matched }
   // 扫不了或没命中：只有「宿主自己的构造规则直接成立」时才认——即 path 的目录部分
   // 字面等于 base（非链接、根也没被链接改写时就是这样）。两者不一致就**不填根**，
@@ -126,36 +127,25 @@ function lastSegment(path) {
   return toSlashes(path).split('/').pop() ?? ''
 }
 
-/**
- * 在一个根下找出**真实路径等于宿主所报 `path`** 的那个扁平条目。
- *
- * 为什么需要这一步：扁平技能的文件本身是符号链接、且链接名与目标文件名不同时，
- * 宿主报的 `path` 是目标的 realpath，无法从它反推出根下那个**链接**的名字——
- * 而写盘必须作用在链接上（对 realpath 改名/删除就是动用户同步库里的数据）。
- * 所以这里扫一遍根（宿主发现只有一层，所以只看直接子条目），把名字**查**出来。
- *
- * 这是查证不是猜测：只有 realpath 精确相等才认，认不出就返回 undefined，
- * 由调用方按「证明不了它在这个根下」处理。
- *
- * @param {string} root - 展示路径的根。
- * @param {string} target - 宿主报的 realpath。
- * @returns {Promise<string|undefined>}
- */
-async function matchFlatEntry(root, target) {
-  const wanted = toSlashes(target)
+/** 在根下按 realpath 找到展示条目，保证链接指向外部时操作的仍是链接。 */
+async function readFlatEntryIndex(root) {
+  const index = new Map()
   let entries
   try {
     entries = await readdir(root)
   } catch {
-    // 根读不了（不存在/无权限）：交给调用方走字面兜底，不在这里编一个条目。
-    return undefined
+    // 根读不了：交给调用方的字面定位规则处理，不在这里猜条目。
+    return index
   }
   for (const entry of entries) {
-    if (typeof entry !== 'string' || !entry.endsWith('.md')) continue
+    if (!entry.endsWith('.md')) continue
     const real = await realpath(join(root, entry)).catch(() => undefined)
-    if (real !== undefined && toSlashes(real) === wanted) return entry
+    if (real === undefined) continue
+    const path = toSlashes(real)
+    // 和逐条查找一样，同一目标有多个链接时保留目录中的第一个匹配。
+    if (!index.has(path)) index.set(path, entry)
   }
-  return undefined
+  return index
 }
 
 /** 两个路径的**目录部分**是否字面相等（比较用，绝不喂给 fs）。 */
@@ -307,11 +297,11 @@ async function invocationOf(row) {
  * 调用权限**不读** summary.invocation：那一份来自宿主的发现缓存（见 invocationOf 的说明）。
  *
  * @param {object} summary - 宿主 SkillSummary。
- * @param {{ cwd?: string }} options - 该条目所属的查询作用域。
+ * @param {{ cwd?: string, flatRoots: Map<string, Promise<Map<string, string>>> }} options
  * @returns {Promise<object>} 面板行。
  */
-async function toView(summary, { cwd }) {
-  const located = await locateSkill(summary)
+async function toView(summary, { cwd, flatRoots }) {
+  const located = await locateSkill(summary, flatRoots)
   const scope = scopeOfSource(summary.source)
   const invocation = await invocationOf({ entry: located.entry, root: located.root, kind: located.kind, scope })
   const enabled = invocation.modelInvocable === false && invocation.userInvocable === false ? false
@@ -340,22 +330,21 @@ async function toView(summary, { cwd }) {
 /**
  * 查询一个作用域下宿主按名裁决后的技能胜出项（不是全部物理副本）。
  * @param {object} skills - 宿主 ctx.skills（或等价替身）。
- * @param {{ cwd?: string, scope?: object, signal?: AbortSignal }} options
+ * @param {{ cwd?: string, scope?: object, signal?: AbortSignal, flatRoots?: Map<string, Promise<Map<string, string>>> }} options
  * @returns {Promise<object[]>}
  */
 async function queryScope(skills, options) {
-  // 不传 cwd 时宿主只扫用户级/自定义/bundled 根（provider 的 roots(cwd) 在
-  // cwd === undefined 时不 push 项目根），这正是「全局」作用域要的。
-  // `scope` 决定合并哪些**层**：preset 挂的 provider 只在该 preset 的层里，
-  // 不传就只看得到宿主层的 bundled（见 presetScope 的说明）。
-  const { cwd, scope, signal } = options
+  // scope 决定按哪个 preset 读取；cwd 决定是否纳入项目级发现。
+  const { cwd, scope, signal, flatRoots = new Map() } = options
   const request = {
     ...(cwd === undefined ? {} : { cwd }),
     ...(scope === undefined ? {} : { scope }),
     ...(signal === undefined ? {} : { signal }),
   }
   const summaries = await skills.list(request)
-  return await Promise.all(summaries.map((summary) => toView(summary, { cwd })))
+  // Note: 先过滤继承的全局行，再读盘 —— .agents/notes/implemented/2026-11-23-skill-list-read-ownership.md
+  const local = cwd === undefined ? summaries : summaries.filter((summary) => scopeOfSource(summary.source) === 'project')
+  return await Promise.all(local.map((summary) => toView(summary, { cwd, flatRoots })))
 }
 
 /**
@@ -391,14 +380,9 @@ async function listSkillViews(ctx, options = {}) {
   // 借默认 preset 的作用域：用户技能由 preset 挂的 provider 提供，宿主层看不到（见 presetScope）。
   const lease = await presetScope(ctx)
   try {
-    const globalRows = await queryScope(skills, { scope: lease.scope, signal })
-    const projectGroups = await Promise.all(workspaces.map(async (cwd) => {
-      const rows = await queryScope(skills, { cwd, scope: lease.scope, signal })
-      // 只保留该项目真正新增的条目：按 source 归属判定，而不是按名称做差集——
-      // 同名跨作用域是合法配置（DSH 按 rank 裁决谁生效），按名称差集会把项目里
-      // 那份同名技能误当成重复而丢掉。
-      return rows.filter((row) => row.scope === 'project')
-    }))
+    const query = { scope: lease.scope, signal, flatRoots: new Map() }
+    const globalRows = await queryScope(skills, query)
+    const projectGroups = await Promise.all(workspaces.map((cwd) => queryScope(skills, { ...query, cwd })))
     return dedupeByPhysicalLocation([...globalRows, ...projectGroups.flat()])
   } finally {
     await lease.dispose()
@@ -478,33 +462,10 @@ function rankOfSource(source) {
 //
 // 为什么不能写死路径：`~` 随 DSH_HOME 走、项目根要往上找到 `.git`、custom 目录来自用户配置。
 // 这些规则的**真值**在 `@deepseek-ai/dsh-skill-filesystem` 的 `roots(cwd)` 里（随宿主发布）。
-// 本函数照抄那份规则，并直接从 loader 树里读**它真正在用的 config**，而不是自己另猜一份：
-//   1) `providerConfig(ctx)` 按包名找到那个 provider 条目，取它的 `config`；
-//   2) `resolveDshHome` 三行照抄 `@deepseek-ai/dsh-home-paths`（本仓库解析不到那个包，
-//      否则就该直接 import——真值来自它的 lib/index.js）；
-//   3) `findProjectRoot` 照抄 provider 的实现：往上找含 `.git` 的目录，找不到就用原路径。
-// ⚠️ provider 改算法时这里要一起改；语义由 test/skill-targets.test.mjs 钉住。
+// 用官方 home helpers 与 loader 插值读取全部启用 provider；项目落点必须来自宿主登记。
+// findProjectRoot 仍跟随 provider 的 .git 向上查找语义。
 
-const DSH_HOME_ENV = 'DSH_HOME'
-const AGENTS_HOME_ENV = 'DSH_AGENTS_HOME'
 const BUNDLED_SKILL_DIR_ENV = 'DSH_BUNDLED_SKILL_DIR'
-const PROVIDER_PACKAGE = '@deepseek-ai/dsh-skill-filesystem'
-const DSH_HOME_DIR_NAME = '.dsh'
-
-/** 展开 `~` / `~/x` / `~\x`（与 dsh-home-paths 的 expandHomePath 同语义）。 */
-function expandHomePath(path, home) {
-  if (path === '~') return home
-  if (path.startsWith('~/') || path.startsWith('~\\')) return join(home, path.slice(2))
-  return path
-}
-
-/** 与 dsh-home-paths 的 resolveDshHome(configured, env) 同语义：配置 > DSH_HOME > ~/.dsh。 */
-function resolveDshHome(configured, env = process.env) {
-  const home = homedir()
-  const fromEnv = env?.[DSH_HOME_ENV]
-  const base = configured ?? (typeof fromEnv === 'string' && fromEnv.trim() !== '' ? fromEnv : join(home, DSH_HOME_DIR_NAME))
-  return resolve(expandHomePath(String(base), home))
-}
 
 /**
  * 与 provider 的 findProjectRoot 同语义：往上找含 `.git` 的目录，找不到就用原路径。
@@ -541,32 +502,6 @@ async function isDirectory(path) {
   }
 }
 
-/** 从 loader 树里取 filesystem provider 的生效 config；找不到就只剩环境变量与默认值。 */
-function providerConfig(ctx) {
-  const entries = ctx?.loader?.entries?.()
-  // 正式 loader 返回 Generator；Array 替身也走同一个 Iterable 契约。
-  if (typeof entries?.[Symbol.iterator] !== 'function') return {}
-  for (const entry of entries) {
-    if (entry?.disabled === true || entry?.options?.disabled === true) continue
-    const name = entry?.options?.name
-    if (typeof name !== 'string' || !name.includes(PROVIDER_PACKAGE)) continue
-    // options.config 保留 `!!js` 原值；provider 实际收到的是**求值后**的配置。
-    // 0.2.2 的 loader 把求值放在 `internal/config` 事件里，`fiber.config` 不保证已经是求值结果，
-    // 于是面板会拿 `{ __jsExpr: ... }` 当路径拼成 `[object Object]`。这里用宿主自己的
-    // interpolate（同一个包、同一套语义，不自己实现表达式）把残余表达式求值一次。
-    const raw = entry.fiber?.config ?? entry.options.config ?? {}
-    const scope = entry.fiber?.ctx ?? entry.ctx ?? ctx
-    try {
-      const evaluated = interpolate(scope, raw)
-      return evaluated !== null && typeof evaluated === 'object' ? evaluated : {}
-    } catch {
-      // 表达式依赖的符号在读取侧不可见时保持原值（不猜、不崩）；调用方按"读不到生效配置"展示。
-      return raw
-    }
-  }
-  return {}
-}
-
 /**
  * 宿主支持的**全部**技能落盘位置，不管那里现在有没有技能。
  *
@@ -578,16 +513,6 @@ function providerConfig(ctx) {
  * @returns {Promise<{ targets: object[] }>} 按 rank 排序；`exists` 为 false 表示尚未创建。
  */
 async function skillTargetsView(ctx, options = {}) {
-  const config = providerConfig(ctx)
-  const includeDefaults = config.includeDefaultRoots !== false
-  const dshHome = resolveDshHome(config.dshHome)
-  const agentsHome = resolve(String(
-    config.agentsHome
-    ?? (typeof process.env?.[AGENTS_HOME_ENV] === 'string' && process.env[AGENTS_HOME_ENV] !== '' ? process.env[AGENTS_HOME_ENV] : join(homedir(), '.agents')),
-  ))
-  const customDirs = (Array.isArray(config.customSkillDirs) ? config.customSkillDirs : []).map((dir) => resolve(String(dir)))
-  const bundledDir = config.bundledSkillDir ?? (includeDefaults ? process.env?.[BUNDLED_SKILL_DIR_ENV] : undefined)
-
   const targets = []
   const seen = new Set()
   const push = async (source, root, extra = {}) => {
@@ -606,7 +531,13 @@ async function skillTargetsView(ctx, options = {}) {
     })
   }
 
-  const workspaces = Array.isArray(options.workspaces) ? options.workspaces.map(String).filter((path) => path !== '') : []
+  const requested = Array.isArray(options.workspaces) ? options.workspaces.map(String).filter((path) => path !== '') : []
+  const workspaces = registeredSkillWorkspaces(ctx, requested)
+  for (const config of skillProviderConfigs(ctx)) {
+  const includeDefaults = config.includeDefaultRoots !== false
+  const { dshHome, agentsHome } = skillHomeRoots(config)
+  const customDirs = (Array.isArray(config.customSkillDirs) ? config.customSkillDirs : []).map((dir) => resolve(String(dir)))
+  const bundledDir = config.bundledSkillDir ?? (includeDefaults ? process.env?.[BUNDLED_SKILL_DIR_ENV] : undefined)
   if (includeDefaults) {
     for (const workspace of workspaces) {
       const projectRoot = await findProjectRoot(workspace)
@@ -621,6 +552,8 @@ async function skillTargetsView(ctx, options = {}) {
     await push('user-agents', join(agentsHome, 'skills'))
   }
   if (typeof bundledDir === 'string' && bundledDir !== '') await push('bundled', resolve(bundledDir))
+
+  }
 
   // 同一个**物理目录**只列一次：DSH_HOME 与工作区重合时，project-dsh 与 user-dsh 算出来是
   // 同一个目录（真机形状见 listSkillViews）。留着会让安装下拉里同一个位置出现两次，

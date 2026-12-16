@@ -48,7 +48,7 @@ const dict = {
     'panel.undoneShort': '已撤回 ✓',
     'panel.fallback': '已回退',
     'panel.duration': '用时',
-    'panel.truncated': '输出达到 Token 上限被截断。可在设置的插件页「提示词优化」中调高「最大输出 Token」。',
+    'panel.truncated': '输出达到 Token 上限被截断。可在提示词优化插件中调高「最大输出 Token」。',
     'panel.notWellFormed': '模型未完全遵守输出格式,以上内容可能混入多余文字,替换前请扫一眼。',
     'settings.loading': '设置加载中…',
     // 0.2.1-rc.2 删除了 ConfigFormSnapshot.mode('host' | 'memory'):设置只可能是
@@ -132,7 +132,7 @@ const dict = {
     'panel.undoneShort': 'Undone ✓',
     'panel.fallback': 'fallback',
     'panel.duration': 'took',
-    'panel.truncated': 'Output hit the token cap and was truncated. Raise "Max output tokens" in the "Prompt Optimizer" tab of the plugins settings page.',
+    'panel.truncated': 'Output hit the token cap and was truncated. Raise "Max output tokens" in the Prompt Optimizer settings.',
     'panel.notWellFormed': 'The model did not fully follow the output format; the content above may contain extra text — review before replacing.',
     'settings.loading': 'Loading settings…',
     // 0.2.1-rc.2 removed ConfigFormSnapshot.mode ('host' | 'memory'): settings are

@@ -1,6 +1,6 @@
 {
   "name": "dsh-toolbox-ui",
-  "version": "1.14.0",
+  "version": "2.0.2",
   "description": "Responsive MCP management UI and skills manager for DeepSeek Harness Web — floating panel, JSON import, profile-backed Host Remote management, and a skill market with a hard license gate.",
   "repository": {
     "type": "git",
@@ -35,41 +35,61 @@
     "LICENSE"
   ],
   "dependencies": {
+    "import-meta-resolve": "4.2.0",
     "smol-toml": "^1.8.0",
     "yaml": "2.9.0",
     "zod": "4.4.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.0.5 <4.2.0",
-    "@deepseek-ai/cordis-plugin-loader": ">=1.0.6 <1.2.0",
-    "@deepseek-ai/dsh-agent": ">=0.2.1-rc.5 <0.3.0",
-    "@deepseek-ai/dsh-agent-loop": ">=0.2.1-rc.5 <0.3.0",
-    "@deepseek-ai/dsh-app-boot": ">=0.2.1-rc.5 <0.3.0",
-    "@deepseek-ai/dsh-atomic-write": ">=0.2.1-rc.5 <0.3.0",
-    "@deepseek-ai/dsh-mcp-client": ">=0.2.1-rc.5 <0.3.0",
-    "@deepseek-ai/dsh-scope": ">=0.2.1-rc.5 <0.3.0",
-    "@deepseek-ai/dsh-skill": ">=0.2.1-rc.5 <0.3.0",
-    "@deepseek-ai/dsh-tools": ">=0.2.1-rc.5 <0.3.0",
-    "@deepseek-ai/dsh-typert-protocol": ">=0.2.1-rc.5 <0.3.0"
+    "@deepseek-ai/cordis": ">=4.1.0 <4.3.0",
+    "@deepseek-ai/cordis-plugin-loader": ">=1.1.0 <1.3.0",
+    "@deepseek-ai/dsh-agent": ">=0.2.2-rc.4 <0.4.0",
+    "@deepseek-ai/dsh-agent-loop": ">=0.2.2-rc.4 <0.4.0",
+    "@deepseek-ai/dsh-app-boot": ">=0.2.2-rc.4 <0.4.0",
+    "@deepseek-ai/dsh-atomic-write": ">=0.2.2-rc.4 <0.4.0",
+    "@deepseek-ai/dsh-mcp-client": ">=0.2.2-rc.4 <0.4.0",
+    "@deepseek-ai/dsh-scope": ">=0.2.2-rc.4 <0.4.0",
+    "@deepseek-ai/dsh-skill": ">=0.2.2-rc.4 <0.4.0",
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.4 <0.4.0",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.4 <0.4.0",
+    "@deepseek-ai/dsh-home-paths": ">=0.2.2-rc.4 <0.4.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/cordis-plugin-include": "~1.1.0",
-    "@deepseek-ai/cordis-plugin-loader": "~1.1.0",
-    "@deepseek-ai/dsh-agent": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-agent-loop": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-api-gateway": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-app-boot": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-atomic-write": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-mcp-client": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-scope": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-skill": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-skill-filesystem": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-tool-executor-native": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-tool-executor-ptc": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-typert-loader": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.5"
+    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/cordis-plugin-include": "1.2.0",
+    "@deepseek-ai/cordis-plugin-loader": "1.2.0",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-agent-loop": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-agent-loop-testkit": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-app-boot": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-atomic-write": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-error": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-home-paths": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm-replay": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-mcp-client": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-mcp-manager": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-ptc-runtime": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-scope": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-skill": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-skill-filesystem": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-token-meter": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tool-registry-ptc": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tool-testkit": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-typert-loader": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-user-approval": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-util-values": "0.3.0-rc.1",
+    "typescript": "5.9.3"
   },
   "dsh": {
     "bundle": {
@@ -94,6 +114,6 @@
   ],
   "license": "MIT",
   "engines": {
-    "dsh": ">=0.2.1-rc.5 <0.3.0"
+    "dsh": ">=0.2.2-rc.4 <0.4.0"
   }
 }

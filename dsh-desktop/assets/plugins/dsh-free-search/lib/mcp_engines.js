@@ -5,8 +5,6 @@ import { searchBing } from "./engines/bing.js";
 import { searchDdgHtml } from "./engines/ddg.js";
 import { searchDdgLite } from "./engines/ddg-lite.js";
 import { searchGoogle } from "./engines/google.js";
-import { searchBaidu } from "./engines/baidu.js";
-import { searchBrave } from "./engines/brave.js";
 import { searchMetaso } from "./engines/metaso.js";
 import { searchZhipu } from "./engines/zhipu.js";
 import { searchYandex } from "./engines/yandex.js";
@@ -24,15 +22,13 @@ import { searchPerplexity } from "./engines/perplexity.js";
 import { searchSerpbase } from "./engines/serpbase.js";
 import { searchSerper } from "./engines/serper.js";
 import { searchSerply } from "./engines/serply.js";
-import { searchOutcrawl } from "./engines/outcrawl.js";
-import { searchTinyfish } from "./engines/tinyfish.js";
-import { searchJina } from "./engines/jina.js";
-import { searchKimi } from "./engines/kimi.js";
-import { searchAliyun } from "./engines/aliyun.js";
 import { searchDoubao } from "./engines/doubao.js";
 import { searchZhihuGlobal } from "./engines/zhihu_global.js";
 import { searchZhihuSite } from "./engines/zhihu_site.js";
 import { searchSpecStream } from "./engines/specstream.js";
+import { searchTapline } from "./engines/tapline.js";
+import { searchSearchApi } from "./engines/searchapi.js";
+import { searchSerpApi } from "./engines/serpapi.js";
 import { searchDeepSeekOfficial } from "./engines/deepseek-official.js";
 import { searchDegoog } from "./engines/degoog.js";
 import { searchOpenai } from "./engines/openai.js";
@@ -41,8 +37,14 @@ import { searchClaude } from "./engines/claude.js";
 import { searchSerpEngine, SERP_ENGINE_IDS } from "./serp_engines.js";
 import { searchAgy, agyAvailable } from "./agy.js";
 import { parseTimeRange } from "./engines/shared.js";
+import { KEY_REQUIRED_ENGINES, SETUP_REQUIRED_ENGINES } from "./engine_meta.js";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { listTopLevelPackages, loadExternalEngine, normalizeEngineResult, searchContext } from "./external_engines.js";
+import { proxyFetch } from "./proxy_fetch.js";
 
-export const MCP_ENGINE_IDS = [
+const BASE_MCP_ENGINE_IDS = [
   "auto",
   "bing",
   "ddg",
@@ -56,8 +58,6 @@ export const MCP_ENGINE_IDS = [
   "parallel",
   "you",
   "google",
-  "baidu",
-  "brave",
   "metaso",
   "yandex",
   "yuanbao",
@@ -67,15 +67,13 @@ export const MCP_ENGINE_IDS = [
   "serpbase",
   "serper",
   "serply",
-  "outcrawl",
-  "tinyfish",
-  "jina",
-  "kimi",
-  "aliyun",
   "doubao",
   "zhihu_global",
   "zhihu_site",
   "specstream",
+  "tapline",
+  "searchapi",
+  "serpapi",
   "deepseek-official",
   "degoog",
   "openai",
@@ -84,18 +82,84 @@ export const MCP_ENGINE_IDS = [
   "agy",
 ];
 
+export const MCP_ENGINE_IDS = [...BASE_MCP_ENGINE_IDS];
+
 export const MCP_SERP_ENGINES = [...SERP_ENGINE_IDS];
 MCP_ENGINE_IDS.push(...MCP_SERP_ENGINES);
 
+// MCP groups the same engines by the same capability the DSH side uses. Before
+// this, four lists lived here by hand and had drifted: MCP_FREE_ENGINES held
+// three engines and MCP_KEYLESS_ENGINES eight, with degoog (which needs a
+// self-hosted instance) counted as "hosted" rather than as keyless-with-setup.
 export const MCP_FREE_ENGINES = ["bing", "ddg", "ddg-lite"];
 export const MCP_KEYLESS_ENGINES = ["anysearch", "searxng", "exa", "tavily", "keenable", "firecrawl", "parallel", "you"];
-export const MCP_KEYED_ENGINES = [
-  "google", "baidu", "brave", "metaso", "yandex", "yuanbao", "deepseek-tools", "zhipu",
-  "perplexity", "serpbase", "serper", "serply", "outcrawl", "tinyfish", "jina", "kimi", "aliyun", "doubao",
-  "zhihu_global", "zhihu_site", "specstream", "deepseek-official",
-  "openai", "gemini", "claude",
-];
-export const MCP_HOSTED_ENGINES = ["degoog"];
+export const MCP_KEYED_ENGINES = KEY_REQUIRED_ENGINES.filter((id) => MCP_ENGINE_IDS.includes(id));
+export const MCP_HOSTED_ENGINES = SETUP_REQUIRED_ENGINES.filter((id) => MCP_ENGINE_IDS.includes(id));
+
+/** External engine packages discovered for MCP (same dsh.freeSearch contract as DSH). */
+const externalEngines = new Map();
+export const MCP_EXTERNAL_FAILURES = [];
+
+export function mcpExternalEngines() {
+  return [...externalEngines.values()].map((engine) => ({
+    id: engine.id,
+    label: engine.label,
+    time: engine.time === true,
+    requiresKey: Array.isArray(engine.requiresKey) ? engine.requiresKey.slice() : [],
+    packageName: engine.packageName ?? null,
+    link: engine.link ?? null,
+  }));
+}
+
+export function mcpExtensionsDirs() {
+  const dirs = [];
+  const add = (dir) => {
+    if (typeof dir !== "string" || dir.trim() === "") return;
+    const resolved = path.resolve(dir.trim());
+    const nested = path.join(resolved, "node_modules");
+    if (fs.existsSync(nested) && fs.statSync(nested).isDirectory()) dirs.push(nested);
+    else dirs.push(resolved);
+  };
+  for (const segment of String(process.env.MCP_EXTENSIONS_DIR ?? "").split(path.delimiter)) add(segment);
+  // npx -p dsh-free-search -p dsh-free-search-engine-... installs sibling packages here.
+  const selfRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const parent = path.dirname(selfRoot);
+  if (path.basename(parent) === "node_modules") dirs.push(parent);
+  return [...new Set(dirs)];
+}
+
+/**
+ * Discover optional extension packages for the standalone MCP process.
+ * Packages live next to dsh-free-search (npx -p ...) or in MCP_EXTENSIONS_DIR.
+ */
+export async function discoverMcpExtensions({ dirs = mcpExtensionsDirs(), logger } = {}) {
+  externalEngines.clear();
+  MCP_EXTERNAL_FAILURES.length = 0;
+  MCP_ENGINE_IDS.length = 0;
+  MCP_ENGINE_IDS.push(...BASE_MCP_ENGINE_IDS);
+  MCP_KEYED_ENGINES.length = 0;
+  MCP_KEYED_ENGINES.push(...KEY_REQUIRED_ENGINES.filter((id) => MCP_ENGINE_IDS.includes(id)));
+  const seenIds = new Set();
+  const seenPackages = new Set();
+  for (const dir of dirs) {
+    for (const candidate of listTopLevelPackages(dir)) {
+      if (candidate.name === "dsh-free-search" || seenPackages.has(candidate.name)) continue;
+      seenPackages.add(candidate.name);
+      const result = await loadExternalEngine(candidate.name, candidate.dir, MCP_ENGINE_IDS, seenIds);
+      if (result?.skipped) continue;
+      if (result?.failure) {
+        MCP_EXTERNAL_FAILURES.push(result.failure);
+        logger?.warn?.(`free-search-mcp: external engine "${candidate.name}" skipped — ${result.failure.reason}`);
+        continue;
+      }
+      const engine = result.engine;
+      externalEngines.set(engine.id, engine);
+      MCP_ENGINE_IDS.push(engine.id);
+      if (engine.requiresKey.length > 0) MCP_KEYED_ENGINES.push(engine.id);
+    }
+  }
+  return { engines: mcpExternalEngines(), failures: [...MCP_EXTERNAL_FAILURES] };
+}
 
 function env(name, fallback = "") {
   return String(process.env[name] ?? fallback).trim();
@@ -132,6 +196,24 @@ export async function runMcpEngine(id, query, options = {}) {
       }
     }
     throw new Error(`all free engines failed (${errors.join("; ")})`);
+  }
+
+  const external = externalEngines.get(engine);
+  if (external) {
+    const keys = {};
+    for (const name of Array.isArray(external.requiresKey) ? external.requiresKey : []) {
+      const value = env(name);
+      if (value) keys[name] = value;
+    }
+    for (const name of Array.isArray(external.requiresKey) ? external.requiresKey : []) {
+      if (!keys[name]) throw new Error(`${external.id} requires ${name}: ${name} is not configured`);
+    }
+    const result = await external.search(
+      searchContext({ query, maxResults, timeRange, keys, fetch: proxyFetch, signal }),
+    );
+    const normalized = normalizeEngineResult(result, maxResults);
+    if (normalized === null) throw new Error(`${external.id} returned an invalid result shape`);
+    return { engine, ...normalized };
   }
 
   switch (engine) {
@@ -173,7 +255,7 @@ export async function runMcpEngine(id, query, options = {}) {
         engine,
         ...(key
           ? await searchExa(query, maxResults, key, timeRange, signal)
-          : await searchExaMCP(query, maxResults, signal)),
+          : await searchExaMCP(query, maxResults, timeRange, signal)),
       };
     }
     case "tavily":
@@ -207,10 +289,6 @@ export async function runMcpEngine(id, query, options = {}) {
         ...(await searchGoogle(query, maxResults, key, cx, timeRange, { lang, safeSearch }, signal)),
       };
     }
-    case "baidu":
-      return { engine, ...(await searchBaidu(query, maxResults, requireEnv("BAIDU_API_KEY", "Baidu"), timeRange, signal)) };
-    case "brave":
-      return { engine, ...(await searchBrave(query, maxResults, requireEnv("BRAVE_API_KEY", "Brave"), timeRange, signal)) };
     case "metaso": {
       const key = requireEnv("METASO_API_KEY", "Metaso");
       return {
@@ -244,7 +322,7 @@ export async function runMcpEngine(id, query, options = {}) {
       const key = env("DEEPSEEK_TOOLS_API_KEY") || requireEnv("DEEPSEEK_API_KEY", "DeepSeek");
       return {
         engine,
-        ...(await searchDeepSeekTools(query, maxResults, key, timeRange, signal, env("MCP_DEEPSEEK_TOOLS_URL"), env("MCP_DEEPSEEK_SNIPPET_MAX_CHARS", "600"), env("MCP_DEEPSEEK_SNIPPET_BUDGET_CHARS", "0"))),
+        ...(await searchDeepSeekTools(query, maxResults, key, timeRange, signal, env("MCP_DEEPSEEK_TOOLS_URL"), env("MCP_DEEPSEEK_SNIPPET_MAX_CHARS", "600"), env("MCP_DEEPSEEK_SNIPPET_BUDGET_CHARS", "0"), env("MCP_DEEPSEEK_MIN_SCORE", "0"))),
       };
     }
     case "zhipu": {
@@ -254,8 +332,14 @@ export async function runMcpEngine(id, query, options = {}) {
         ...(await searchZhipu(query, maxResults, key, timeRange, signal, env("MCP_ZHIPU_SEARCH_ENGINE", "search_std"))),
       };
     }
-    case "perplexity":
-      return { engine, ...(await searchPerplexity(query, maxResults, requireEnv("PERPLEXITY_API_KEY", "Perplexity"), signal)) };
+    case "perplexity": {
+      const baseUrl = env("MCP_PERPLEXITY_BASE_URL");
+      const key = baseUrl ? env("PERPLEXITY_API_KEY") : requireEnv("PERPLEXITY_API_KEY", "Perplexity");
+      return {
+        engine,
+        ...(await searchPerplexity(query, maxResults, key, { baseUrl, model: env("MCP_PERPLEXITY_MODEL") }, signal)),
+      };
+    }
     case "serpbase":
       return {
         engine,
@@ -277,16 +361,6 @@ export async function runMcpEngine(id, query, options = {}) {
         engine,
         ...(await searchSerply(query, maxResults, requireEnv("SERPLY_API_KEY", "Serply"), { lang }, signal)),
       };
-    case "outcrawl":
-      return { engine, ...(await searchOutcrawl(query, maxResults, requireEnv("OUTCRAWL_API_KEY", "Outcrawl"), signal)) };
-    case "tinyfish":
-      return { engine, ...(await searchTinyfish(query, maxResults, requireEnv("TINYFISH_API_KEY", "TinyFish"), timeRange, signal)) };
-    case "jina":
-      return { engine, ...(await searchJina(query, maxResults, requireEnv("JINA_API_KEY", "Jina"), signal)) };
-    case "kimi":
-      return { engine, ...(await searchKimi(query, maxResults, requireEnv("MOONSHOT_API_KEY", "Kimi"), timeRange, signal)) };
-    case "aliyun":
-      return { engine, ...(await searchAliyun(query, maxResults, requireEnv("DASHSCOPE_API_KEY", "Aliyun"), timeRange, signal)) };
     case "doubao":
       return { engine, ...(await searchDoubao(query, maxResults, requireEnv("DOUBAO_SEARCH_API_KEY", "Doubao"), timeRange, signal)) };
     case "zhihu_global":
@@ -295,6 +369,12 @@ export async function runMcpEngine(id, query, options = {}) {
       return { engine, ...(await searchZhihuSite(query, maxResults, requireEnv("ZHIHU_API_KEY", "Zhihu"), signal)) };
     case "specstream":
       return { engine, ...(await searchSpecStream(query, maxResults, requireEnv("SPECSTREAM_API_KEY", "SpecStream"), signal)) };
+    case "tapline":
+      return { engine, ...(await searchTapline(query, maxResults, requireEnv("TAPLINE_API_KEY", "Tapline"), timeRange, signal)) };
+    case "searchapi":
+      return { engine, ...(await searchSearchApi(query, maxResults, requireEnv("SEARCHAPI_API_KEY", "SearchApi"), { lang }, timeRange, signal)) };
+    case "serpapi":
+      return { engine, ...(await searchSerpApi(query, maxResults, requireEnv("SERPAPI_API_KEY", "SerpApi"), { lang }, timeRange, signal)) };
     case "deepseek-official":
       return { engine, ...(await searchDeepSeekOfficial(query, maxResults, requireEnv("DEEPSEEK_API_KEY", "DeepSeek"), signal)) };
     case "degoog": {

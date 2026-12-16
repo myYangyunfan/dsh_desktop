@@ -131,9 +131,12 @@ async function loadTransformedKernel(t) {
   const r = transformSessionLoadGraceful(src, srcFile);
   assert.equal(r.status, 'changed', '内核源应命中本补丁锚点');
   const file = path.join(path.dirname(srcFile), 'index.k6test-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.mjs');
-  // 末尾追加具名 export：0.2.1-rc.1 起 bundle 连 default 都不再暴露这个类
-  // （导出只剩 plugin entry 的 Config/name/apply），类本身仍在模块作用域。
-  fs.writeFileSync(file, r.src + '\nexport { JsonlSessionPersistence };\n');
+  // 末尾追加具名 export：0.2.1-rc.1～0.2.2 的 bundle 连 default 都不再暴露这个类
+  // （导出只剩 plugin entry 的 Config/name/apply），类本身仍在模块作用域；0.3.0-rc.2
+  // 起上游又把 `JsonlSessionPersistence` 放回了 export 列表——已有就不重复追加，
+  // 否则 ESM 链接期报 Duplicate export。
+  const alreadyExported = /export\s*\{[^}]*\bJsonlSessionPersistence\b[^}]*\}/.test(r.src);
+  fs.writeFileSync(file, alreadyExported ? r.src : r.src + '\nexport { JsonlSessionPersistence };\n');
   t.after(() => fs.rmSync(file, { force: true }));
   return import(pathToFileURL(file).href);
 }
@@ -430,15 +433,15 @@ test('回归：叠加 torn-tail/corrupt-guard/K5 后本补丁仍命中、三 mar
   // 白名单第二类（SessionPersistenceCorruptionError，rc.1 起 header 扫描越界/撕裂抛的
   // 损坏类）必须在内——漏了它，header 撕裂的会话会把启动扫描整个击穿。
   assert.ok(
-    /try \{\n\t+return \{\n\t+selected,\n\t+metadata: await this\.readGenerationHeader\(selected, void 0, signal\)\n\t+\};\n\t+\} catch \(error\) \{\n\t+if \(error instanceof SessionFormatUnsupportedError \|\| error instanceof SessionPersistenceCorruptionError\) return \{\n\t+selected,\n\t+metadata: void 0\n\t+\};\n\t+\/\/ dsh-desktop-corrupt-guard-v1/.test(out),
+    /async readListedHeader\(selected, signal\) \{\n\t+try \{\n\t+return await this\.readGenerationHeader\(selected, void 0, signal\);\n\t+\} catch \(error\) \{\n\t+if \(error instanceof SessionFormatUnsupportedError \|\| error instanceof SessionPersistenceCorruptionError\) return;\n\t+\/\/ dsh-desktop-corrupt-guard-v1/.test(out),
     'corrupt-guard 应改写在既有 catch(error) 且保留白名单两类的先行 return',
   );
   assert.ok(
-    out.includes('error instanceof SessionPersistenceCorruptionError) return {'),
+    out.includes('error instanceof SessionPersistenceCorruptionError) return;'),
     '白名单必须含 SessionPersistenceCorruptionError（continue 单类别是 rc.2 前的旧形态）',
   );
   assert.ok(out.includes('skipping corrupt session log'), 'corrupt-guard warn 跳过文案应保留');
-  assert.match(out, /skipping corrupt session log[^\n]*\n\t+return \{\n\t+selected,\n\t+metadata: void 0\n\t+\};/, 'corrupt-guard 告警后应 return 空 metadata 跳过该会话');
+  assert.match(out, /skipping corrupt session log[^\n]*\n\t+return;/, 'corrupt-guard 告警后应 return 跳过该会话');
 });
 
 // ---------------------------------------------------------------------------

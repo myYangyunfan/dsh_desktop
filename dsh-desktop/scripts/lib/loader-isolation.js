@@ -230,7 +230,7 @@ const FAIL_LOUD_RELEASE_BLOCK_OLD = [
   '\t\t\t\tawait Promise.race([(async () => release())(), new Promise((resolve) => {',
   '\t\t\t\t\ttimer = setTimeout(resolve, FAIL_LOUD_RELEASE_TIMEOUT_MS);',
   '\t\t\t\t})]);',
-  '\t\t\t} catch {}',
+  '\t\t\t} catch (_releaseFailed) {}',
   '\t\t\tclearTimeout(timer);',
   '\t\t\tproc.exit(1);',
   '\t\t})();',
@@ -249,7 +249,7 @@ const FAIL_LOUD_RELEASE_BLOCK_NEW = [
   '\t\t\t\tawait Promise.race([(async () => release())(), new Promise((resolve) => {',
   '\t\t\t\t\ttimer = setTimeout(resolve, FAIL_LOUD_RELEASE_TIMEOUT_MS);',
   '\t\t\t\t})]);',
-  '\t\t\t} catch {}',
+  '\t\t\t} catch (_releaseFailed) {}',
   '\t\t\tclearTimeout(timer);',
   '\t\t\tproc.exit(1);',
   '\t\t})();',
@@ -312,10 +312,13 @@ function transformFailLoudIsolation(src, file) {
 // 本补丁只在 catch 体首插入一次 stderr 写入（try 包裹，诊断绝不反噬宿主）。
 // 0.2.1-rc.1（cordis-plugin-loader 1.0.6）把 `_init` 里的局部量 `exports` 改名为
 // `moduleNamespace`（避免遮蔽 CJS 的 exports 语义），锚点首行随之换代。
+// 0.3.0-rc.2（cordis-plugin-loader 1.2.1）把九行下载逻辑收成 `_init` + `_reportImport(error)`
+// （`init()` 仍是带 `_initTask` 去重的旧壳），catch 从 2-tab 降到 1-tab、日志行换成
+// `this._reportImport(error);`。锚点按新字节录，诊断仍插在日志调用之前。
 const LOADER_IMPORT_CATCH_OLD = [
   '\t\t\tmoduleNamespace = await this.parent.tree.import(this.options.name, this.getOuterStack);',
   '\t\t} catch (error) {',
-  '\t\t\tthis.ctx.logger.error(error);',
+  '\t\t\tthis._reportImport(error);',
 ].join('\n');
 
 const LOADER_IMPORT_CATCH_NEW = [
@@ -326,7 +329,7 @@ const LOADER_IMPORT_CATCH_NEW = [
   '\t\t\t\tfor (let _ie = error, _in = 0; _in < 5 && _ie; _in += 1) { _ir.push(_ie.stack ?? String(_ie)); _ie = _ie.cause; }',
   '\t\t\t\tprocess.stderr.write(`[loader-diagnostic] entry ${this.options.id} (${this.options.name}) import failed: ${_ir.join(" <- ").slice(0, 6000)}\\n`);',
   '\t\t\t} catch {}',
-  '\t\t\tthis.ctx.logger.error(error);',
+  '\t\t\tthis._reportImport(error);',
 ].join('\n');
 
 /**
@@ -354,15 +357,22 @@ function transformLoaderImportFailureReport(src, file) {
 // 真实原因只落在 details.reason，UI 不渲染——用户看到「agent 忙」，实际可能是磁盘/
 // 权限/模块身份问题（发送文件恒报此错的排查即卡在此）。本补丁：① 原始异常全文进
 // stderr；② 报文带上原因摘要（code 不动，避免牵动 error-codes 契约与前端分支）。
-const PROMPT_ADMISSION_CATCHALL_OLD = '\t\t\t\tthrow new RemoteError("session/agent-busy", "prompt rejected", { reason: String(error) });';
+// 0.3.0-rc.2：上游已原生把原因摘要带进报文（`const reason = String(error);
+// throw new RemoteError("session/agent-busy", \`prompt rejected: ${reason}\`, { reason });`），
+// 本补丁现在只剩「原始异常栈进 stderr」这一层；锚点按新字节重录。
+const PROMPT_ADMISSION_CATCHALL_OLD = [
+  '\t\t\t\tconst reason = String(error);',
+  '\t\t\t\tthrow new RemoteError("session/agent-busy", `prompt rejected: ${reason}`, { reason });',
+].join('\n');
 
 const PROMPT_ADMISSION_CATCHALL_NEW = [
+  '\t\t\t\tconst reason = String(error);',
   '\t\t\t\ttry {',
   '\t\t\t\t\tconst _pr = [];',
   '\t\t\t\t\tfor (let _pe = error, _pn = 0; _pn < 5 && _pe; _pn += 1) { _pr.push(_pe.stack ?? String(_pe)); _pe = _pe.cause; }',
   '\t\t\t\t\tprocess.stderr.write(`[prompt-admission] 准入链非 RemoteError 异常（被标为 session/agent-busy）: ${_pr.join(" <- ").slice(0, 6000)}\\n`);',
   '\t\t\t\t} catch {}',
-  '\t\t\t\tthrow new RemoteError("session/agent-busy", `prompt rejected: ${String(error && error.message ? error.message : error).slice(0, 400)}`, { reason: String(error) });',
+  '\t\t\t\tthrow new RemoteError("session/agent-busy", `prompt rejected: ${reason}`, { reason });',
 ].join('\n');
 
 /**

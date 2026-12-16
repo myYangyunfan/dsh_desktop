@@ -100,11 +100,12 @@ const LOADER_NEW = [
   '\t\tconst defaultLoadBundle = ' + RETRYING_LOADER_BODY + ';',
 ].join('\n');
 
-// --- minify 形态（0.2.2-rc.2 的 dsh-client-modules/lib/client.js）---
-// 真字节（逐字，含反引号模板串与紧贴的箭头函数）：
-//   const defaultLoadBundle=url=>new Promise((resolve,reject)=>{const el=document.createElement(`script`);…document.head.append(el)});
+// --- minify 形态（0.3.0-rc.2 的 dsh-client-modules/lib/client.js）---
+// 真字节（逐字，含反引号模板串与紧贴的箭头函数）：0.3.0-rc.2 把函数名从
+// `defaultLoadBundle` 改成 `loadPageBundle`（MainScriptRealm 的 default 参数），
+// 且 `new Error` 前不再有 `/* @__PURE__ */`。
 const LOADER_MIN_OLD = [
-  'const defaultLoadBundle=url=>new Promise((resolve,reject)=>{',
+  'const loadPageBundle=url=>new Promise((resolve,reject)=>{',
   'const el=document.createElement(`script`);el.async=true;el.src=url;',
   'el.addEventListener(`load`,()=>{el.remove();resolve()},{once:true});',
   'el.addEventListener(`error`,()=>{el.remove();reject(new Error(`client-modules: bundle script ${url} failed to load`))},{once:true});',
@@ -114,7 +115,7 @@ const LOADER_MIN_OLD = [
 // minify 形态的重试版（同一语义、同一退避序列；retry 击穿参数用字符串拼接，
 // 避免在单行注入体里嵌套模板串）。
 const LOADER_MIN_NEW = [
-  'const defaultLoadBundle=url=>new Promise((resolve,reject)=>{',
+  'const loadPageBundle=url=>new Promise((resolve,reject)=>{',
   '/* ' + LOADER_RETRY_MARKER + ': bounded backoff so one AV-scan lock / concurrent',
   '   plugin-dir replacement / kernel-restart window does not kill the entry until a',
   '   full page reload (arrive() treats a single transport failure as terminal). */',

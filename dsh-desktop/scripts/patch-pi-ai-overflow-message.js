@@ -38,7 +38,9 @@ const PATCH_MARKER = 'dsh-desktop-patch: overflow-no-body-friendly';
 const MESSAGE_ANCHOR =
   '\t\t\tmessage: message.errorMessage ?? `pi-ai detected context overflow for model "${message.model}"`,';
 // helper 注入点：mapStopReason 函数签名（文件内唯一）。
-const FN_ANCHOR = 'function mapStopReason(message, contextWindow) {';
+// 0.3.0-rc.2：签名新增第三参 response（responseFacts 用）；overflow 分支的 message 行不变，
+// 但缩进仍是 3-tab。两锚点按新字节录。
+const FN_ANCHOR = 'function mapStopReason(message, contextWindow, response) {';
 
 // 注入的 helper 函数（声明于 mapStopReason 之前，function 声明提升保证可用）。
 // 与 pi-ai OVERFLOW_PATTERNS 的 Cerebras 条目同形：^4(00|13) ... (no body)。

@@ -6,7 +6,7 @@
 **口径（v1.0.0 内置线）**：本清单按**实际进安装包的载荷**现场重算——
 `dsh-tauri/pp` 的 `node_modules` 全树（768 个唯一 `包名@版本`，其中 DeepSeek 官方 330 个）、
 随包内置插件树（`assets/plugins`，33 个插件 + 其自带依赖树，见第 4 节）、
-内置运行时（Node v24.15.0 + npm 11.12.1）与 Tauri/Rust 壳层（`src-tauri/Cargo.lock`，531 个 crate）。
+内置运行时（Node v24.24.0 + npm 11.12.1）与 Tauri/Rust 壳层（`src-tauri/Cargo.lock`，531 个 crate）。
 
 与旧版清单的两点实质差异：① **不再有 Electron**——壳层是 Tauri 2，渲染后端为系统 WebView（Windows 的 WebView2 / macOS 的 WKWebView / Linux 的 WebKitGTK），
 electron / electron-builder / electron-winstaller 已从载荷中排除；② **内置插件随包分发**（2026-10-08 裁定，见第 4 节）——
@@ -719,7 +719,7 @@ Windows 目标另依赖系统 **WebView2 Runtime**（微软 Edge WebView2，随 
 
 | 组件 | 版本 | 许可证 | 说明 |
 |---|---|---|---|
-| Node.js | v24.15.0 | MIT | 安装时由 `npm run fetch-node` 从本机 Node 复制进 `vendor/node/`；内核与原生模块按该 ABI 运行 |
+| Node.js | v24.24.0 | MIT | 安装时由 `npm run fetch-node` 从本机 Node 复制进 `vendor/node/`；内核与原生模块按该 ABI 运行 |
 | npm | 11.12.1 | Artistic-2.0 | 随 Node 分发，内置于 `vendor/npm/`（含 117 个自带包），用于插件安装与更新链 |
 
 ---
@@ -770,7 +770,7 @@ CI 五个架构的 staging 同口径），装机后首次开机由 boot 的插�
 | @deepseek-ai/dsh-wsl-settings | 0.1.0 | MIT |
 | @dsh-external/dsh-subagent-lens | 0.1.1 | MIT |
 | @dsh-external/dsh-super-injector | 0.3.1 | BSD-3-Clause |
-| billion-context | 0.1.213 | MIT |
+| billion-context | 0.1.219 | MIT |
 | ds-bot | 0.2.0 | Apache-2.0 |
 | dsh-basics-panel | 0.4.2 | MIT |
 | dsh-better-sidebar | 0.24.2 | MIT |
@@ -780,19 +780,19 @@ CI 五个架构的 staging 同口径），装机后首次开机由 boot 的插�
 | dsh-input-fold | 0.1.1 | MIT |
 | dsh-input-history | 0.1.1 | MIT |
 | dsh-offpeak | 1.0.1 | MIT |
-| dsh-pocket | 2.13.2 | GPL-2.0 |
-| dsh-prompt-optimizer | 3.0.0 | MIT |
+| dsh-pocket | 2.13.3 | GPL-2.0 |
+| dsh-prompt-optimizer | 3.1.0 | MIT |
 | dsh-session-manager | 0.1.0 | MIT |
 | dsh-settings-groups | 0.1.1 | MIT |
 | dsh-settings-nav-custom | 0.1.1 | MIT |
 | dsh-synapse | 0.3.1 | MIT |
-| dsh-free-search | 0.9.82 | MIT |
-| dsh-plugin-shop | 0.9.4 | Apache-2.0 |
+| dsh-free-search | 1.3.0 | MIT |
+| dsh-plugin-shop | 0.9.6 | Apache-2.0 |
 | @local/dsh-network-proxy | 1.0.4 | MIT |
-| dsh-toolbox-ui | 1.14.0 | MIT |
+| dsh-toolbox-ui | 2.0.2 | MIT |
 | @bittersmilezzz/dsh-notify | 0.4.5 | MIT |
-| dsh-context | 0.87.0 | Apache-2.0 |
-| ds-harness-remote | 0.6.7 | MIT |
+| dsh-context | 0.95.3 | Apache-2.0 |
+| ds-harness-remote | 0.6.11 | MIT |
 
 > **2026-11-09 新增 2 个（31→33，按用户要求）**：`dsh-context`（[bowenliang123/dsh-context](https://github.com/bowenliang123/dsh-context)，Apache-2.0）、
 > `ds-harness-remote`（[liguobao/ds-harness-remote](https://github.com/liguobao/ds-harness-remote)，MIT，内层依赖树随包分发）。

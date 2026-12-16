@@ -31,8 +31,8 @@ const PRISTINE = [
   '\tconstructor(message, code) { super(message); this.code = code; }',
   '}',
   'var ToolNotFoundError = class extends HarnessError {',
-  '\tconstructor(toolName, reachableFrom) {',
-  '\t\tsuper(reachableFrom === void 0 ? `unknown tool "${toolName}"` : `unknown tool "${toolName}": ${reachableFrom}`, "UNKNOWN_TOOL");',
+  '\tconstructor(toolName, callable = []) {',
+  '\t\tsuper(callable.length === 0 ? `unknown tool "${toolName}"` : `unknown tool "${toolName}"; tools you can call directly: ${callable.join(", ")}`, "UNKNOWN_TOOL");',
   '\t\tthis.name = "ToolNotFoundError";',
   '\t}',
   '};',
@@ -58,7 +58,7 @@ test('transform: pristine 命中 → 空 name 特判 + 指引注入', () => {
   assert.ok(emptyMsg.includes('工具调用 name 为空'), '空 name 必须携带中文指引');
   assert.ok(!emptyMsg.includes('unknown tool ""'), '不再输出裸 `unknown tool ""`');
   assert.equal(new E('foo').message, 'unknown tool "foo"');
-  assert.equal(new E('foo', 'bar').message, 'unknown tool "foo": bar');
+  assert.equal(new E('foo', ['bar']).message, 'unknown tool "foo"; tools you can call directly: bar');
 });
 
 test('transform: 已应用 → already 幂等', () => {
@@ -129,8 +129,7 @@ test('dev node_modules: 补丁后承载 ToolNotFoundError 的文件含 marker �
   assert.ok(src.includes(EMPTY_TOOL_NAME_MARKER), 'dev 树应含空工具名指引 marker');
   assert.ok(src.includes('工具调用 name 为空'), 'dev 树应含中文指引正文');
   // 裸 `unknown tool ""` 分支已被替换：原始 super 行不应再存在。
-  assert.ok(!src.includes('super(reachableFrom === void 0 ? `unknown tool "${toolName}"` : `unknown tool "${toolName}": ${reachableFrom}`, "UNKNOWN_TOOL");'), '原始 super 行应已替换');
-  // 非空 name 两分支逐字保留。
-  assert.ok(src.includes('message = `unknown tool "${toolName}"`;'));
-  assert.ok(src.includes('message = `unknown tool "${toolName}": ${reachableFrom}`;'));
+  assert.ok(!src.includes('super(callable.length === 0 ? `unknown tool "${toolName}"` : `unknown tool "${toolName}"; tools you can call directly: ${callable.join(", ")}`, "UNKNOWN_TOOL");'), '原始 super 行应已替换');
+  // 非空 name 两分支逐字保留（0.3.0-rc.2：callable 数组拼进第二分支）。
+  assert.ok(src.includes('callable.length === 0 ? `unknown tool "${toolName}"` : `unknown tool "${toolName}"; tools you can call directly: ${callable.join(", ")}`'));
 });

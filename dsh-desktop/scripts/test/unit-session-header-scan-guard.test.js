@@ -307,10 +307,10 @@ test('回归：corrupt-guard 损坏跳过 + warn 语义保留（叠加应用后 
   // 等效）。三要素不变：上游白名单两类的先行 return、我们这条的告警、以及告警后的跳过。
   // 第二类收容路径正是本补丁读上限错误所依赖的。
   assert.match(out,
-    /try \{\n\t+return \{\n\t+selected,\n\t+metadata: await this\.readGenerationHeader\(selected, void 0, signal\)\n\t+\};\n\t+\} catch \(error\) \{\n\t+if \(error instanceof SessionFormatUnsupportedError \|\| error instanceof SessionPersistenceCorruptionError\) return \{\n\t+selected,\n\t+metadata: void 0\n\t+\};\n\t+\/\/ dsh-desktop-corrupt-guard-v1[^\n]*\n\t+console\.warn\(`\[dsh-session-persistence\] skipping corrupt session log: \$\{selected\.sourcePath\}[^\n]*\n\t+return \{\n\t+selected,\n\t+metadata: void 0\n\t+\};\n\t+\}/,
+    /async readListedHeader\(selected, signal\) \{\n\t+try \{\n\t+return await this\.readGenerationHeader\(selected, void 0, signal\);\n\t+\} catch \(error\) \{\n\t+if \(error instanceof SessionFormatUnsupportedError \|\| error instanceof SessionPersistenceCorruptionError\) return;\n\t+\/\/ dsh-desktop-corrupt-guard-v1[^\n]*\n\t+console\.warn\(`\[dsh-session-persistence\] skipping corrupt session log: \$\{selected\.sourcePath\}[^\n]*\n\t+return;\n\t+\}/,
     'corrupt-guard 应包住 readGenerationHeader 调用并保留 白名单return/告警/跳过return 三要素');
-  assert.ok(out.includes('error instanceof SessionPersistenceCorruptionError) return {'),
-    '0.2.1 上游白名单第二类的 return 必须原样保留（我们只补不进白名单的那一类）');
+  assert.ok(out.includes('error instanceof SessionPersistenceCorruptionError) return;'),
+    '上游白名单第二类的 return 必须原样保留（我们只补不进白名单的那一类）');
   assert.ok(!/} catch \(error\) \{\n\t+if \(error instanceof SessionFormatUnsupportedError[^\n]*\n[\s\S]{0,200}?\n\t+throw error;\n\t+\}/.test(out),
     'listArtifacts 的 catch 不得保留无条件 throw error（settleLimited 会把它变成 rejected，下面 throw outcome.reason 照样击穿扫描）');
   // 读行走 helper 且仍在 try 内（helper 的 stat/读上限抛错经 readGenerationHeader

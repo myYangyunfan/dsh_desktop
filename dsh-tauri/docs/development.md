@@ -137,7 +137,7 @@ bash dsh-tauri/scripts/smoke-installed.sh  # ③ 安装布局冒烟（绝不跑�
 - **发版（CI）**：推 `v*` tag 触发 `tauri-release.yml` 三平台流水线
   （Windows NSIS / Linux AppImage+deb / macOS dmg → 自动发布 Release）。
   v0.5.0 即由此链发布（本轮上线 win-x64）。CI 侧纪律：三平台 vendor node
-  统一 v24.15.0、完整 stage-payload、compat fail-fast；本地出包则以上面
+  统一 v24.24.0、完整 stage-payload、compat fail-fast；本地出包则以上面
   三步为准。
 
 ## 7. 万无一失检测（发版闸门——5 路验证管线）

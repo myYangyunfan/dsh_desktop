@@ -70,14 +70,14 @@ function pristineLoader() {
   return stripInjection(
     fs.readFileSync(loaderFile, 'utf8'),
     '\t\t\ttry {\n\t\t\t\tconst _ir = [];',
-    '\t\t\tthis.ctx.logger.error(error);',
+    '\t\t\tthis._reportImport(error);',
   );
 }
 
-// prompt 兜底那条是**整行替换**（旧的无信息 throw 换成带摘要模板 + 前置 try 写栈），
-// 反推必须两步都还：删掉插入的 try 段，再把 throw 行还原成旧字面。
-const PRISTINE_THROW = '\t\t\t\tthrow new RemoteError("session/agent-busy", "prompt rejected", { reason: String(error) });';
-const PATCHED_THROW = '\t\t\t\tthrow new RemoteError("session/agent-busy", `prompt rejected: ${String(error && error.message ? error.message : error).slice(0, 400)}`, { reason: String(error) });';
+// 0.3.0-rc.2：上游自己把原因摘要带进了报文，并把 `const reason = String(error);` 提到
+// throw 之前；本补丁现在只剩「原始异常栈进 stderr」这层注入（锚点包含这两行）。
+// 反推只删掉插入的 try 段即可；throw 行与 pristine 逐字同形。
+const UPSTREAM_THROW = '\t\t\t\tthrow new RemoteError("session/agent-busy", `prompt rejected: ${reason}`, { reason });';
 
 function pristineSession() {
   let src = fs.readFileSync(sessionFile, 'utf8');
@@ -87,10 +87,9 @@ function pristineSession() {
   const end = src.indexOf('\t\t\t\t} catch {}\n', start);
   assert.notEqual(end, -1, '已注入态必须能定位插入段收尾');
   src = src.slice(0, start) + src.slice(end + '\t\t\t\t} catch {}\n'.length);
-  assert.ok(src.includes(PATCHED_THROW), '注入后的 throw 行形状变了（对照面还不回原形）');
-  src = src.replace(PATCHED_THROW, PRISTINE_THROW);
+  src = src.replace('// ' + PROMPT_ADMISSION_REASON_MARKER + '\n', '');
+  assert.ok(src.includes(UPSTREAM_THROW), '注入后的 throw 行形状变了（对照面还不回原形）');
   assert.equal(src.includes('[prompt-admission]'), false, '对照面必须真的没有注入体');
-  assert.equal(src.includes('prompt rejected:'), false, '对照面必须真的没有带摘要报文');
   return src;
 }
 
@@ -160,6 +159,8 @@ const makeEntry = (logged) => ({
   ctx: { logger: { error: (e) => logged.push(e) } },
   loader: { unwrapExports: (x) => x, showLog: () => {} },
   _patchContext: () => {},
+  // 0.3.0-rc.2 起导入失败走 Entry._reportImport(error)（内部仍是 ctx.logger.error + ModuleNotFoundError 定位）。
+  _reportImport(error) { logged.push(error); },
   getOuterStack: () => [],
 });
 
@@ -172,8 +173,8 @@ test('真实 vendored cordis-plugin-loader：导入失败锚点命中、幂等�
   assert.equal(r1.src.split('[loader-diagnostic] entry ').length - 1, 1, '注入体只出现一次');
   // 上游判定面一字不让动：logger.error 仍在原位、return 仍在、throw 计数不变
   // （throw 计数是 rc.2「上游原生逐条目隔离」的退役哨兵，见 unit-loader-isolation）。
-  assert.ok(r1.src.includes('\t\t\tthis.ctx.logger.error(error);\n\t\t\treturn;'), '原 catch 尾部保持');
-  assert.equal(r1.src.split('this.ctx.logger.error(error);').length - 1, pristine.split('this.ctx.logger.error(error);').length - 1);
+  assert.ok(r1.src.includes('\t\t\tthis._reportImport(error);\n\t\t\treturn;'), '原 catch 尾部保持');
+  assert.equal(r1.src.split('this._reportImport(error);').length - 1, pristine.split('this._reportImport(error);').length - 1);
   assert.equal((r1.src.match(/\bthrow\b/g) || []).length, (pristine.match(/\bthrow\b/g) || []).length);
   if (src.includes(LOADER_IMPORT_REPORT_MARKER)) {
     assert.equal(transformLoaderImportFailureReport(src, loaderFile).status, 'already');
@@ -186,7 +187,7 @@ test('真实 vendored dsh-api-session-controller：兜底锚点命中、幂等�
   const r1 = transformPromptAdmissionReasonReport(pristine, sessionFile);
   assert.equal(r1.status, 'changed', 'rc.2 字节里必须命中准入兜底（失配=靶漂了）');
   assert.equal(transformPromptAdmissionReasonReport(r1.src, sessionFile).status, 'already', '幂等');
-  assert.ok(r1.src.includes('{ reason: String(error) });'), 'details.reason 原样保留');
+  assert.ok(r1.src.includes('{ reason });'), 'details.reason 原样保留（0.3.0-rc.2 改为 const reason = String(error)）');
   assert.equal(r1.src.split('"session/agent-busy"').length - 1, pristine.split('"session/agent-busy"').length - 1);
   if (src.includes(PROMPT_ADMISSION_REASON_MARKER)) {
     assert.equal(transformPromptAdmissionReasonReport(src, sessionFile).status, 'already');
@@ -204,8 +205,8 @@ test('反证：锚点失配绝不改写文件（版本漂移时的静默防线�
   assert.equal(r.src, undefined, 'anchor-missing 时绝不返回改写内容');
 
   const smut = pristineSession().replace(
-    'throw new RemoteError("session/agent-busy", "prompt rejected", { reason: String(error) });',
-    'throw new RemoteError("session/agent-busy", "prompt refused", { reason: String(error) });',
+    'throw new RemoteError("session/agent-busy", `prompt rejected: ${reason}`, { reason });',
+    'throw new RemoteError("session/agent-busy", `prompt refused: ${reason}`, { reason });',
   );
   assert.notEqual(smut, pristineSession(), '反证必须先真的改掉锚点');
   const sr = transformPromptAdmissionReasonReport(smut, sessionFile);
@@ -271,7 +272,7 @@ test('运行时真身③：pristine 报文无信息且不落日志，patched 带
   const chunksPristine = await captureStderr(async () => runAdmissionCatch(pristine, boom));
   const e0 = runAdmissionCatch(pristine, boom);
   assert.deepEqual(chunksPristine, [], '补丁前：真实异常不进 stderr');
-  assert.equal(e0.message, 'prompt rejected', '补丁前的报文就是一句无信息的 prompt rejected');
+  assert.equal(e0.message, 'prompt rejected: ' + String(boom), '0.3.0-rc.2 上游自己把原因摘要带进了报文；补丁前只是不落 stderr');
   assert.equal(e0.details.reason, String(boom));
 
   const chunksPatched = await captureStderr(async () => runAdmissionCatch(patched, boom));
@@ -282,9 +283,8 @@ test('运行时真身③：pristine 报文无信息且不落日志，patched 带
   assert.ok(chunksPatched[0].includes('EACCES: permission denied'), 'cause 也在（栈全文未截时）');
   assert.equal(e1.code, 'session/agent-busy', 'code 不许动（error-codes 契约 + 前端分支）');
   assert.equal(e1.details.reason, String(boom), 'details.reason 原样保留');
-  assert.ok(e1.message.startsWith('prompt rejected: '), e1.message);
+  assert.equal(e1.message, 'prompt rejected: ' + String(boom), '报文与上游同形（含真因摘要）');
   assert.ok(e1.message.includes('admitPromptContent'), 'toast 上要看得见真因摘要：' + e1.message);
-  assert.ok(e1.message.length <= 'prompt rejected: '.length + 400, '原因摘要必须截断');
 });
 
 test('新前缀不喂壳层标记机：quarantine 事件数不受诊断行影响', () => {

@@ -46,6 +46,47 @@ const unquote = (raw) => {
   return m ? m[2] : text;
 };
 
+/**
+ * The value of a YAML scalar, with any inline comment removed.
+ *
+ * `searchProvider: ddg # note` has the value `ddg`, not `ddg # note`. Comparing
+ * the raw text made the cleanup silently skip every line a user had annotated -
+ * the command reported success while the residue stayed in the file, which is
+ * the exact failure mode this module exists to prevent (#159 follow-up).
+ *
+ * A quoted scalar is read to its closing quote, so `"a # b"` keeps the hash; an
+ * unquoted scalar ends at the first `#` that follows whitespace, as YAML does.
+ */
+const scalarValue = (raw) => {
+  const text = String(raw ?? "").trim();
+  const quote = text[0];
+  if (quote === '"' || quote === "'") {
+    let out = "";
+    for (let i = 1; i < text.length; i += 1) {
+      const ch = text[i];
+      if (quote === '"' && ch === "\\") {
+        out += text[i + 1] ?? "";
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        // Doubled quote inside a single-quoted scalar is an escaped quote.
+        if (quote === "'" && text[i + 1] === "'") {
+          out += "'";
+          i += 1;
+          continue;
+        }
+        return out;
+      }
+      out += ch;
+    }
+    // Unterminated quote: treat the rest as the value rather than guessing.
+    return unquote(text);
+  }
+  const comment = /(^|\s)#/.exec(text);
+  return comment === null ? text : text.slice(0, comment.index).trim();
+};
+
 const indentOf = (line) => {
   const match = /^[ \t]*/.exec(line);
   return match === null ? 0 : match[0].length;
@@ -102,9 +143,14 @@ export function cleanWebEntry(block) {
   for (const line of block) {
     let drop = false;
     const key = /^\s*(searchProvider|fetchProvider):\s*(.*)$/.exec(line);
-    if (key && OWNED_PROVIDER_IDS[key[1].includes("search") ? "searchProvider" : "fetchProvider"].includes(unquote(key[2]))) {
-      removed.push({ key: key[1], value: unquote(key[2]) });
-      drop = true;
+    if (key) {
+      // Compare the scalar, not the raw remainder: an inline comment must not
+      // hide the residue (#159 follow-up).
+      const value = scalarValue(key[2]);
+      if (OWNED_PROVIDER_IDS[key[1].includes("search") ? "searchProvider" : "fetchProvider"].includes(value)) {
+        removed.push({ key: key[1], value });
+        drop = true;
+      }
     }
     if (!drop) kept.push(line);
   }

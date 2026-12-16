@@ -196,7 +196,7 @@ fail-loud 语义注入自动隔离（详见该文件头注释）：
 ### 4.7 内置插件管理页（`dsh-builtin-manager`，2026-10-11 新增）
 
 **它解决的是「内置件在界面上管不了」，而不是又一套管理机器。** 页面在「设置 → 插件」的
-`settings.plugins.tab` 槽里（id `builtin`），只列随包内置件（`group === 'companion'`），
+`plugins.tab` 槽里（id `builtin`；0.3.0 起设置内插件页重构为独立 plugin-manager 面板，旧 `settings.plugins.tab` 已随 dsh-client-ui-settings-plugins 删除），只列随包内置件（`group === 'companion'`），
 行上给一个复选开关。
 
 - **单一写者**：页面调 `window.dshDesktop.pluginManager.list / setEnabled` →

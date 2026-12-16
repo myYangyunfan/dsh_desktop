@@ -7,13 +7,13 @@ This document distinguishes between a regular install and a local development in
 
 ## Requirements
 
-- DeepSeek Harness `0.2.1-rc.5` or later; verified `0.2.1-rc.5` (Cordis 4.0.5 / Loader 1.0.6), `0.2.2-rc.3` and `0.2.2-rc.5` (the latter two both Cordis 4.1.0 / Loader 1.1.0)
+- DeepSeek Harness `>=0.2.2-rc.4 <0.4.0`; verified `0.2.2-rc.4` (Cordis 4.1.0 / Loader 1.1.0), `0.2.2-rc.5` (Cordis 4.1.0 / Loader 1.1.0) and `0.3.0-rc.1` (Cordis 4.2.0 / Loader 1.2.0). One plugin version covers all three host versions — no choosing a plugin line per host.
 - An initialized `web` profile
 - Node.js and pnpm callable normally by DSH's plugin commands
 
-The plugin declares the DSH host API as `>=0.2.1-rc.5 <0.3.0` in both `peerDependencies` and `engines.dsh`. Current release admission starts at 0.2.1-rc.5; older hosts remain historical loader regression targets, while the 0.2.2 executor path is verified with its matched Loader/Include host set.
+The plugin declares the DSH host API as `>=0.2.2-rc.4 <0.4.0` in both `peerDependencies` and `engines.dsh`; `@deepseek-ai/cordis` is `>=4.1.0 <4.3.0` and `@deepseek-ai/cordis-plugin-loader` is `>=1.1.0 <1.3.0`. The host generation is detected during initialization from **public capabilities** (not guessed from a version number), and generation-specific modules load lazily for the selected host; so one package starts on both 0.2.2 and 0.3 and users never choose. `0.2.1-rc.5` and earlier are **no longer supported** — those users stay on `1.16.4`.
 
-Historical loader regression notes (0.2.0 is not current release admission):
+Historical loader regression notes (`0.2.0` / `0.2.1` are a **past** window, unsupported since this release; both adaptations below are still in the code because they are the facts of that history):
 
 - **Startup-error propagation**: 1.0.3 throws from `Entry.update()` when `apply` fails, so `loader.create()` itself rejects; 1.0.6 only logs it, so `create()` always resolves and the error hangs off the fiber. The plugin waits on `fiber.await()` instead — otherwise adding a server that cannot connect would not roll the patch back.
 - **What a dispose writes**: 1.0.3's unload handler had an `_disposing` early-return guard; 1.0.6 dropped it, so `fiber.entry.parent.tree.write()` really runs — for an include-subtree entry that is `Include.write()`, which writes the base config together with **every remaining patch row**. The plugin marks the entry `disabled` before removing it (the only remaining early-return criterion in that handler); otherwise removing one server would bake its siblings' patch rows into `cordis.yml`.
@@ -22,23 +22,23 @@ The development baseline tracks the latest verified RC and mirrors every peer de
 
 ## Install
 
-Installing via npm is recommended: the `^1.x` range in the package lets a later `dsh plugin update` upgrade minor versions automatically.
+Installing via npm is recommended: the `^2.x` range in the package lets a later `dsh plugin update` upgrade minor versions automatically.
 
 ```sh
-dsh plugin --profile web add dsh-toolbox-ui@^1.14.0
+dsh plugin --profile web add dsh-toolbox-ui@^2.0.2
 ```
 
 You can also pin a GitHub release tag (useful when you need to lock a specific version):
 
 ```sh
 # 固定 release tag
-dsh plugin --profile web add github:Imzl-zl/dsh-toolbox-ui#v1.14.0
+dsh plugin --profile web add github:Imzl-zl/dsh-toolbox-ui#v2.0.2
 
 # 或固定某个 commit
 dsh plugin --profile web add github:Imzl-zl/dsh-toolbox-ui#<commit>
 ```
 
-Both approaches give **exactly the same code and runtime behavior** (the package ships a prebuilt `lib/`, so there is no need to run `prepare` or configure `allowBuilds`); the only difference is upgrades: a `^1.x` range can be advanced automatically by `dsh plugin update`, whereas a tag/commit is an immutable spec and `update` only re-resolves the same spec.
+Both approaches give **exactly the same code and runtime behavior** (the package ships a prebuilt `lib/`, so there is no need to run `prepare` or configure `allowBuilds`); the only difference is upgrades: a `^2.x` range can be advanced automatically by `dsh plugin update`, whereas a tag/commit is an immutable spec and `update` only re-resolves the same spec.
 
 If you previously installed from a local development directory or with a different spec, remove the old dependency first:
 
@@ -83,7 +83,7 @@ The behavior differs depending on the spec used at install time:
 
 | Install spec | Effect of `update` | How to cross versions |
 |---|---|---|
-| `dsh-toolbox-ui@^1.14.0` (npm, recommended) | Automatically upgrades to the latest minor version within `^1.x`, never crossing into 2.0.0 | Already automatic; for a major version, explicitly install `@^2` |
+| `dsh-toolbox-ui@^2.0.2` (npm, recommended) | Automatically upgrades to the latest minor version within `^2.x` | Already automatic |
 | `github:...#v1.4.0` (tag) | Re-resolves the same tag, **does not move** | Switch to a new tag and `add` again: `... #<new tag>` |
 | `github:...#<commit>` | Same as above, pinned to the commit | `add` again with a new commit/tag |
 | `github:...#main` (branch) | Pulls the latest main | Already automatic; but not recommended for production (no release gate) |
@@ -95,7 +95,7 @@ The panel has a built-in update notice and one-click upgrade (it checks the **la
 
 ## Release process (maintainers)
 
-npm and GitHub Releases must be **updated in the same release**: users upgrade from npm, and the panel's update notice asks precisely for the latest of this package on npm. If the two versions disagree, you get "the notice says there is a new version, but `update` does not fetch it". Both are now done automatically by `.github/workflows/release.yml` when a tag is pushed, and it first verifies that "the tag matches the package.json version" before running the tests.
+npm and GitHub Releases must be **updated in the same release**: users upgrade from npm, and the panel's update notice asks precisely for the latest of this package on npm. If the two versions disagree, you get "the notice says there is a new version, but `update` does not fetch it". Both are handled by `.github/workflows/release.yml` on a tag push. Publishing requires CI to pass on that exact commit, including all supported hosts, and the tag to match the `package.json` version.
 
 ### One-time setup (do this once)
 
@@ -120,19 +120,26 @@ npm test
 # 2) 真机过一遍（触发条件见下），**必须在打 tag 之前**
 dsh web    # 打开面板点一遍
 
-# 3) 提交并推 tag（CI 会校验 tag 与 version 一致，不一致就拒绝发布）
-git add -A && git commit -m "..."
-git push origin main
-git tag -a v1.14.0 -m "dsh-toolbox-ui 1.14.0" && git push origin v1.14.0
+# 3) Open a version PR; main is protected and cannot be pushed to directly
+git switch -c release/vX.Y.Z
+git add -A && git commit -m "chore(release): X.Y.Z"
+git push -u origin release/vX.Y.Z
+gh pr create --base main
+
+# After required PR checks pass and it is merged, tag the updated main (CI verifies tag/version)
+git switch main && git pull --ff-only
+git tag -a vX.Y.Z -m "dsh-toolbox-ui X.Y.Z" && git push origin vX.Y.Z
 ```
 
-After the tag is pushed, CI does the following in order: verify the version → `pnpm install --frozen-lockfile` → `npm test` → `npm publish` (trusted publishing, no token needed) → `gh release create`.
+After the tag is pushed, the release workflow reuses the CI checks for generated files, the development baseline, and the supported host matrix. If any check fails, publishing does not start. Once those pass, it verifies the version and runs `npm publish` (trusted publishing, no token needed) and `gh release create`.
+
+The release channel is decided by the tag version, in exactly one place: a version containing `-` (such as `2.0.0`) publishes to npm's `next` and creates a GitHub pre-release; only a stable version without `-` goes to `latest`. `latest` must stay at `1.16.4` for users still on 0.2.1 and earlier hosts, so an RC must never overwrite it.
 
 **When the real-machine check in step 2 is mandatory**: the client half is tested against a stand-in — the component cannot be rendered in node (see [Design and Limitations](design.en.md#how-the-version-range-is-chosen-and-what-it-does-not-cover)), so an all-green CI still does not prove that the panel displays. Therefore **whenever the change touches `lib/client.js` or advances the DSH baseline, you must do it**: start `dsh web`, confirm that the sidebar entry opens the panel and that the floating button is in place, then click through import / preview / enable-disable once each.
 
 Why this cannot be delegated to CI: the symptom of this class of failure is a **blank panel**, and it does not turn any test case red (the registration contract is fine; it simply fails to render). A host changing a slot is the typical change of this kind — the `0.1.6-alpha.2` release notes contain "客户端 Session 会话支持多实例共存，相关 API 及 slot 有变化", and advancing the baseline to `0.1.7-rc.1` on 2026-09-24 and to `0.1.7-rc.2` on 09-28 also falls into this class, which is why it is fixed as a checklist item rather than left to memory. Pure Host-side changes (`lib/index.js`, `lib/workspace-*.js`, etc.) can skip this step.
 
-**Release notes are mandatory**, with the draft in `.github/release-notes/vX.Y.Z.md` (do **not** put it in `docs/`, since docs are published to npm with the package); if a draft exists it is used, otherwise it falls back to `--generate-notes`. Why mandatory: this repository commits everything directly to main with no PRs, so auto-generation produces almost nothing (every Release page up to and including v1.3.0 had only a one-line compare link), and the panel's update notice is exactly what points users to that page. `test/package-contract.test.mjs` catches "version bumped but no draft written", so it turns red locally before you push the tag.
+**Release notes are mandatory**, with the draft in `.github/release-notes/vX.Y.Z.md` (do **not** put it in `docs/`, since docs are published to npm with the package); if a draft exists it is used, otherwise it falls back to `--generate-notes`. Even when a version change is merged through a PR, generated notes can still be sparse, and the panel's update notice points users to that release page. `test/package-contract.test.mjs` catches "version bumped but no draft written", so it turns red locally before you push the tag.
 
 **The in-app "Update to vX" notice is a separate matter**: its source of truth is `lib/whats-new.js` (published with the package; the host's `whatsNew` RPC forwards it directly), and before releasing you must write the entry for the current version into it — `test/whats-new.test.mjs` catches "version bumped but no update content written". One entry is enough; it need not match the GitHub Release notes word for word.
 
@@ -142,7 +149,7 @@ Why this cannot be delegated to CI: the symptom of this class of failure is a **
 
 ```sh
 npm publish          # 会弹 2FA 挑战；若用 bypass-2FA 的 granular token 则非交互
-gh release create v1.14.0 --title "dsh-toolbox-ui v1.14.0" --notes-file <notes>
+gh release create v2.0.0 --title "dsh-toolbox-ui v2.0.0" --notes-file <notes>
 ```
 
 The session token from `npm login` lasts only 2 hours; once it expires you must log in again. Classic tokens have been permanently revoked by npm, so the only remaining way to publish non-interactively is a granular access token with **Bypass 2FA** checked — but npm is narrowing that (it can no longer perform account/package management operations, and from 2027-01 it will lose the ability to publish directly), so the long-term solution is trusted publishing as described above.

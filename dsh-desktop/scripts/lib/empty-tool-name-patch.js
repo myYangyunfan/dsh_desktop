@@ -71,8 +71,9 @@ function resolveTargetFiles(nmRoot) {
 const EMPTY_TOOL_NAME_MARKER = 'dsh-desktop-patch: empty-tool-name-guidance';
 
 // 锚点 = ToolNotFoundError 构造器内唯一一处 super(...) 行（2-tab 缩进，
-// `super(reachableFrom === void 0 ? ...)` 全文件仅此一次，已用 node 逐字节核对）。
-const EMPTY_TOOL_NAME_ANCHOR = '\t\tsuper(reachableFrom === void 0 ? `unknown tool "${toolName}"` : `unknown tool "${toolName}": ${reachableFrom}`, "UNKNOWN_TOOL");';
+// 0.3.0-rc.2：构造器签名从 (toolName, reachableFrom) 改成 (toolName, callable = [])，
+// super 三元式压成一行（`tools you can call directly: ${callable.join(", ")}`）。
+const EMPTY_TOOL_NAME_ANCHOR = '\t\tsuper(callable.length === 0 ? `unknown tool "${toolName}"` : `unknown tool "${toolName}"; tools you can call directly: ${callable.join(", ")}`, "UNKNOWN_TOOL");';
 
 // 替换体：只对空/缺失 name 特判 + 三向指引；非空 name 两个分支与上游逐字一致。
 const EMPTY_TOOL_NAME_REPLACEMENT = [
@@ -80,15 +81,8 @@ const EMPTY_TOOL_NAME_REPLACEMENT = [
   '\t\t * mismatch can deliver a tool call whose name is "" (see tool-source-patch for the',
   '\t\t * persistence side). The bare `unknown tool ""` told the user nothing and the loop',
   '\t\t * retried forever. Special-case only the empty name with actionable guidance. */',
-  '\t\tlet message;',
-  '\t\tif (typeof toolName !== "string" || toolName.trim().length === 0) {',
-  '\t\t\tmessage = "unknown tool: the model emitted a tool call with an empty name ——【工具调用 name 为空】可能原因：① 适配器协议不匹配（在「设置 → 模型」确认该供应商实际使用 Chat Completions / Responses / Anthropic Messages 协议，与所选 api 一致）；② 中转网关（如 tokenrhythm）剥离或损坏了 tool_call/name 字段；③ 长上下文下模型输出 JSON 崩坏。请先核对协议、绕过中转网关直连重试。";',
-  '\t\t} else if (reachableFrom === void 0) {',
-  '\t\t\tmessage = `unknown tool "${toolName}"`;',
-  '\t\t} else {',
-  '\t\t\tmessage = `unknown tool "${toolName}": ${reachableFrom}`;',
-  '\t\t}',
-  '\t\tsuper(message, "UNKNOWN_TOOL");',
+  '\t\tconst dshEmptyToolName = typeof toolName !== "string" || toolName.trim().length === 0;',
+  '\t\tsuper(dshEmptyToolName ? "unknown tool: the model emitted a tool call with an empty name ——【工具调用 name 为空】可能原因：① 适配器协议不匹配（在「设置 → 模型」确认该供应商实际使用 Chat Completions / Responses / Anthropic Messages 协议，与所选 api 一致）；② 中转网关（如 tokenrhythm）剥离或损坏了 tool_call/name 字段；③ 长上下文下模型输出 JSON 崩坏。请先核对协议、绕过中转网关直连重试。" : callable.length === 0 ? `unknown tool "${toolName}"` : `unknown tool "${toolName}"; tools you can call directly: ${callable.join(", ")}`, "UNKNOWN_TOOL");',
 ].join('\n');
 
 function transformEmptyToolName(src, file) {

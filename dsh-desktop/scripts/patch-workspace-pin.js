@@ -152,8 +152,8 @@ const UI_MENU_INSERT = [
 // 1e. folder 图标：置顶时着主题色（与 folderActive 同色系；active 另有行背景）。
 // 0.2.2-rc.2 压缩形：jsx 调用的 props 对象压成一行、`children:` 紧跟其后，
 // 故锚只取 `className`+`children` 两段（到 CloseRegular 收尾为止），全文件唯一。
-const UI_FOLDER_ANCHOR = "{className:clsx(Rows_module_css_default.slot,Rows_module_css_default.folder,active&&Rows_module_css_default.folderActive),children:row.expanded?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFolderOpenRegular,{}):(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFolderCloseRegular,{})}";
-const UI_FOLDER_INSERT = "{className:clsx(Rows_module_css_default.slot,Rows_module_css_default.folder,active&&Rows_module_css_default.folderActive),style:dshPinned?{color:\"var(--dsw-alias-state-business-primary)\"}:void 0,children:row.expanded?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFolderOpenRegular,{}):(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFolderCloseRegular,{})}";
+const UI_FOLDER_ANCHOR = "{className:clsx(Rows_module_css_default.slot,Rows_module_css_default.folder,active&&Rows_module_css_default.folderActive),children:row.expanded?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconFolderOpenRegular,{}):(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconFolderCloseRegular,{})}";
+const UI_FOLDER_INSERT = "{className:clsx(Rows_module_css_default.slot,Rows_module_css_default.folder,active&&Rows_module_css_default.folderActive),style:dshPinned?{color:\"var(--dsw-alias-state-business-primary)\"}:void 0,children:row.expanded?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconFolderOpenRegular,{}):(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconFolderCloseRegular,{})}";
 
 // 1f. 标题前置顶小圆点（inline style，零 CSS 注入；title 是 ellipsis 行内容器）。
 // 0.2.2-rc.2 压缩形：项目标题 span 从 jsx 换成 jsxs 以便 children 变数组。

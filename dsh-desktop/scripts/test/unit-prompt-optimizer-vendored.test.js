@@ -1,6 +1,6 @@
 'use strict';
 
-// dsh-prompt-optimizer 3.0.0（vendored 上游 Y1X1n/dsh-prompt-optimizer 0.6.1）机器锁。
+// dsh-prompt-optimizer 3.1.0（vendored 上游 Y1X1n/dsh-prompt-optimizer 0.7.1；0.7.0/0.7.1 JS 同字节）机器锁。
 //
 // 2026-10-19 起本仓不再维护自研提示词优化线：包名与 loader id 仍为
 // dsh-prompt-optimizer / prompt-optimizer（让老 profile 原地覆盖），版本抬到 3.0.0
@@ -40,7 +40,7 @@ test('在册身份：包名/版本/入口与清单一致，旧 2.x 残留不再�
   assert.equal(companionDirName(entry), 'dsh-prompt-optimizer');
 
   assert.equal(pkg.name, 'dsh-prompt-optimizer', '包名必须沿用，否则老 profile 会双挂载');
-  assert.equal(pkg.version, '3.0.0');
+  assert.equal(pkg.version, '3.1.0');
   assert.equal(pkg.private, true, '私有标记缺失会让退役回收误删/漏删');
   assert.equal(pkg.main, 'lib/index.js');
   assert.equal(pkg.exports['.'], './lib/index.js');
@@ -86,16 +86,20 @@ test('客户端半边：注册 id、槽位、两条路由与 inject 声明', () 
   for (const slot of [
     'conversation.input.right',
     'conversation.input.dock',
-    'settings.plugins.tab',
+    'plugins.bundle.config',
   ]) {
     assert.ok(client.includes(slot), '客户端缺少槽位：' + slot);
   }
-  // 0.1.x 兼容面已摘：内核 0.2.1 没有该服务/槽位，残留引用会被 G10 与
-  // unit-settings-scope-retire 判红（静态 inject 会 pending，注册未声明槽会抛）。
-  assert.equal(client.includes('settings.plugin.item'), false, '旧 settings.plugin.item 兼容路径未摘净');
-  assert.equal(client.includes('settingsScope'), false, '旧 settingsScope 兼容路径未摘净');
-  assert.ok(client.includes('/dsh-prompt-optimizer/optimize'));
-  assert.ok(client.includes('/dsh-prompt-optimizer/test-model'));
+  assert.ok(client.includes('ctx.slots.register(\n    { name: "plugins.bundle.config", key: "dsh-prompt-optimizer" }'),
+    '设置卡必须注册到 0.3.0 plugin-manager 的 plugins.bundle.config 槽（旧 settings.plugin.item / settings.plugins.tab 只允许作 legacy.inject 守卫回退）');
+  // 0.7.1 起 0.2.x 旧槽位只作 guarded fallback 保留（slots.inject 只在槽声明时才回调，
+  // 0.3.0 下永不触发）；不得出现顶层 ctx.slots.register 直挂旧槽。
+  for (const legacySlot of ['settings.plugin.item', 'settings.plugins.tab']) {
+    assert.ok(client.includes('legacy.inject("' + legacySlot + '"'), legacySlot + ' 旧路径应只作 legacy.inject 回退');
+  }
+  assert.equal(client.includes('ctx.slots.register({ name: "settings.plugins.tab"'), false, '旧槽位不得直挂');
+  assert.ok(client.includes('dsh-prompt-optimizer/optimize'));
+  assert.ok(client.includes('dsh-prompt-optimizer/test-model'));
   assert.match(client, /var inject = \["slots", "connection", "remote"\]/);
 
   // 「设置里固定优化模型」的界面入口：两个下拉 + 目录 RPC + 连通性测试。
@@ -103,7 +107,7 @@ test('客户端半边：注册 id、槽位、两条路由与 inject 声明', () 
   for (const marker of ['settings.model', 'settings.fallbackModel', 'session/modelCatalog']) {
     assert.ok(client.includes(marker), '设置卡缺少固定模型入口：' + marker);
   }
-  assert.ok(client.includes('fetch("/dsh-prompt-optimizer/test-model"'),
+  assert.ok(client.includes('fetch("dsh-prompt-optimizer/test-model"'),
     '设置卡缺少模型连通性测试入口');
 
   const declared = pkg.dsh && pkg.dsh.client && pkg.dsh.client.inject;
@@ -111,7 +115,7 @@ test('客户端半边：注册 id、槽位、两条路由与 inject 声明', () 
     '@deepseek-ai/dsh-client-connection',
     '@deepseek-ai/dsh-client-ui-conversation',
     '@deepseek-ai/dsh-client-ui-settings',
-    '@deepseek-ai/dsh-client-ui-settings-plugins',
+    '@deepseek-ai/dsh-client-ui-plugin-manager',
   ]);
   for (const name of declared) {
     assert.ok(fs.existsSync(path.join(desktopRoot, 'node_modules', name, 'package.json')),

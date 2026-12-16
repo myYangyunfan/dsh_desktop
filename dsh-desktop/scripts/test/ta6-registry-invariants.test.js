@@ -61,7 +61,8 @@ const INLINE_PKG_REL_SPEC_IDS = new Set([
   // credentials-absent-guidance 的内联 pkgRel 与 EXPOSE_PKG_REL 同值，视为已覆盖。
   // device-auth-guidance 已收口到 DS_LLM_DEEPSEEK_PKG_REL（cardian 双前缀修复后
   // 与 ds-tool-schema-sanitize 共用同一 resolver 常量），移出白名单。
-  'plugin-inventory-tab-merge',
+  // plugin-inventory-tab-merge 已随 0.3.0-rc.2 退役（靶包 dsh-client-ui-settings-plugins
+  // 被上游删除），白名单条目随之移除。
 ]);
 
 /** 已知补丁间依赖（目标 order 必须更小）。
@@ -100,7 +101,7 @@ test('A. file spec transform 均为函数且来自收口导出（无内联孤儿
   // 48 = 49 − client-boot-failure-report（2026-11-12 退役：靶面 dsh-client-web/lib/index.js
   // 是构建期源码、运行时永不执行；0.2.2-rc.2 的 bootClient 又自带 assertEntriesActive，
   // 上游已在源头修掉这条静默失败。客户端失败可见性只剩 kernel-web-boot-watchdog）。
-  assert.equal(fileSpecs.length, 48, `file spec 应有 48 个，得 ${fileSpecs.length}`);
+  assert.equal(fileSpecs.length, 47, `file spec 应有 48 个，得 ${fileSpecs.length}`);
   for (const spec of fileSpecs) {
     assert.equal(typeof spec.transform, 'function', `${spec.id} 缺 transform`);
     assert.ok(
@@ -180,6 +181,10 @@ test('C. marker 单一数据源 + marker 出现在 transform 实现源码文本�
       //（靶面是构建期源码、运行时永不执行；rc.2 的 bootClient 自带 assertEntriesActive）。
       // transform 与 marker 留在 loader-isolation 导出面作历史取证，故无 spec 引用是预期形态。
       'CLIENT_BOOT_FAILURE_MARKER',
+      // PLUGIN_INVENTORY_TAB_MARKER：plugin-inventory-tab-merge 已随 0.3.0-rc.2 退役
+      //（靶包 dsh-client-ui-settings-plugins 被上游删除），transform 与 marker 留在
+      // patch-adapters 导出面作历史取证，故无 spec 引用是预期形态。
+      'PLUGIN_INVENTORY_TAB_MARKER',
     ]);
     if (!used) assert.ok(knownUnused.has(name), `marker ${name} 无任何 spec 引用`);
   }
@@ -260,7 +265,7 @@ test('E. order 全局唯一、组内升序、补丁间依赖序成立', () => {
   // failed to load 与发送文件恒报 prompt rejected 两轮发布查不下去的直接原因——
   // rc.2 导入失败只进 cordis 内存环形缓冲、非核心条目不再抛 StartupError，真因
   // 三重静默）。均 cli:false，故 cli:true 计数不变。
-  assert.equal(PATCH_SPECS.length, 60, 'spec 总数应为 60');
+  assert.equal(PATCH_SPECS.length, 59, 'spec 总数应为 59');
   const orders = PATCH_SPECS.map((s) => s.order);
   assert.equal(new Set(orders).size, orders.length, 'order 必须全局唯一');
   const byId = Object.fromEntries(PATCH_SPECS.map((s) => [s.id, s]));

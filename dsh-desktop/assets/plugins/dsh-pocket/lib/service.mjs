@@ -249,6 +249,11 @@ export function createPocketService({
   };
 
   let proxy = null;
+  // issue #254：startProxy 是异步的，若插件在 createProxy 完成前被卸载，dispose()
+  // 看到的 proxy 仍是 null、什么都不关，随后代理照常在 0.0.0.0 上起来（还可能接着
+  // 自动拉起公网隧道），从此游离于任何插件实例之外。disposed 栅栏让卸载可以等待
+  // 在途的启动完成后再关闭。
+  let disposed = false;
   let tunnel = null;
   let tunnelAbort = null;
   /** in-flight 隧道启动（单飞）：并发调用复用同一次，避免 spawn 多个 cloudflared 孤儿进程 */
@@ -458,7 +463,7 @@ export function createPocketService({
       let lastErr = null;
       for (let p = port; p < port + 10; p++) {
         try {
-          proxy = await createProxy({
+          const created = await createProxy({
             port: p,
             host: '0.0.0.0',
             upstream: { host: '127.0.0.1', port: dshPort },
@@ -469,6 +474,12 @@ export function createPocketService({
             // dsh web 浏览器会话启动 token（issue #77）：实时取，新版 dsh 才有
             ...(launchToken ? { launchToken } : {}),
           });
+          // 启动期间插件已被卸载（issue #254）：立即关闭刚创建的代理，不留游离监听。
+          if (disposed) {
+            await created.close().catch(() => {});
+            throw new Error('service disposed during proxy start | 服务已在代理启动期间被卸载');
+          }
+          proxy = created;
           if (p !== port) {
             logInfo(`dsh-pocket: port ${port} busy, proxy on ${p} | 端口 ${port} 被占用，代理改用 ${p}`);
           }
@@ -484,6 +495,7 @@ export function createPocketService({
 
     /** 启动公网隧道（幂等；返回公网 URL）。进度写进 tunnelState。并发调用单飞。 */
     async startTunnel() {
+      if (disposed) return null; // issue #254：已卸载的服务不再拉起隧道
       tunnelWanted = true; // 用户明确希望隧道开着（自愈只在此前提下进行）
       // 用户手动开启 = 新一轮：作废仍在退避/重建中的旧自愈 loop（避免陈旧 restartPromise
       // 延迟新故障的恢复），并中断退避等待；预算清零。
@@ -491,14 +503,20 @@ export function createPocketService({
       interruptRestartSleep();
       resetRestartBudget();
       await api.startProxy();
+      // startProxy 期间被卸载：不再拉隧道（issue #254 评审补漏）
+      if (disposed) return null;
       return api.ensureTunnel();
     },
 
     /**
      * 实际拉起隧道进程（单飞，不改变用户意图）。
      * 就绪后启动就绪度探活；进程异常退出时按需自动重建。
+     * 卸载守卫（issue #254 评审补漏）：startTunnel 在 `await api.startProxy()` 期间
+     * 被 dispose 的话，栅栏必须在 spawn 之前拦住这里——否则会留下游离的 cloudflared
+     * 和被误写的自动恢复标记。
      */
     async ensureTunnel() {
+      if (disposed || !tunnelWanted) throw new Error('service disposed or tunnel not wanted | 服务已卸载或隧道已停用');
       if (tunnel) return tunnel.url;
       if (tunnelPromise) return tunnelPromise; // 复用 in-flight，防孤儿 cloudflared
       const controller = new AbortController();
@@ -518,6 +536,9 @@ export function createPocketService({
       // promise，隧道再也起不来。
       const p = (async () => {
         await null;
+        // 入口检查与 spawn 之间还有微任务间隙（getTunnelConfig 等同步段），
+        // dispose 恰好插入的话在这里再拦一次。
+        if (disposed || !tunnelWanted) throw new Error('service disposed or tunnel not wanted | 服务已卸载或隧道已停用');
         try {
           // 命名隧道（issue #66）：固定域名模式——URL 由设置里的域名拼出（cloudflared 不打印）
           const cfg = typeof getTunnelConfig === 'function' ? (getTunnelConfig() ?? {}) : {};
@@ -688,6 +709,7 @@ export function createPocketService({
 
     /** 启动时自动恢复上次开启的公网隧道（DSH 重启后 cloudflared 子进程被杀，issue #11）。 */
     async restoreTunnelIfNeeded() {
+      if (disposed) return; // issue #254：已卸载的服务不再拉起隧道
       logInfo('dsh-pocket: auto-restore check | 自动恢复检查：读取上次隧道状态');
       if (!autoStatePath || tunnel || tunnelPromise) return;
       let has = false;
@@ -698,8 +720,9 @@ export function createPocketService({
       if (!has) return;
       logInfo('dsh-pocket: auto-restore: marker found, starting tunnel | 发现上次开启标记，尝试自动恢复');
       try {
-        await api.startTunnel();
-        logInfo('dsh-pocket: public tunnel auto-restored | 已自动恢复公网隧道');
+        const url = await api.startTunnel();
+        // startTunnel 返回 null = 已卸载或隧道已在（别把"没恢复"报成"已恢复"）
+        if (url) logInfo('dsh-pocket: public tunnel auto-restored | 已自动恢复公网隧道');
       } catch (err) {
         // 恢复失败保留标记（下次启动再试）；网络问题见 README 排障
         logWarn('dsh-pocket: tunnel auto-restore failed | 自动恢复隧道失败: %s', err?.message ?? err);
@@ -742,8 +765,11 @@ export function createPocketService({
 
     /** 停止一切（插件卸载时）。进程退出不是用户手动关闭：保留自动恢复标记。 */
     async dispose() {
+      disposed = true; // issue #254：先立栅栏
       clearHealthTimer();
       api.stopTunnel({ keepAutoMarker: true });
+      // startProxy 在途时 proxy 还没赋值，这里关不到——但 startProxy 在 createProxy
+      // 完成后会检查 disposed 栅栏并自行关闭刚创建的代理，两个方向合起来不留游离监听。
       if (proxy) {
         const p = proxy;
         proxy = null;

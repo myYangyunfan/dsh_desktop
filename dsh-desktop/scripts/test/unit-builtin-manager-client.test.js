@@ -122,9 +122,14 @@ function loadPanel(win, opts = {}) {
 // ---------------------------------------------------------------------------
 
 function createMounter(Component, props) {
-  const internals = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED;
-  assert.ok(internals && internals.ReactCurrentDispatcher, 'React 18 内部 dispatcher 槽位缺失（升级 React 需同步本夹具）');
-  const slot = internals.ReactCurrentDispatcher;
+  // React 19 把 dispatcher 槽位改成内部对象里的 `H`（旧的 __SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED /
+  // ReactCurrentDispatcher 已在 19 移除）。两代都认，升级 React 时这条断言会先把夹具拦下来。
+  const internals19 = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const internals18 = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED;
+  const slot = internals19 && 'H' in internals19
+    ? { get current() { return internals19.H; }, set current(v) { internals19.H = v; } }
+    : internals18 && internals18.ReactCurrentDispatcher;
+  assert.ok(slot, 'React 内部 dispatcher 槽位缺失（React 19 看 H、React 18 看 ReactCurrentDispatcher；升级 React 需同步本夹具）');
 
   const cells = [];
   const pendingEffects = [];
@@ -254,7 +259,7 @@ const row = (over) => ({
 
 // ---------------------------------------------------------------------------
 
-test('模块契约：host 半边不写文件，client 半边把页注册进 settings.plugins.tab（原语 + 无硬编码色）', () => {
+test('模块契约：host 半边不写文件，client 半边把页注册进 plugins.tab（0.3.0 起 plugin-manager 面板槽；原语 + 无硬编码色）', () => {
   const host = fs.readFileSync(HOST_FILE, 'utf8');
   // 单一写者是本功能的前提：host 侧若出现写文件，就会出现「页面显示开着、文件里写着关」的分叉。
   assert.doesNotMatch(host, /writeFileSync|writeFileAtomic|appendFile/, 'host 半边不得写文件（启停只有 sidecar 一个写者）');
@@ -268,7 +273,7 @@ test('模块契约：host 半边不写文件，client 半边把页注册进 sett
   const { exports, registration } = loadPanel({}, { exposeInternals: true });
   assert.equal(typeof exports.apply, 'function', 'apply 必须是函数');
   assert.ok(Array.isArray(exports.inject) && exports.inject.includes('slots'), 'inject 必须声明 slots');
-  assert.equal(registration.name, 'settings.plugins.tab',
+  assert.equal(registration.name, 'plugins.tab',
     '必须挂进「设置 → 插件」的 tab 槽（内核自己那份只读清单在同槽，位置才对得上用户的直觉）');
   assert.equal(registration.id, 'builtin');
   assert.equal(typeof registration.label, 'function', 'label 必须是函数（locale 变化时要能重取）');

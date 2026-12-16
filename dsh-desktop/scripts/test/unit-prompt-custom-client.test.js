@@ -100,9 +100,14 @@ function evalClient(opts = {}) {
 // ---------------------------------------------------------------------------
 
 function createMounter(Component, props) {
-  const internals = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED;
-  assert.ok(internals && internals.ReactCurrentDispatcher, 'React 18 内部 dispatcher 槽位缺失（升级 React 需同步本夹具）');
-  const slot = internals.ReactCurrentDispatcher;
+  // React 19 把 dispatcher 槽位改成内部对象里的 `H`（旧的 __SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED /
+  // ReactCurrentDispatcher 已在 19 移除）。两代都认，升级 React 时这条断言会先把夹具拦下来。
+  const internals19 = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const internals18 = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED;
+  const slot = internals19 && 'H' in internals19
+    ? { get current() { return internals19.H; }, set current(v) { internals19.H = v; } }
+    : internals18 && internals18.ReactCurrentDispatcher;
+  assert.ok(slot, 'React 内部 dispatcher 槽位缺失（React 19 看 H、React 18 看 ReactCurrentDispatcher；升级 React 需同步本夹具）');
 
   const cells = [];
   const pendingEffects = [];
@@ -880,10 +885,13 @@ test('原语名字交叉核对：client 引入的每个名字都存在于内核�
   const names = m[1].split(',').map((s) => s.trim()).filter(Boolean);
   assert.deepEqual(names, PRIMITIVES_USED, '引入清单变化要显式同步本断言');
 
+  // 0.3.0-rc.2：primitives 的浏览端导出在 lib/client.js（package exports './client'），
+  // 包根 lib/index.js 只剩 Host 的空调度 apply；类型面在 lib/types/client/。
   const primDir = path.join(DSH, 'node_modules', '@deepseek-ai', 'dsh-client-ui-primitives', 'lib');
-  const bundle = fs.readFileSync(path.join(primDir, 'index.js'), 'utf8');
-  const compTypes = fs.readFileSync(path.join(primDir, 'types', 'index.d.ts'), 'utf8');
-  const iconTypes = fs.readFileSync(path.join(primDir, 'types', 'icons', 'index.d.ts'), 'utf8');
+  const bundle = fs.readFileSync(path.join(primDir, 'client.js'), 'utf8');
+  // 0.3.0-rc.2：dsh-client-ui-primitives 的类型面迁到 lib/types/client/（exports[].types 指向它）。
+  const compTypes = fs.readFileSync(path.join(primDir, 'types', 'client', 'index.d.ts'), 'utf8');
+  const iconTypes = fs.readFileSync(path.join(primDir, 'types', 'client', 'icons', 'index.d.ts'), 'utf8');
   const ICONS = ['IconPlusOutlineRegular', 'IconChevronDownOutlineRegular'];
   for (const name of names) {
     assert.ok(bundle.includes(name), '真包产物 index.js 必须含导出 ' + name);

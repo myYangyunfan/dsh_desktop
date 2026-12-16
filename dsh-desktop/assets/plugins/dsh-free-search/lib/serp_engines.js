@@ -18,6 +18,7 @@
 
 import { normalizeUrlForDedupe } from "./url_norm.js";
 import { truncateText, stripLoneSurrogates, sliceByCodePoint } from "./safe_text.js";
+import { proxyFetch } from "./proxy_fetch.js";
 
 export const SERP_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -386,8 +387,9 @@ async function fetchSerpPage(engine, url, { timeoutMs, signal }) {
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
   let response;
+  let html;
   try {
-    response = await fetch(url, {
+    response = await proxyFetch(url, {
       redirect: "follow",
       signal: controller.signal,
       headers: {
@@ -397,6 +399,10 @@ async function fetchSerpPage(engine, url, { timeoutMs, signal }) {
         "cache-control": "no-cache",
       },
     });
+    // 正文要在 timer / onAbort 还有效时读：超时和取消管的是整个请求，
+    // 不只是响应头。放在 finally 之后读的话，服务器发完头再挂起正文就永远
+    // 不会超时，这个引擎永远不 settle。
+    html = await response.text();
   } catch (error) {
     if (signal?.aborted) throw new Error("search aborted");
     const aborted = error?.name === "AbortError";
@@ -409,7 +415,6 @@ async function fetchSerpPage(engine, url, { timeoutMs, signal }) {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
   }
-  const html = await response.text();
   if (!response.ok) {
     if (response.status === 403 || response.status === 429) {
       throw new Error(`${engine.label} is rate-limited (HTTP ${response.status}) (bot-wall)`);
@@ -442,7 +447,7 @@ async function resolveSignedLink(url, timeoutMs, signal) {
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    const response = await fetch(url, {
+    const response = await proxyFetch(url, {
       redirect: "manual",
       signal: controller.signal,
       headers: { "user-agent": SERP_UA, accept: "text/html,*/*" },

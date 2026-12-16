@@ -7,13 +7,13 @@
 
 ## 环境要求
 
-- DeepSeek Harness `0.2.1-rc.5` 及以上；已验证 `0.2.1-rc.5`（Cordis 4.0.5 / Loader 1.0.6）、`0.2.2-rc.3` 与 `0.2.2-rc.5`（两者同为 Cordis 4.1.0 / Loader 1.1.0）。
+- DeepSeek Harness `>=0.2.2-rc.4 <0.4.0`；已验证 `0.2.2-rc.4`（Cordis 4.1.0 / Loader 1.1.0）、`0.2.2-rc.5`（Cordis 4.1.0 / Loader 1.1.0）与 `0.3.0-rc.1`（Cordis 4.2.0 / Loader 1.2.0）。同一个插件版本覆盖三个宿主版本，不需要按宿主选插件线。
 - 已初始化的 `web` profile
 - Node.js 和 pnpm 可由 DSH 的插件命令正常调用
 
-插件把 DSH 宿主 API 声明为 `>=0.2.1-rc.5 <0.3.0` 的 peer，并通过 `engines.dsh` 声明同一准入窗口。当前发布支持从 0.2.1-rc.5 起；旧 loader 只保留历史回归，0.2.2 的新版 ToolSearch executor 与匹配的 Loader/Include 作为独立目标验证。
+插件把 DSH 宿主 API 声明为 `>=0.2.2-rc.4 <0.4.0` 的 peer，并通过 `engines.dsh` 声明同一准入窗口；`@deepseek-ai/cordis` 的 peer 是 `>=4.1.0 <4.3.0`，`@deepseek-ai/cordis-plugin-loader` 是 `>=1.1.0 <1.3.0`。宿主代次在插件初始化时按**公开能力**识别（不是按版本号猜），代次专有模块按所选宿主懒加载；因此同一个包在 0.2.2 与 0.3 上都能起来，用户不需要选。`0.2.1-rc.5` 及更早**不再支持**——那批用户继续用 `1.16.4`。
 
-历史 Loader 回归说明（不代表 0.2.0 是当前发布准入）：
+历史 Loader 回归说明（`0.2.0` / `0.2.1` 是**过去**的窗口，本版起不再支持；下面两条适配仍在代码里，它们是这段历史的事实）：
 
 - **启动错误传播**：1.0.3 在 `Entry.update()` 里对 apply 失败直接 throw，所以 `loader.create()` 自己就 reject；1.0.6 改成只记日志，`create()` 总是 resolve，错误只挂在 fiber 上。插件以 `fiber.await()` 为准，否则"添加一个连不上的服务器"不会回滚 patch。
 - **dispose 时的写盘**：1.0.3 的 unload 处理器有一道 `_disposing` 早退守卫，1.0.6 删掉了它，于是 `fiber.entry.parent.tree.write()` 会真的执行——对 include 子树条目就是 `Include.write()`，会把 base 配置连同**其余 patch 行**一起写回。插件在移除条目前先置 `disabled`（该处理器里唯一还能早退的判据），否则"删一台服务器"会把兄弟服务器的 patch 行烙进 `cordis.yml`。
@@ -22,23 +22,23 @@
 
 ## 安装
 
-推荐用 npm 安装：包里的 `^1.x` 范围让后续 `dsh plugin update` 能自动升级小版本。
+推荐用 npm 安装：包里的 `^2.x` 范围让后续 `dsh plugin update` 能自动升级小版本。
 
 ```sh
-dsh plugin --profile web add dsh-toolbox-ui@^1.14.0
+dsh plugin --profile web add dsh-toolbox-ui@^2.0.2
 ```
 
 也可以固定 GitHub release tag（适合需要锁定某个具体版本时）：
 
 ```sh
 # 固定 release tag
-dsh plugin --profile web add github:Imzl-zl/dsh-toolbox-ui#v1.14.0
+dsh plugin --profile web add github:Imzl-zl/dsh-toolbox-ui#v2.0.2
 
 # 或固定某个 commit
 dsh plugin --profile web add github:Imzl-zl/dsh-toolbox-ui#<commit>
 ```
 
-两种方式的**代码与运行行为完全相同**（包里带预构建的 `lib/`，不需要运行 `prepare`，也不需要配置 `allowBuilds`）；区别只在升级：`^1.x` 范围能被 `dsh plugin update` 自动推进，而 tag/commit 是不可变规格、`update` 只会重新解析同一个规格。
+两种方式的**代码与运行行为完全相同**（包里带预构建的 `lib/`，不需要运行 `prepare`，也不需要配置 `allowBuilds`）；区别只在升级：`^2.x` 范围能被 `dsh plugin update` 自动推进，而 tag/commit 是不可变规格、`update` 只会重新解析同一个规格。
 
 如果之前安装的是本地开发目录或另一种规格，先移除旧依赖：
 
@@ -83,7 +83,7 @@ dsh plugin --profile web update dsh-toolbox-ui
 
 | 安装规格 | `update` 的效果 | 怎么跨版本 |
 |---|---|---|
-| `dsh-toolbox-ui@^1.14.0`（npm，推荐） | 在 `^1.x` 内自动升到最新小版本，不会跨到 2.0.0 | 已是自动；跨大版本显式安装 `@^2` |
+| `dsh-toolbox-ui@^2.0.2`（npm，推荐） | 在 `^2.x` 内自动升到最新小版本 | 已是自动 |
 | `github:...#v1.4.0`（tag） | 重新解析同一个 tag，**不会动** | 换成新 tag 重新 `add`：`... #<新 tag>` |
 | `github:...#<commit>` | 同上，固定在 commit | 用新 commit/tag 重新 `add` |
 | `github:...#main`（分支） | 拉取最新 main | 已是自动；但不推荐生产（无 release 门槛） |
@@ -95,7 +95,7 @@ dsh plugin --profile web update dsh-toolbox-ui
 
 ## 发布流程（维护者）
 
-npm 与 GitHub Releases 必须**同一次发布里都更新**：用户从 npm 升级，而面板的更新提示问的正是 npm 上本包的 latest。两者版本不一致就会出现「提示说有新版、`update` 却拿不到」。这两件事现在由 `.github/workflows/release.yml` 在推 tag 时自动完成，并且会先校验「tag 与 package.json 版本一致」再跑测试。
+npm 与 GitHub Releases 必须**同一次发布里都更新**：用户从 npm 升级，而面板的更新提示问的正是 npm 上本包的 latest。两者版本不一致就会出现「提示说有新版、`update` 却拿不到」。这两件事由 `.github/workflows/release.yml` 在推 tag 时自动完成：发布必须等 tag 所在提交的 CI（包括全部受支持宿主）通过，并核对 tag 与 `package.json` 版本一致。
 
 ### 一次性准备（只需做一次）
 
@@ -120,19 +120,26 @@ npm test
 # 2) 真机过一遍（触发条件见下），**必须在打 tag 之前**
 dsh web    # 打开面板点一遍
 
-# 3) 提交并推 tag（CI 会校验 tag 与 version 一致，不一致就拒绝发布）
-git add -A && git commit -m "..."
-git push origin main
-git tag -a v1.14.0 -m "dsh-toolbox-ui 1.14.0" && git push origin v1.14.0
+# 3) 版本变更先走 PR；main 受保护，不能直接推送
+git switch -c release/vX.Y.Z
+git add -A && git commit -m "chore(release): X.Y.Z"
+git push -u origin release/vX.Y.Z
+gh pr create --base main
+
+# PR 必需检查通过并合并后，在最新 main 上打 tag（CI 会校验 tag 与 version）
+git switch main && git pull --ff-only
+git tag -a vX.Y.Z -m "dsh-toolbox-ui X.Y.Z" && git push origin vX.Y.Z
 ```
 
-推 tag 后 CI 依次做：校验版本 → `pnpm install --frozen-lockfile` → `npm test` → `npm publish`（trusted publishing，无需 token）→ `gh release create`。
+推 tag 后，发布流程先复用 CI 的生成物检查、开发基线测试和宿主兼容矩阵；任何一项失败都不会进入发布。随后校验版本，再执行 `npm publish`（trusted publishing，无需 token）与 `gh release create`。
+
+发布渠道由 tag 版本号决定，判定只有一处：带 `-` 的版本（如 `2.0.0`）发布到 npm 的 `next` 并建 GitHub pre-release；不带 `-` 的正式版才发 `latest`。`latest` 要留给仍停在 0.2.1 及更早宿主上的 `1.16.4` 用户，所以 RC 绝不能覆盖它。
 
 **第 2 步的真机检查什么时候必须做**：客户端那一半是替身测试——组件在 node 里渲染不起来（见[设计与限制](design.md#版本范围怎么定以及它管不到什么)），所以 CI 全绿也证明不了面板能显示。因此**只要本次改动碰了 `lib/client.js`、或推进了 DSH 基线，就必须做**：起 `dsh web`，确认侧栏入口能打开面板、悬浮按钮在位，然后导入 / 预览 / 启停各点一次。
 
 为什么不能交给 CI：这类失败的表现是**面板白屏**，不会让任何用例变红（注册契约是好的，渲染不出来而已）。宿主改 slot 就是这种改动的典型——`0.1.6-alpha.2` 的发布说明里有「客户端 Session 会话支持多实例共存，相关 API 及 slot 有变化」，2026-09-24 推进基线到 `0.1.7-rc.1`、09-28 推进到 `0.1.7-rc.2` 时也属于这一类，所以它固定成检查单而不是靠记得。纯 Host 侧改动（`lib/index.js`、`lib/workspace-*.js` 等）可以跳过这一步。
 
-**Release notes 是必写的**，稿子放 `.github/release-notes/vX.Y.Z.md`（**不要**放 `docs/`，docs 会随包发布到 npm）；有稿子就用它，没有才退回 `--generate-notes`。为什么必写：本仓库全部直接提交到 main、没有 PR，自动生成几乎生成不出内容（v1.3.0 及之前每个 Release 页面都只有一行 compare 链接），而面板的更新提示正是把用户指到那一页。`test/package-contract.test.mjs` 会拦下「bump 了版本却没写稿」，所以在打 tag 之前本地就会红。
+**Release notes 是必写的**，稿子放 `.github/release-notes/vX.Y.Z.md`（**不要**放 `docs/`，docs 会随包发布到 npm）；有稿子就用它，没有才退回 `--generate-notes`。即使版本变更通过 PR 合入，自动生成的说明仍可能很稀疏；而面板的更新提示正是把用户指到该页。`test/package-contract.test.mjs` 会拦下「bump 了版本却没写稿」，所以在打 tag 之前本地就会红。
 
 **应用内的「更新到 vX」提示是另一件事**：它的内容真源是 `lib/whats-new.js`（随包发布，宿主的 `whatsNew` RPC 直接转发它），发布前必须给它写上当前版本那一条——`test/whats-new.test.mjs` 会拦下「bump 了版本却没写更新内容」。只写一条就够，不必和 GitHub Release notes 逐字一致。
 
@@ -142,7 +149,7 @@ git tag -a v1.14.0 -m "dsh-toolbox-ui 1.14.0" && git push origin v1.14.0
 
 ```sh
 npm publish          # 会弹 2FA 挑战；若用 bypass-2FA 的 granular token 则非交互
-gh release create v1.14.0 --title "dsh-toolbox-ui v1.14.0" --notes-file <notes>
+gh release create v2.0.0 --title "dsh-toolbox-ui v2.0.0" --notes-file <notes>
 ```
 
 `npm login` 的会话 token 只有 2 小时，超时需要重新登录；classic token 已被 npm 永久吊销，能非交互发布的只剩勾了 **Bypass 2FA** 的 granular access token——但它正在被 npm 收窄（已不能做账号/包管理类操作，且 2027-01 起将失去直接发布能力），所以长期方案是上面的 trusted publishing。

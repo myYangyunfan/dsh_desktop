@@ -5,6 +5,32 @@ DeepSeek Harness（dsh）的 Windows 桌面客户端：内置独立 Node 运行�
 
 ## [Unreleased]
 
+### chore(kernel)：随包内核换代 0.2.2-rc.5 → 0.3.0-rc.2（2026-12-16）
+
+- 内核全家族换到 0.3.0-rc.2：`kernel-pin.json`、`vendor/dsh-kernel/`、`package-lock.json`、
+  pristine 闭包同步；补丁注册表退役 `plugin-inventory-tab-merge`（0.3.0 已删
+  `dsh-client-ui-settings-plugin-inventory`），补丁净数 60 → 59；`patch-surface` 快照重取为
+  121 文件 / 87 标记家族。
+- 适配 0.3.0 契约变化：插件中心重构为 plugin-manager 面板（`dsh-builtin-manager` 迁
+  `plugins.tab`、prompt-optimizer 改挂 `plugins.bundle.config`）、PTC 迁到
+  `dsh-tool-registry-ptc`（contentHasImage 守卫 + run_code validate 兜底）、`dsh-llm` 移除
+  `assertUsableApiKey` 后 openai-compat 本地自含实现、pi-ai 自愈探针补 `reflect.provide`、
+  会话持久化/loader isolation/React 19 测试夹具随迁；`unit-*` 与 `ta6-*` 全量收敛。
+
+### chore(companion)：内置件同步到支持 0.3.0 的上游版本（2026-12-16）
+
+- dsh-pocket 2.13.2→2.13.3（重放 `:has(textarea, [data-composer-input])`）、dsh-free-search
+  0.9.82→1.3.0（重放 DSH_HOME 缓存 fork）、dsh-plugin-shop 0.9.4→0.9.6、dsh-toolbox-ui
+  1.14.0→2.0.2、dsh-context 0.87.0→0.95.3、ds-harness-remote 0.6.7→0.6.11（内层
+  schemastery 3.20.0-alpha.3）、billion-context 0.1.213→0.1.219（仍默认关闭，gate 保持启用）、
+  dsh-prompt-optimizer vendored 0.6.1→0.7.1（本地 3.0.0→3.1.0）。
+- better-sidebar 维持 0.24.2 本地重建件（0.35.1 为整包骨架重建，按 §4.4 策略排除），仅放宽
+  14 条 peer 到 `^0.2.0-rc.1 || ^0.3.0-rc.1`；dsh-notify 0.4.5 上游无 0.3.0 版，只放宽
+  engines/peer 到 `^0.2.1-rc.2 || ^0.3.0-rc.1`。
+- 台账四处（THIRD_PARTY_NOTICES §4.1、inventory §一/§5.2、README 中英）与回归锁同步；
+  版本升至 1.2.0（package.json / Cargo.toml / tauri.conf.json / Cargo.lock）。
+
+
 ### chore(companion)：dsh-free-search 0.9.80 → 0.9.82（2026-11-23）
 
 上游在两个小时内连发 0.9.81 / 0.9.82（11-22T11:00Z / 11:40Z），晚于 v1.1.1 的通道扫描，故本版补升。

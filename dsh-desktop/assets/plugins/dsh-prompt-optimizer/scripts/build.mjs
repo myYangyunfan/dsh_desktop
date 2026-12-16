@@ -63,6 +63,7 @@ await build({
   format: 'cjs',
   target: 'es2020',
   jsx: 'automatic',
+  define: { __PLUGIN_PACKAGE_NAME__: JSON.stringify(pkgName) },
   external: ['react', 'react-dom', 'react/*', '@deepseek-ai/*'],
   banner: { js: banner },
   footer: { js: footer },

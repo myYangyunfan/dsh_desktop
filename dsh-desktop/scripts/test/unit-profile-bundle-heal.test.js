@@ -203,7 +203,8 @@ test('recoverManifestBundles: 追加缺失登记并补回 dependencies，保留�
 // 0.2.1-rc.1：上游在 bundles 读取前插了 dropRetiredBundles(dir, manifest)（摘掉已退役
 // bundle 名并回写文件），锚点随之换成这一行——守卫必须包住它，否则退役清理会随补丁失活。
 const SYNTHETIC_APP_MANIFEST = '\tnormalizeShippedProfile(name, dir, readProfileManifest(binName, dir));';
-const SYNTHETIC_APP_BUNDLES = '\tconst bundles = dropRetiredBundles(dir, readProfileManifest(binName, dir)).dsh?.profile?.bundles ?? [];';
+// 0.3.0-rc.2：上游在 dropRetiredBundles 里又包了一层 migrateCuaBundle（cua.patch.yml 迁移）。
+const SYNTHETIC_APP_BUNDLES = '\tconst bundles = dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir))).dsh?.profile?.bundles ?? [];';
 const SYNTHETIC_APP_INSERT = 'function composeEntries(layers, warn = () => {}) {';
 
 test('applyAppBootBundleGuard: 合成源命中锚点并替换', () => {
@@ -222,15 +223,15 @@ test('applyAppBootBundleGuard: 合成源命中锚点并替换', () => {
   assert.equal(out.changed, true, '两处严格读取锚点应命中');
   assert.ok(out.src.includes(PROFILE_BUNDLE_GUARD_MARKER), '应写入幂等标记');
   assert.ok(out.src.includes('function loadProfileManifestSafe(binName, name, dir)'), '应注入 manifest 自愈读取');
-  assert.ok(out.src.includes('function loadProfileBundlesSafe(binName, name, dir)'), '应注入 bundles 非数组降级');
+  assert.ok(out.src.includes('function loadProfileBundlesSafe(binName, name, dir, webDirectory)'), '应注入 bundles 非数组降级');
   // 0.2.1 新增锁：安全读取里必须仍包着上游的 dropRetiredBundles（退役清理不能被绕过）。
   assert.ok(
-    out.src.includes('\tconst bundles = dropRetiredBundles(dir, loadProfileManifestSafe(binName, name, dir)).dsh?.profile?.bundles ?? [];'),
-    'loadProfileBundlesSafe 应包住 dropRetiredBundles');
+    out.src.includes('\tconst bundles = dropRetiredBundles(dir, migrateCuaBundle(dir, loadProfileManifestSafe(binName, name, dir), webDirectory)).dsh?.profile?.bundles ?? [];'),
+    'loadProfileBundlesSafe 应包住 dropRetiredBundles + migrateCuaBundle');
   assert.ok(out.src.includes('\tnormalizeShippedProfile(name, dir, loadProfileManifestSafe(binName, name, dir));'),
     'manifest 调用点应替换');
-  assert.ok(out.src.includes('\tconst bundles = loadProfileBundlesSafe(binName, basename(dir), dir);'),
-    'bundles 调用点应替换（宿主作用域无 name 形参，以 basename(dir) 派生）');
+  assert.ok(out.src.includes('\tconst bundles = loadProfileBundlesSafe(binName, basename(dir), dir, () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir));'),
+    'bundles 调用点应替换（宿主作用域无 name 形参，以 basename(dir) 派生；webDirectory 闭包透传）');
   assert.ok(!out.src.includes('= loadProfileBundlesSafe(binName, name,'),
     'bundles 调用点不得引用裸 name（loadProfileDirectory 作用域内未定义，会抛 ReferenceError）');
   assert.ok(!out.src.includes(SYNTHETIC_APP_BUNDLES), '严格 bundles 读取应整体移除');

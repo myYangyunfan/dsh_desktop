@@ -246,7 +246,7 @@ function injectionCounts(src) {
   return {
     deleteRow: src.split('register(`delete`,650').length - 1,
     openDirRow: src.split('register(`openDir`,500').length - 1,
-    openDirIcon: src.split('"workspace.openDir":_deepseek_ai_dsh_client_ui_primitives.IconFolderOpenRegular').length - 1,
+    openDirIcon: src.split('"workspace.openDir":_deepseek_ai_dsh_client_ui_primitives_client.IconFolderOpenRegular').length - 1,
     pinToggle: src.split('id:`workspace.pinToggle`').length - 1,
   };
 }

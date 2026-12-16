@@ -1,13 +1,14 @@
 // fetch_upstream：web_fetch 质量链的云端抓取层（自 research.js 摘取，原生通道版专用）。
-// 依赖面：仅 node:https。fetch_provider.js 从这里拿 callExa / callFirecrawl / callCrawl4ai。
-// 注意：不用全局 fetch(undici) 访问 api.crawl4ai.com——其 Pingora 网关会空 401 拦截 undici 特征。
+// 注意：不用全局 proxyFetch(undici) 访问 api.crawl4ai.com——其 Pingora 网关会空 401 拦截 undici 特征。
 
 import http from "node:http";
 import https from "node:https";
 import { agentForUrl } from "./proxy.js";
+import { PARALLEL_USER_AGENT } from "./engines/shared.js";
+import { mcpContentText, parseMcpResponseText } from "./mcp_adapter.js";
 
 // ---------- 受控替身注入点（测试基建；默认全 null = 生产直连真实服务，行为不变） ----------
-export const CONTROLLED_STUBS = { exa: null, firecrawl: null, crawl4ai: null, deepseekFetch: null };
+export const CONTROLLED_STUBS = { exa: null, firecrawl: null, crawl4ai: null, deepseekFetch: null, parallel: null };
 
 export function htmlToText(html) {
   return String(html)
@@ -33,9 +34,16 @@ export function httpsJson(method, url, { headers = {}, body, timeoutMs = 30000, 
   return jsonRequest(method, url, { headers, body, timeoutMs, signal });
 }
 
+/** Format a Retry-After header for an error message: seconds get an `s`, dates pass through. */
+export function retryAfterHint(value) {
+  const text = String(value ?? "").trim();
+  if (text === "") return "";
+  return ` retry-after: ${/^\d+$/.test(text) ? `${text}s` : text}`;
+}
+
 // 自定义 DeepSeek 兼容网关常在本机（http://127.0.0.1:3000），所以这里按目标协议
 // 选 http/https；代理只在目标不是环回时生效（proxy.js 的规则）。
-export function jsonRequest(method, url, { headers = {}, body, timeoutMs = 30000, signal } = {}) {
+export function jsonRequest(method, url, { headers = {}, body, timeoutMs = 30000, signal, maxBytes = Infinity } = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     // 云端服务同样可能只能经代理到达（企业出网/受限网络）：沿用环境里的代理配置。
@@ -46,20 +54,69 @@ export function jsonRequest(method, url, { headers = {}, body, timeoutMs = 30000
       { hostname: u.hostname, port, path: u.pathname + u.search, method, headers, timeout: timeoutMs, ...(agent ? { agent } : {}) },
       (res) => {
         const chunks = [];
-        res.on("data", (c) => chunks.push(c));
-        res.on("end", () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8"), location: res.headers.location || "" }));
+        let bytes = 0;
+        res.on("error", reject);
+        res.on("data", (c) => {
+          bytes += c.length;
+          if (bytes > maxBytes) return res.destroy(new Error("response too large"));
+          chunks.push(c);
+        });
+        res.on("end", () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8"), location: res.headers.location || "", retryAfter: res.headers["retry-after"] || "" }));
       }
     );
     req.on("timeout", () => req.destroy(new Error(`timeout after ${timeoutMs}ms`)));
     req.on("error", reject);
     if (signal) {
-      const onAbort = () => req.destroy(new Error("aborted"));
+      const onAbort = () => req.destroy(new Error(signal.reason?.name === "TimeoutError" ? "request timed out" : "aborted"));
       if (signal.aborted) onAbort();
-      else signal.addEventListener("abort", onAbort, { once: true });
+      else {
+        signal.addEventListener("abort", onAbort, { once: true });
+        req.once("close", () => signal.removeEventListener("abort", onAbort));
+      }
     }
     if (body) req.write(body);
     req.end();
   });
+}
+
+/** Parallel MCP web_fetch：只取全文。摘要和工具报错都不能当成正文。 */
+export async function fetchViaParallel(url, apiKey, signal) {
+  const deadline = AbortSignal.timeout(20000);
+  const r = await jsonRequest("POST", "https://mcp.parallel.ai/mcp", {
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "User-Agent": PARALLEL_USER_AGENT,
+      ...(apiKey ? { "x-api-key": apiKey } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "web_fetch", arguments: { urls: [url], full_content: true } },
+    }),
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+    // full_content 无字符上限，且可能同时出现在 content 和 structuredContent 里。
+    maxBytes: 8 * 1024 * 1024,
+  });
+  if (r.status !== 200) {
+    const error = new Error(`HTTP ${r.status}${retryAfterHint(r.retryAfter)}`);
+    if (r.status === 429 && r.retryAfter) {
+      error.retryAt = /^\d+$/.test(r.retryAfter) ? Date.now() + Number(r.retryAfter) * 1000 : Date.parse(r.retryAfter);
+    }
+    throw error;
+  }
+  const rpc = parseMcpResponseText(r.text);
+  if (!rpc?.result || rpc.error || rpc.result.isError) throw new Error("web_fetch failed");
+  let data = rpc.result.structuredContent;
+  if (!data) {
+    try { data = JSON.parse(mcpContentText(rpc.result)); }
+    catch { throw new Error("invalid web_fetch response"); }
+  }
+  if (!Array.isArray(data?.results) || data.results.length !== 1 || data.errors?.length) {
+    throw new Error("no full content");
+  }
+  const text = data.results[0]?.full_content;
+  if (typeof text !== "string" || !text.trim()) throw new Error("no full content");
+  return text;
 }
 
 /** firecrawl /v2/scrape：返回 markdown。undici 特征对其无碍，但统一走 httpsJson。 */
@@ -107,7 +164,16 @@ export function deepseekFetchEndpoint(value) {
     throw new Error("DeepSeek fetch URL must be http(s)");
   }
   const path = url.pathname.replace(/\/+$/, "");
-  url.pathname = path === "" ? "/fetch" : path.endsWith("/fetch") ? path : `${path}/fetch`;
+  // #168：官方 Fetch 端点是 /v1/tools/fetch，不是 /fetch。用户只写 host 或只写到
+  // /v1 时（最自然的写法），补成官方路径，否则会打到 /fetch 拿 404，而 404 又会
+  // 混进回退链，看不出是配置问题。只有 api.deepseek.com 这一个 host 走这条规则，
+  // 自建网关的 /v1/fetch 惯例保持不变。
+  const official = url.hostname === "api.deepseek.com";
+  if (official && (path === "" || path === "/v1" || path === "/fetch" || path === "/v1/fetch")) {
+    url.pathname = "/v1/tools/fetch";
+  } else {
+    url.pathname = path === "" ? "/fetch" : path.endsWith("/fetch") ? path : `${path}/fetch`;
+  }
   url.search = "";
   url.hash = "";
   return url.toString().replace(/\/$/, "");
@@ -165,4 +231,5 @@ export async function fetchViaExa(url, apiKey, signal) {
 export const callFirecrawl = (u, k, s) => (CONTROLLED_STUBS.firecrawl ?? fetchViaFirecrawl)(u, k, s);
 export const callCrawl4ai = (u, k, s) => (CONTROLLED_STUBS.crawl4ai ?? fetchViaCrawl4ai)(u, k, s);
 export const callExa = (u, k, s) => (CONTROLLED_STUBS.exa ?? fetchViaExa)(u, k, s);
+export const callParallel = (u, k, s) => (CONTROLLED_STUBS.parallel ?? fetchViaParallel)(u, k, s);
 export const callDeepSeekFetch = (u, k, s, base) => (CONTROLLED_STUBS.deepseekFetch ?? fetchViaDeepSeek)(u, k, s, base);

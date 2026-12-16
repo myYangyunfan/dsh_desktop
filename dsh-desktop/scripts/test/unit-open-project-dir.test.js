@@ -68,7 +68,7 @@ test('补丁脚本：一次应用产出 0.2.2-rc.2 的 contextMenus 数据项形
 
   // ① 图标表：contextMenu.icon 槽尾（原生 workspace.copy）追加 workspace.openDir 键。
   assert.ok(
-    patched.includes('"workspace.openDir":_deepseek_ai_dsh_client_ui_primitives.IconFolderOpenRegular'),
+    patched.includes('"workspace.openDir":_deepseek_ai_dsh_client_ui_primitives_client.IconFolderOpenRegular'),
     '图标表应追加 workspace.openDir 键'
   );
 

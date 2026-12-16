@@ -1,14 +1,11 @@
-// 宿主能力探测：本插件对宿主的每一处依赖都在这里**一次性**问清楚，之后的装配/守卫/搜索
-// 热路径不再探测。探测结果只描述"宿主提供了什么"，不含本插件的任何决定。
+// 宿主能力探测与工具层小工具：把宿主公开能力（代次/形状判定在 host-generation.js）一次性问清，
+// 并收拢重名预检、run_code 传输名与 0.3 步骤模式判据。
 //
-// 为什么要有这一层：本功能的两处关键依赖不在公开类型面上（`tools.modeFor` 与
-// `tools.sdkSchemas` 在 `dsh-tools` 的 `index.d.ts` 里都标着 `private`）。仓里没有 typecheck
-// （`package.json` 只有 `node --test`），所以宿主一旦改名，代价是**运行时**才发现。
-// 探测把"宿主改名"从"装配时炸"降级成"退化成今天的行为 + 一条日志"，与 B3 的
-// "只可能变好，最坏 = 现状"同一条不变量。
-//
-// 缺项一律**不抛错**（那是"少了优化"，不是"装不上"）；只有一条硬依赖留在 runtime 里
-// 硬校验：`ctx.tools.register` / `ctx.tools.guard`——缺了就不是降级运行能表达的。
+// 两代呈现面都只使用公开 API（0.2.2：definitions/resolve/schemas + assembly.tools；
+// 0.3：getAll/注册集合 + ToolStep.declarations）；0.2.1 那套 presentAs/modeFor/sdkSchemas
+// 私有呈现面已不在支持窗口内，本模块不再探测或依赖它。缺项只影响可选优化：重名预检
+// 拿不到 get() 时保留首选名，缺项记一次日志但不抛错；硬依赖只有 runtime 里校验的
+// `ctx.tools.register` / `ctx.tools.guard`。
 
 /**
  * 每个 ctx 上已报过的缺项。用 WeakMap 而不是模块级 Set：同一个进程里可以并存多个宿主
@@ -43,44 +40,9 @@ export function warnOnce(ctx, key, message) {
   return true
 }
 
-/**
- * 探测宿主提供的能力。安装时调用一次，结果存起来。
- *
- * 四处的可见性与"拿不到时怎么办"（依据 DECISIONS §4.2.1 / §11.3）：
- * - `modeFor`（private）→ 每个 agent 的有效呈现模式。缺失用 assembly 形状推断（G1）。
- * - `sdkSchemas`（private）→ 宿主渲染 `tools:sdk` 的**原输入**的快路径。缺失不影响正确性，
- *   只是每次 revision 多付一次逐工具 `get()`（F22 已实测公开路径逐字节相等）。
- * - `sessionProjections`（公开服务，但部署可选）→ 发现集恢复。缺失退回
- *   `discoveredFromMessages`（native 有效、PTC 不恢复）（G2）。
- * - `agents`（公开服务）→ 面板显示真实生效状态（C2，本轮不做）。缺失不告警。
- *
- * @param {object} ctx - 宿主 Context。
- * @returns {{modeFor: boolean, sdkSchemas: boolean, definitions: boolean, projections: boolean, agents: boolean}}
- */
-export function probeHost(ctx) {
-  const tools = ctx?.tools
-  const get = typeof ctx?.get === 'function' ? (name) => ctx.get(name) : () => undefined
-  const projections = get('sessionProjections')
-  const agents = get('agents')
-  const caps = {
-    modeFor: typeof tools?.modeFor === 'function',
-    sdkSchemas: typeof tools?.sdkSchemas === 'function',
-    definitions: typeof tools?.definitions === 'function' && typeof tools?.resolve === 'function',
-    projections: typeof projections?.register === 'function' && typeof projections?.stateOf === 'function',
-    agents: typeof agents?.list === 'function',
-  }
-  if (!caps.modeFor) {
-    warnOnce(ctx, 'modeFor',
-      'ctx.tools.modeFor() 不可用（宿主 private API 可能已改名）：呈现模式改用 assembly 形状推断，判不出时按 native 处理')
-  }
-  if (!caps.projections) {
-    warnOnce(ctx, 'sessionProjections',
-      'ctx.sessionProjections 不可用（该部署未挂 dsh-session-projection）：发现集恢复退回会话派生消息，PTC 会话将无法恢复')
-  }
-  // sdkSchemas 缺失只影响耗时（公开 API 逐工具 get 代替），不进日志：它不是缺项。
-  // agents 缺失只影响下一轮的面板展示（C2），本轮没有消费者。
-  return caps
-}
+// 两代都不再探测 `modeFor`/`sdkSchemas`：0.2.2 的呈现面是 definitions/resolve/schemas 与
+// assembly.tools，0.3 的公开面（`get`/`getAll`/`register`/`guard` + `system-prompt/assemble`）
+// 足够装配本功能。只剩一条硬依赖留在 runtime 里硬校验：`ctx.tools.register` / `ctx.tools.guard`。
 
 /**
  * 注册 `tool_search` 前的重名预检（G4）。
@@ -128,18 +90,16 @@ export function chooseToolName(tools, preferred, candidates = [], options = {}) 
 export const RUN_CODE_TOOL = 'run_code'
 
 /**
- * `modeFor` 缺席时的公开退化判据（G1）。
+ * 0.3 的呈现模式判据：**只看这一步的声明**。
  *
- * 模型看到的工具面有两条投影：函数清单（`assembly.tools`）与 `tools:sdk` 手册。`ptc` 下
- * 清单只剩 `run_code`（`wireSchemas` 的 collapse），`both` 下两个都在——所以形状足以区分
- * 三者，且只用**公开**信息。判不出的"空清单"按 native：那是插件今天的默认前提。
+ * 标准 native root 的步骤声明是可见工具的完整集合；标准 PTC root 的步骤声明只有 `run_code`
+ * （绑定在 SDK 段里，不是声明）。所以"声明里有没有 run_code"就是确定事实，不用猜形状。
+ * `both` 在 0.3 不存在（一个步骤只由它选中的 root 出声明）。
  *
- * @param {{name?: string}[]|undefined} assemblyTools - 组装后的工具清单。
- * @param {Set<string>} managed - 本机制管理的工具名（判定 `both` 用）。
- * @returns {'native'|'ptc'|'both'}
+ * @param {{name?: string}[]|undefined} declarations - `ToolStep.declarations`。
+ * @returns {'native'|'ptc'}
  */
-export function inferMode(assemblyTools, managed) {
-  const list = Array.isArray(assemblyTools) ? assemblyTools : []
-  if (!list.some((tool) => tool?.name === RUN_CODE_TOOL)) return 'native'
-  return list.some((tool) => managed?.has(tool?.name)) ? 'both' : 'ptc'
+export function modeOfStep(declarations) {
+  const list = Array.isArray(declarations) ? declarations : []
+  return list.some((definition) => definition?.name === RUN_CODE_TOOL) ? 'ptc' : 'native'
 }

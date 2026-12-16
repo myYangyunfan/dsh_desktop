@@ -3,8 +3,9 @@
 // 两套状态刻意分开：
 //   - **运行期**状态 `{ tick, version, discovered: Map<name, tick> }` 是按 agent 的
 //     （`WeakMap<agent, state>`，在 runtime 里），带 LRU 时间戳；
-//   - **投影**状态 `{ discovered: string[] }` 是按 session 的、纯 JSON、有界，只用来
-//     "下次恢复时播种"。它不带 lastUsed（首版不持久化，恢复后按发现顺序播种会自愈）。
+//   - **投影**状态 `{ discovered: string[], activeSections: string[] }` 是按 session 的、纯 JSON、
+//     有界，用来"下次恢复时播种"并保存受管动态段的显式撤回真值。它不带 lastUsed
+//     （首版不持久化，恢复后按发现顺序播种会自愈）。
 // 混成一份会带来两个错：投影会跟着 agent 的 LRU 抖动（宿主按引用变化触发下游工作），
 // 而运行期状态会变成"一会话多 agent 共享"。
 
@@ -21,6 +22,13 @@ export const META_PROTOCOL_V2 = 'dsh-tool-search/v2'
 
 /** 投影键。宿主按 key 注册/计数，命名跟宿主一等公民同风格（camelCase）。 */
 export const PROJECTION_KEY = 'toolSearchDiscoveries'
+
+/**
+ * 0.3 PTC 单工具增量段的段名前缀。
+ *
+ * 归零内部依赖的协议层所有：状态折叠只需要判断前缀，不能反向依赖 SDK 渲染层。
+ */
+export const SDK_DISCOVERED_PREFIX = 'tools:sdk:discovered:'
 
 /**
  * 新的运行期发现集状态。
@@ -224,14 +232,88 @@ export function parseDiscoveredMeta(value) {
   return parsed.names
 }
 
+const MANAGED_DYNAMIC_SECTIONS = new Set(['tool-search:catalog', 'tool-search:capabilities'])
+
 /**
- * 从会话派生消息还原发现集（投影缺席时的退路；PTC 下它是空操作，见 F18）。
- * 只认本工具的成功结果：扫 role==='tool' 消息里的 protocol JSON。走**受支持的**
- * `session.deriveMessages()`，而不是已废弃的 `snapshotEvents()`（F20）。
+ * 本插件拥有、需要跨步骤追踪存活状态的动态段。
+ *
+ * `tool-search:guidance` 是注册段而非追加段（不在 sections 元数据里），SDK 基础段由宿主
+ * 自有生命周期管理；只有目录、能力线索与单工具增量段需要显式空文本撤回。
+ * @param {unknown} name
+ * @returns {boolean}
+ */
+export function isManagedDynamicSection(name) {
+  return typeof name === 'string'
+    && (MANAGED_DYNAMIC_SECTIONS.has(name) || name.startsWith(SDK_DISCOVERED_PREFIX))
+}
+
+const compareSectionNames = (left, right) => (left < right ? -1 : left > right ? 1 : 0)
+
+/**
+ * 在投影状态上折叠 `system/message` 的受管动态段集合。
+ *
+ * 无变化（包括非受管段、旧消息无 sections 元数据、过期 seq）返回**原 state 引用**，
+ * 满足宿主按 `Object.is` 判变化的不变量；变化时只更新 `activeSections` 与 seq，
+ * 绝不覆盖 `discovered` / `protocol` 或其它字段。
+ * Note: Active dynamic sections folded from system/message — .agents/notes/implemented/2026-12-15-toolsearch-append-only-sections.md
+ * @param {object} state
+ * @param {object} event
+ * @returns {object}
+ */
+export function foldActiveSections(state, event) {
+  const seq = typeof event?.seq === 'number' ? event.seq : undefined
+  if (seq !== undefined && typeof state?.seq === 'number' && seq <= state.seq) return state
+  const message = event?.data?.message
+  const source = message?.source
+  if (!Array.isArray(source?.sections)) return state
+  const prev = Array.isArray(state?.activeSections) ? state.activeSections : []
+  const working = new Set(source.reset === true ? [] : prev)
+  for (const entry of source.sections) {
+    const name = entry?.name
+    if (!isManagedDynamicSection(name)) continue
+    if (entry.state === 'retired') {
+      working.delete(name)
+      continue
+    }
+    const content = Array.isArray(message?.content) ? message.content[entry.contentIndex] : undefined
+    if (content?.type === 'text' && typeof content.text === 'string' && content.text.trim() !== '') working.add(name)
+    else working.delete(name)
+  }
+  const next = [...working].sort(compareSectionNames)
+  if (sameNames(prev, next)) return state
+  return {
+    ...state,
+    activeSections: next,
+    ...(seq === undefined ? {} : { seq }),
+  }
+}
+
+/** v2 正文不是替换快照。仅接受同时在本回执中成功匹配的新增发现。 */
+function discoveriesFromV2Receipt(value) {
+  if (Object.hasOwn(value, 'discoverySnapshot') || typeof value.query !== 'string' || value.query.trim() === ''
+    || !Array.isArray(value.matches) || !Array.isArray(value.discoveredTools)) return undefined
+  const matched = new Set()
+  for (const match of value.matches) {
+    if (typeof match?.name !== 'string' || match.name.trim() === '') return undefined
+    if (match.found === false) continue
+    if (match.found !== undefined || typeof match.description !== 'string' || !Object.hasOwn(match, 'parameters')) return undefined
+    matched.add(match.name)
+  }
+  const names = new Set(value.discoveredTools)
+  if (names.size !== value.discoveredTools.length || [...names].some((name) => !matched.has(name))) return undefined
+  return names
+}
+
+/**
+ * 投影缺席时，从 native 派生消息尽力恢复有界的近期发现。PTC 嵌套派发不在派生消息中。
+ * v1 正文可累积；v2 正文仅保留本批新增，不含完整快照、淘汰或 touch 记录。
+ * Note: 不把完整恢复种子放进模型正文 — .agents/notes/implemented/2026-11-23-toolsearch-recovery-and-ptc-receipts.md
  * @param {unknown[]} messages - deriveMessages() 的产物。
+ * @param {{max?: number}} [options] - 保留的最近工具数。
  * @returns {Set<string>}
  */
-export function discoveredFromMessages(messages) {
+export function discoveredFromMessages(messages, { max } = {}) {
+  const limit = Number.isSafeInteger(max) && max > 0 ? max : Number.POSITIVE_INFINITY
   const discovered = new Set()
   for (const message of messages ?? []) {
     if (message?.role !== 'tool' || message.isError === true) continue
@@ -239,7 +321,14 @@ export function discoveredFromMessages(messages) {
     if (block?.type !== 'text' || typeof block.text !== 'string') continue
     let value
     try { value = JSON.parse(block.text) } catch { continue }
-    for (const name of parseDiscoveredMeta(value) ?? []) discovered.add(name)
+    const incremental = value?.protocol === META_PROTOCOL_V2
+    const names = incremental ? discoveriesFromV2Receipt(value) : parseDiscoveredMeta(value)
+    for (const name of names ?? []) {
+      // 同名可以被淘汰后再次发现；v2 新增名单给出了本次重新发现的顺序。
+      if (incremental) discovered.delete(name)
+      discovered.add(name)
+      if (discovered.size > limit) discovered.delete(discovered.values().next().value)
+    }
   }
   return discovered
 }
@@ -253,15 +342,17 @@ export function discoveredFromMessages(messages) {
  * - **v2 是替换快照**：`orderedNames: []` 也清空；v1 才 union（旧结果没有"剩余集"事实）；
  * - 单调 seq 决定覆盖顺序；重复/过期事件幂等；协议损坏**不覆盖**现有状态，只报诊断。
  *
- * @param {{discovered: string[], protocol?: string, seq?: number}} state - 上一条投影状态。
- * @param {object} event - 会话事件（`tool/result` 或 `tool/ptc-dispatch`）。
+ * @param {{discovered: string[], activeSections?: string[], protocol?: string, seq?: number}} state - 上一条投影状态。
+ * @param {object} event - 会话事件（`tool/result`、`tool/ptc-dispatch` 或 `system/message`）。
  * @param {{toolName: string, max: number, onDiagnostic?: (event: object) => void}} opts
- * @returns {{discovered: string[], protocol?: string, seq?: number}} 新状态或同一个引用。
+ * @returns {{discovered: string[], activeSections?: string[], protocol?: string, seq?: number}} 新状态或同一个引用。
  */
 export function foldEvent(state, event, opts) {
   const prev = Array.isArray(state?.discovered) ? state.discovered : []
+  const activeSections = Array.isArray(state?.activeSections) ? state.activeSections : []
   const seq = typeof event?.seq === 'number' ? event.seq : undefined
   if (seq !== undefined && typeof state?.seq === 'number' && seq <= state.seq) return state
+  if (event?.type === 'system/message') return foldActiveSections(state, event)
   const value = eventValue(event, opts?.toolName)
   if (value === undefined) return state
   const parsed = parseDiscoverySnapshot(value)
@@ -285,6 +376,7 @@ export function foldEvent(state, event, opts) {
     return {
       protocol: META_PROTOCOL,
       discovered: merged.length > max ? merged.slice(-max) : merged,
+      activeSections,
       ...(seq === undefined ? {} : { seq }),
     }
   }
@@ -298,7 +390,7 @@ export function foldEvent(state, event, opts) {
   }
   const next = names.length > max ? names.slice(-max) : names
   if (state?.protocol === META_PROTOCOL_V2 && sameNames(prev, next)) return state
-  return { protocol: META_PROTOCOL_V2, discovered: next, ...(seq === undefined ? {} : { seq }) }
+  return { protocol: META_PROTOCOL_V2, discovered: next, activeSections, ...(seq === undefined ? {} : { seq }) }
 }
 
 function sameNames(left, right) {
@@ -353,12 +445,13 @@ export function discoveryProjection({ z, toolName, max, onDiagnostic }) {
     stateSchema: z.object({
       protocol: z.string().optional(),
       discovered: z.array(z.string()),
+      activeSections: z.array(z.string()),
       seq: z.number().optional(),
     }),
-    init: () => ({ protocol: META_PROTOCOL_V2, discovered: [] }),
+    init: () => ({ protocol: META_PROTOCOL_V2, discovered: [], activeSections: [] }),
     apply: (state, event) => foldEvent(state, event, { toolName, max, ...(onDiagnostic === undefined ? {} : { onDiagnostic }) }),
-    // 折叠语义变了就递增：v1 的累积列表与 v2 的替换快照不是同一种状态，旧行必须作废
+    // 折叠语义变了就递增：新增 activeSections 后旧行必须作废并从头折叠
     // （宿主按 ver 匹配持久化行，不匹配就丢弃并从头折叠）。
-    stateVersion: 2,
+    stateVersion: 3,
   }
 }

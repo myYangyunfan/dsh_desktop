@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { USER_AGENT, activeAcceptLanguage, LANG_PROFILES, searchLanguage, configLanguage, stripTags, uniqueSources, decodeEntities } from "./engines/shared.js";
+import { proxyFetch } from "./proxy_fetch.js";
 
 //#region platform search (GitHub / V2EX / Bilibili / Reddit / HN / StackOverflow / Wikipedia / npm)
 export const PLATFORMS = {
@@ -25,7 +26,7 @@ export const PLATFORMS = {
 };
 
 export async function searchGithub(query, maxResults, signal) {
-  const response = await fetch(
+  const response = await proxyFetch(
     `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&per_page=${maxResults ?? 5}`,
     {
       headers: { "user-agent": USER_AGENT, accept: "application/vnd.github+json" },
@@ -45,7 +46,7 @@ export async function searchGithub(query, maxResults, signal) {
 }
 
 export async function searchV2ex(query, maxResults, signal) {
-  const response = await fetch("https://www.v2ex.com/api/topics/hot.json", {
+  const response = await proxyFetch("https://www.v2ex.com/api/topics/hot.json", {
     headers: { "user-agent": USER_AGENT },
     ...(signal !== undefined ? { signal } : {}),
   });
@@ -66,7 +67,7 @@ export async function searchV2ex(query, maxResults, signal) {
 }
 
 export async function searchBilibili(query, maxResults, signal) {
-  const response = await fetch(
+  const response = await proxyFetch(
     `https://api.bilibili.com/x/web-interface/search/all/v2?keyword=${encodeURIComponent(query)}`,
     {
       headers: { "user-agent": USER_AGENT, referer: "https://www.bilibili.com" },
@@ -93,7 +94,7 @@ export async function searchBilibili(query, maxResults, signal) {
 }
 
 export async function searchReddit(query, maxResults, signal) {
-  const response = await fetch(
+  const response = await proxyFetch(
     `https://old.reddit.com/search.json?q=${encodeURIComponent(query)}&limit=${maxResults ?? 5}&sort=relevance`,
     {
       headers: {
@@ -119,7 +120,7 @@ export async function searchReddit(query, maxResults, signal) {
 }
 
 export async function searchHackerNews(query, maxResults, signal) {
-  const response = await fetch(
+  const response = await proxyFetch(
     `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&hitsPerPage=${maxResults ?? 5}`,
     {
       headers: { "user-agent": USER_AGENT, accept: "application/json" },
@@ -144,7 +145,7 @@ export async function searchHackerNews(query, maxResults, signal) {
 }
 
 export async function searchStackOverflow(query, maxResults, signal) {
-  const response = await fetch(
+  const response = await proxyFetch(
     `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q=${encodeURIComponent(query)}&site=stackoverflow&pagesize=${maxResults ?? 5}&filter=!nNPvSNVZJS`,
     {
       headers: { "user-agent": USER_AGENT, accept: "application/json" },
@@ -168,7 +169,7 @@ export async function searchStackOverflow(query, maxResults, signal) {
 
 export async function searchWikipedia(query, maxResults, signal, lang) {
   const host = `${searchLanguage(lang)}.wikipedia.org`;
-  const response = await fetch(
+  const response = await proxyFetch(
     `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=${maxResults ?? 5}`,
     {
       headers: { "user-agent": USER_AGENT, accept: "application/json" },
@@ -189,7 +190,7 @@ export async function searchWikipedia(query, maxResults, signal, lang) {
 }
 
 export async function searchNpm(query, maxResults, signal) {
-  const response = await fetch(
+  const response = await proxyFetch(
     `https://registry.npmjs.com/-/v1/search?text=${encodeURIComponent(query)}&size=${maxResults ?? 5}`,
     {
       headers: { "user-agent": USER_AGENT, accept: "application/json" },
@@ -214,7 +215,7 @@ export async function searchNpm(query, maxResults, signal) {
 }
 
 async function searchJuejin(query, maxResults, signal) {
-  const response = await fetch(
+  const response = await proxyFetch(
     `https://api.juejin.cn/search_api/v1/search?query=${encodeURIComponent(query)}&id_type=0&cursor=0&limit=${maxResults ?? 5}`,
     {
       headers: { "user-agent": USER_AGENT, accept: "application/json" },
@@ -240,7 +241,7 @@ async function searchJuejin(query, maxResults, signal) {
 // 豆瓣搜索是 HTML（无公开 JSON API）；结果块 `<div class="result">`，链接是 link2 跳转，需解码 url 参数。
 // 页面改版即失效（返回空数组），与 so360/sogou 同款取舍。
 async function searchDouban(query, maxResults, signal) {
-  const response = await fetch(`https://www.douban.com/search?q=${encodeURIComponent(query)}&cat=1001`, {
+  const response = await proxyFetch(`https://www.douban.com/search?q=${encodeURIComponent(query)}&cat=1001`, {
     headers: {
       "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
       "accept-language": "zh-CN,zh;q=0.9",
@@ -270,7 +271,7 @@ async function searchDouban(query, maxResults, signal) {
 }
 
 async function searchQiita(query, maxResults, signal) {
-  const response = await fetch(
+  const response = await proxyFetch(
     `https://qiita.com/api/v2/items?query=${encodeURIComponent(query)}&per_page=${maxResults ?? 5}`,
     {
       headers: { "user-agent": USER_AGENT, accept: "application/json" },
@@ -470,7 +471,7 @@ async function searchX(query, maxResults, signal) {
     throw new Error(`X search needs the Grok Build CLI (\"${bin}\" not found; install it or set GROK_BIN)`);
   }
   const stdout = await runGrok(bin, xSearchPrompt(query, maxResults), signal);
-  return { sources: xSourcesFromItems(grokItemsFromStdout(stdout), maxResults) };
+  return { sources: xSourcesFromItems(grokItemsFromStdout(stdout), maxResults), truncated: false };
 }
 //#endregion
 
@@ -519,12 +520,13 @@ const VIMEO_SEARCH_URL = "https://vimeo.com/search";
 // 通用 HTML 抓取（视频源用；跟随重定向，桌面 UA）。失败信息通用，不套 DDG 文案。
 async function fetchVideoHtml(url, signal, extraHeaders) {
   let response;
+  let body;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
-    const onAbort = () => controller.abort();
-    signal?.addEventListener("abort", onAbort);
-    response = await fetch(url, {
+    response = await proxyFetch(url, {
       headers: {
         "user-agent": USER_AGENT,
         "accept-language": activeAcceptLanguage,
@@ -534,14 +536,17 @@ async function fetchVideoHtml(url, signal, extraHeaders) {
       signal: controller.signal,
       redirect: "follow",
     });
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
+    // 正文要在超时/取消还有效时读，否则服务器发完头再挂起正文就永远不返回。
+    body = await response.text();
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new Error(`connection error: ${error?.message ?? String(error)}`);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
   if (!response.ok) throw new Error(`HTTP ${response.status} from ${url.split("?")[0]}`);
-  return response.text();
+  return body;
 }
 
 // 递归收集对象图里所有 key === searchKey 的值（YouTube ytInitialData 层级常变）

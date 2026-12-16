@@ -7,14 +7,17 @@ Use **direct P2P connections** to continue using DeepSeek Harness on your work c
 ## Features
 
 - Open Harness workspaces and sessions remotely, send messages, switch models, interrupt tasks, and handle approvals.
-- Connect to configured CodeX, Claude Code, Pi, OpenCode, and other workspaces.
+- **[Cross-device model sharing](https://github.com/liguobao/ds-harness-remote/blob/main/docs/model-sharing.md)** — Use models shared by a remote host over an end-to-end encrypted connection. Your Agent runs locally, and your conversation stays on your device. Share once, use everywhere.
+- Open Codex workspaces via App Server and connect to Cursor, Google Antigravity, Pi, OpenCode, Claude Code, Harness Agent, and other tools via ACP.
 - Browse workspace files, preview content, and use the remote terminal when enabled.
+- Harness loads [Remote Tools](https://github.com/liguobao/ds-harness-remote/blob/main/docs/remote-tools.md) on demand so your Agent can discover hosts, manage sessions, and transfer authorized files.
+- Multiple clients can use the same host at once. Each connection has its own RPC calls and data streams.
 - **Direct P2P connections first**: devices exchange data directly, with no relay server carrying session data once connected; no public IP or inbound port required on the host.
 - **End-to-end encryption throughout**: automatically fall back to TURN or Relay when a direct connection is unavailable. Relay servers cannot decrypt session content.
 
 ## Get started
 
-1. Install and enable the plugin on your work computer, then open **Remote** in the sidebar and sign in.
+1. Install and enable the plugin on your work computer, then open **Remote** in the sidebar and sign in with Zhihu, GitHub, Google, QQ, or another available provider.
 2. Sign in to the same account through Remote on another computer, the [browser client](https://dsh.r2049.cn/app), the [iOS app (beta)](https://github.com/liguobao/ds-harness-remote/issues/20), the [Android app](https://github.com/liguobao/ds-harness-remote/releases/latest), or [DSH Go](https://github.com/ccch1mneyyy/dsh-go).
 3. Select an online host and workspace to continue. Keep your work computer running and connected to the internet.
 

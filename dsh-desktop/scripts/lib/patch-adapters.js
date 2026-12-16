@@ -305,11 +305,14 @@ const MANUAL_SORT_DRAG_START_FIX = 'e.dataTransfer.setData("text/plain", node.id
 // 0.2.2-rc.2 起重锚：client bundle 整体压缩——require 行没有空格、拖拽起点压成
 // `e.dataTransfer.setData(`text/plain`,node.id);drag.start();`（注意是 row.key，不是 node.id）。
 // 压缩产物是单行文件：插入体若用 `//` 注释会吃掉后半份文件，所以这里用块注释并显式补换行。
-const MANUAL_SORT_DRAG_REQUIRE_ANCHOR_MIN = 'let _deepseek_ai_dsh_client_ui_primitives=require("@deepseek-ai/dsh-client-ui-primitives");';
+// 0.3.0-rc.2 再重锚：primitives 进口改成 `/client` 子路径并单独 require react；
+// 会话行拖拽起点被包进 `if(reorderDraggable){…}`，且主 MIME 改用 SESSION_DRAG_TYPE
+// （只有 reorder 开启时才写 text/plain）。锚点按压缩字节逐字录，插入体仍是块注释 + 换行。
+const MANUAL_SORT_DRAG_REQUIRE_ANCHOR_MIN = 'let react=require("react");';
 const MANUAL_SORT_DRAG_REQUIRE_INSERT_MIN = MANUAL_SORT_DRAG_REQUIRE_ANCHOR_MIN + '\nlet react_dom=require("react-dom"); /* ' + MANUAL_SORT_DRAG_MARKER + ' */\n';
 
-const MANUAL_SORT_DRAG_START_ANCHOR_MIN = 'e.dataTransfer.setData(`text/plain`,node.id);drag.start();';
-const MANUAL_SORT_DRAG_START_FIX_MIN = 'e.dataTransfer.setData(`text/plain`,node.id);react_dom.flushSync(()=>{drag.start()});';
+const MANUAL_SORT_DRAG_START_ANCHOR_MIN = 'if(reorderDraggable){e.dataTransfer.setData(`text/plain`,node.id);drag.start()}';
+const MANUAL_SORT_DRAG_START_FIX_MIN = 'if(reorderDraggable){e.dataTransfer.setData(`text/plain`,node.id);react_dom.flushSync(()=>{drag.start()})}';
 
 function transformManualSortFix(src, file) {
   if (src.includes(MANUAL_SORT_DRAG_MARKER)) return { status: 'already' };
@@ -1268,6 +1271,13 @@ function toolsImageResultReplacement(indent) {
 }
 
 /** contentHasImage / result.content.some 非数组守卫（多靶：dsh-llm + dsh-tools，按锚点分派）。 */
+// 0.3.0-rc.2：PTC 包迁到 dsh-tool-registry-ptc（lib/index.js:754），落点形态为 settle(...) 参数。
+const PTC_SETTLE_IMAGE_SCAN_RE = /^(\t*)settle\(result, parked\.result\.content\.some\(\(block\) => block\.type === "image"\) && images\.length === 0, programValue\);$/gm;
+function ptcSettleImageScanReplacement(indent) {
+  return indent + '// ' + CONTENT_HAS_IMAGE_GUARD_MARKER + ' (dsh-tools: a tool-result block may carry non-array content; guard the image scan instead of crashing the turn)\n'
+    + indent + 'settle(result, Array.isArray(parked.result.content) && parked.result.content.some((block) => block.type === "image") && images.length === 0, programValue);';
+}
+
 function transformContentHasImageGuard(src, file) {
   if (src.includes(CONTENT_HAS_IMAGE_GUARD_MARKER)) return { status: 'already' };
   // dsh-llm 家族：contentHasImage 递归遍历函数头守卫。
@@ -1295,6 +1305,18 @@ function transformContentHasImageGuard(src, file) {
       return { status: 'anchor-missing', detail: 'dsh-tools result.content.some 锚点非唯一，跳过 ' + file };
     }
     return { status: 'changed', src: src.replace(TOOLS_IMAGE_RESULT_OLD, TOOLS_IMAGE_RESULT_NEW) };
+  }
+  // 0.3.0-rc.2：PTC 执行器包迁到 dsh-tool-registry-ptc，图片扫描落点改成 settle(...) 参数里的
+  // `parked.result.content.some((block) => block.type === "image")`；缩进无关匹配，守卫语义同前。
+  PTC_SETTLE_IMAGE_SCAN_RE.lastIndex = 0;
+  if (PTC_SETTLE_IMAGE_SCAN_RE.test(src)) {
+    PTC_SETTLE_IMAGE_SCAN_RE.lastIndex = 0;
+    let hits = 0;
+    const out = src.replace(PTC_SETTLE_IMAGE_SCAN_RE, (_m, indent) => { hits++; return ptcSettleImageScanReplacement(indent); });
+    if (hits !== 1) {
+      return { status: 'anchor-missing', detail: 'dsh-tool-registry-ptc parked.result.content.some 锚点非唯一（' + hits + ' 处），跳过 ' + file };
+    }
+    return { status: 'changed', src: out };
   }
   return { status: 'anchor-missing', detail: '未找到 contentHasImage / result.content.some 锚点（版本可能已变更），跳过 ' + file };
 }
@@ -2291,9 +2313,9 @@ function transformClaudeLocalBinFallback(src, file) {
 // （单 marker 幂等、锚点失配自动退役语义不变）。顺带把 node:path 命名导入扩 delimiter。
 // ---------------------------------------------------------------------------
 const SKILL_DIRS_COMPAT_MARKER = 'dsh-desktop compat: skill-dirs-compat';
-// 锚点 0：node:path 命名导入行（delimiter 并入，按字母序插在最前）。
-const SKILL_DIRS_IMPORT_ANCHOR = 'import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";';
-const SKILL_DIRS_IMPORT_NEW = 'import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";';
+// 0.3.0-rc.2：node:path 命名导入新增 posix / win32（同一行），delimiter 仍按字母序插最前。
+const SKILL_DIRS_IMPORT_ANCHOR = 'import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";';
+const SKILL_DIRS_IMPORT_NEW = 'import { delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";';
 // 锚点 1：构造器 customSkillDirs 装配行（DSH_SKILL_DIRS 并入，紧随其后）。
 const SKILL_DIRS_CUSTOM_ANCHOR = '\t\tthis.customSkillDirs = (config.customSkillDirs ?? []).map((root) => resolve(root));';
 const SKILL_DIRS_CUSTOM_NEW = [

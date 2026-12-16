@@ -33,7 +33,7 @@ var __injectCss = function(text) {
   return () => tag.remove();
 };
 const React2 = React;
-const { useState, useEffect, useCallback, useMemo, useRef } = React2;
+const { useState, useEffect, useLayoutEffect, useSyncExternalStore, useCallback, useMemo, useRef } = React2;
 
 /* 主题令牌别名层。DSH 的 ui-theme 拥有全部颜色、几何与字体：插件只消费语义令牌，
    不写死色值、不写局部圆角数值（docs/web-styling.md：「Use --dsw-alias-* semantic
@@ -92,6 +92,22 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 .dsh-mcp-btn.ghost{border-color:transparent;background:transparent}
 .dsh-mcp-btn.ghost:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:transparent}
 .dsh-mcp-btn.sel{background:var(--dsw-alias-interactive-bg-hover-accent);border-color:var(--mcp-accent);color:var(--dsw-alias-label-primary)}
+/* 键盘焦点统一一条：按钮族、分段控件、开关、入口行都要有可见轮廓（WCAG 2.4.7）。
+   逐个原语各写一份的写法已经漏了十几处——补齐的唯一办法是集中列一遍；
+   2px + offset 2px 是"能看见但不糊住描边"的那一档（与详情页 tab 的 2px 一致）。 */
+.dsh-mcp-btn:focus-visible,
+.dsh-mcp-toggle:focus-visible,
+.dsh-mcp-eye:focus-visible,
+.dsh-mcp-foot-btn:focus-visible,
+.dsh-mcp-defer-all:focus-visible,
+.dsh-mcp-ctx-back:focus-visible,
+.dsh-mcp-ctx-allrow:focus-visible,
+.dsh-mcp-ctx-viewswitch button:focus-visible,
+.dsh-mcp-ctx-filter button:focus-visible,
+.dsh-mcp-tool-filter button:focus-visible,
+.dsh-mcp-tool-section-toggle:focus-visible,
+.dsh-mcp-tool-group-toggle:focus-visible,
+.dsh-mcp-source-tabs button:focus-visible{outline:2px solid var(--mcp-accent);outline-offset:2px}
 
 /* 分段控件：浅槽 + 选中项填实。能力层与模式层共用同一个控件、同一套尺寸——
    「切换管哪个能力」和「切换看到哪一面」是同一类决定，长得一样才不用重新学。
@@ -171,6 +187,10 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 .dsh-mcp-item-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .dsh-mcp-item-name-row{display:flex;align-items:center;gap:7px;min-width:0}
 .dsh-mcp-item-name{font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.1px}
+button.dsh-mcp-item-name{align-self:flex-start;max-width:100%;padding:0;border:0;background:transparent;color:inherit;font-family:inherit;line-height:inherit;text-align:start;cursor:pointer}
+button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-local-import:focus-within{outline:2px solid var(--mcp-accent);outline-offset:1px}
+.dsh-skills-local-import{position:relative}
+.dsh-skills-local-import>input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 /* 状态文本是这一行里唯一会变长的东西：让它自己省略，别去挤芯片。 */
 .dsh-mcp-item-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-mcp-item-sub{font-size:10.5px;color:var(--mcp-mut);display:flex;gap:6px;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;flex-wrap:wrap;row-gap:4px}
@@ -253,7 +273,10 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 .dsh-mcp-tool-name{font-family:var(--mcp-mono);font-size:11.5px;color:var(--dsw-alias-brand-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46%}
 .dsh-mcp-tool-desc{font-size:11.5px;color:var(--mcp-mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-mcp-empty-list{display:flex;align-items:center;justify-content:center;min-height:120px;padding:24px 16px;text-align:center;color:var(--mcp-mut);font-size:11.5px;line-height:1.65}
-.dsh-mcp-overlay{position:fixed;inset:0;background:var(--dsw-alias-bg-overlay);display:flex;align-items:center;justify-content:center;z-index:200;padding:12px;animation:mcpFade .15s ease-out}
+/* 遮罩与 DSH 原生弹窗对齐用 --dsw-alias-bg-mask-1（浅色 / 深色主题各自定义透明度），
+   --dsw-alias-bg-overlay 在 DSH 里是无透明度的实色，直接拿来铺满全屏会变成不透明蒙版。
+   这里只换遮罩背景，面板/对话框本身仍用各自的 --mcp-bg-*，不受影响。 */
+.dsh-mcp-overlay{position:fixed;inset:0;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:center;justify-content:center;z-index:200;padding:12px;animation:mcpFade .15s ease-out}
 .dsh-mcp-whatsnew{box-sizing:border-box;width:min(460px,92vw);background:var(--mcp-bg-2);border:0;border-radius:var(--mcp-r-panel);padding:20px;box-shadow:var(--dsw-elevation-prominent);animation:mcpPop .2s cubic-bezier(.2,0,0,1)}
 .dsh-mcp-whatsnew-head{display:flex;flex-direction:column;gap:2px;margin-bottom:12px}
 .dsh-mcp-whatsnew-head b{font-size:15px;font-weight:650}
@@ -305,11 +328,14 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 .dsh-mcp-tool-params-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 /* 体检是一段要读的文字，不跟控件挤一格：单独占一行，用一条细分隔线跟控件区开。 */
 .dsh-mcp-tool-facts{margin-top:14px;padding-top:10px;border-top:.5px solid var(--mcp-line);display:grid;gap:3px}
-.dsh-mcp-tool-param{display:flex;flex-direction:column;gap:6px;min-width:0}
-.dsh-mcp-tool-param-label{display:flex;align-items:center;gap:5px;color:var(--dsw-alias-label-primary);font-size:11.5px;font-weight:600;line-height:1.35}
-.dsh-mcp-tool-param-inline{display:flex;align-items:center;gap:8px}
+/* 参数一格：**标签与输入同一行**（原先是标签一行、输入一行，三个参数就是 6 行高）。
+   搜索设置是这页的核心配置、必须常驻可见（不折叠），所以省高度的办法只能是排得更紧，
+   而不是把它藏起来。 */
+.dsh-mcp-tool-param{display:flex;flex-direction:row;align-items:center;gap:8px;min-width:0}
+.dsh-mcp-tool-param-label{display:flex;align-items:center;gap:5px;flex:1 1 0;min-width:0;white-space:normal;color:var(--dsw-alias-label-primary);font-size:11.5px;font-weight:600;line-height:1.35}
+.dsh-mcp-tool-param-inline{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}
 .dsh-mcp-tool-param-inline input{flex:1;min-width:0}
-.dsh-mcp-tool-param input[type='number']{width:100%;box-sizing:border-box;padding:0 10px;height:32px;border:0.5px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1.35;outline:none}
+.dsh-mcp-tool-param input[type='number']{flex:1 1 auto;width:auto;min-width:72px;box-sizing:border-box;padding:0 10px;height:32px;border:0.5px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1.35;outline:none}
 .dsh-mcp-tool-param input[type='number']:focus{border-color:var(--mcp-accent);box-shadow:0 0 0 2px var(--dsw-alias-interactive-bg-hover-accent)}
 .dsh-mcp-tool-param input:disabled{opacity:.55;cursor:not-allowed}
 .dsh-mcp-tool-param-saved{margin:8px 0 0;color:var(--mcp-ok);font-size:11px;line-height:1.4}
@@ -425,8 +451,11 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
   .dsh-mcp-tool-info{flex-basis:100%}
   .dsh-mcp-tool-stat-value{font-size:12px}
   .dsh-mcp-tool-params-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  /* Long locale labels (notably Russian) get their own row before the input on phone widths. */
+  .dsh-mcp-tool-param{flex-direction:column;align-items:stretch}
+  .dsh-mcp-tool-param-label{flex:1 1 auto;width:100%;font-size:10.5px}
+  .dsh-mcp-tool-param input[type='number']{width:100%;min-width:0}
   .dsh-mcp-tool-param:last-child{grid-column:1 / -1}
-  .dsh-mcp-tool-param-label{font-size:10.5px}
   .dsh-mcp-tool-toolbar{align-items:stretch;flex-direction:column}
   .dsh-mcp-tool-toolbar .dsh-mcp-search{width:100%}
   .dsh-mcp-tool-filter{width:100%;justify-content:space-between}
@@ -491,7 +520,7 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 .dsh-mcp-fab:hover{transform:translateY(-2px);background:var(--dsw-alias-button-primary-hover);box-shadow:var(--dsw-elevation-prominent)}
 .dsh-mcp-fab:active{transform:translateY(0)}
 .dsh-mcp-fab svg{width:20px;height:20px}
-.dsh-mcp-panel-overlay{position:fixed;inset:0;background:var(--dsw-alias-bg-overlay);display:flex;align-items:center;justify-content:center;z-index:180;padding:26px;pointer-events:auto;animation:mcpFade .14s ease-out}
+.dsh-mcp-panel-overlay{position:fixed;inset:0;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:center;justify-content:center;z-index:180;padding:26px;pointer-events:auto;animation:mcpFade .14s ease-out}
 .dsh-mcp-panel{box-sizing:border-box;width:min(1180px,95vw);height:min(920px,90vh);background:var(--mcp-bg-1);border:0;border-radius:var(--mcp-r-panel);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column;overflow:hidden;animation:mcpPop .2s cubic-bezier(.2,0,0,1)}
 .dsh-mcp-panel:focus{outline:none}
 .dsh-mcp-modal:focus{outline:none}
@@ -502,8 +531,12 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 /* 「全部延迟」主按钮：放在过滤器行右侧（原本大片空白），必须是列表第一屏就可见的——
    曾经它在底栏，服务器一多就滚出视野，用户根本找不到这个功能。 */
 .dsh-mcp-filters>.dsh-mcp-defer-all{grid-column:1 / -1;justify-self:end}
-.dsh-mcp-defer-all{display:inline-flex;align-items:center;gap:5px;padding:0 11px;height:32px;border-radius:var(--mcp-r-sm);border:1px solid var(--mcp-accent);background:var(--mcp-accent);color:var(--dsw-alias-label-primary-inverted);font:inherit;font-size:11.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:filter .1s,opacity .1s}
-.dsh-mcp-defer-all:hover:not(:disabled){filter:brightness(1.12)}
+/* 「全部延迟」：**强调描边**而不是实心填色。
+   它原来是实心品牌色，与顶栏「新增 MCP」、详情页「启用/停用」抢同一个主视觉权重——
+   一屏里三个实心主按钮，读者反而不知道哪个是这一步该做的。操作没变，只是不再抢焦点；
+   悬停时才填一层浅品牌底，点击反馈仍然明确。 */
+.dsh-mcp-defer-all{display:inline-flex;align-items:center;gap:5px;padding:0 11px;height:32px;border-radius:var(--mcp-r-sm);border:1px solid var(--mcp-accent);background:transparent;color:var(--mcp-accent);font:inherit;font-size:11.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .12s,opacity .1s}
+.dsh-mcp-defer-all:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-accent)}
 .dsh-mcp-defer-all:disabled{opacity:.45;cursor:not-allowed}
 .dsh-mcp-defer-all svg{width:12px;height:12px;flex:none}
 .dsh-mcp-filters select{width:100%;box-sizing:border-box;padding:0 24px 0 8px;height:32px;border-radius:var(--mcp-r-sm);border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:11.5px;outline:none;transition:border-color .1s;appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--mcp-mut) 50%),linear-gradient(135deg,var(--mcp-mut) 50%,transparent 50%);background-position:calc(100% - 13px) 50%,calc(100% - 9px) 50%;background-size:4px 4px,4px 4px;background-repeat:no-repeat}
@@ -680,17 +713,38 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 @media (prefers-reduced-motion:reduce){.dsh-mcp-panel,.dsh-mcp-whatsnew,.dsh-mcp-modal,.dsh-mcp-toast,.dsh-mcp-fab{animation:none}.dsh-mcp-wrap *,.dsh-mcp-panel-overlay *,.dsh-mcp-overlay *,.dsh-mcp-fab,.dsh-mcp-toggle::after{transition:none}}
 /* ── 上下文观测面 ───────────────────────────────────────────────────────────
    这一面是**读图表**，不是读表格。元素多，所以按三个问题分层排：
-     总量（多大 / 还剩多少）→ 构成（被谁占着）→ 工具 → 明细 → 轮次 → 搜索记录。
-   每层一张卡，卡片之间用留白与发丝线分隔，滚动时不会"跳回去找上下文"。
-
-   视觉基调是**通透**：卡片用极浅的层色 + 1px 边 + 大圆角，块图用低饱和分类色叠在层色上
-   （color-mix 而不是实色），所以深浅主题下都不会出现"亮块刺眼 / 暗块看不见"。
-   分类色只用一套（系统=信息蓝、工具=品牌色、工具结果=警告橙、附件=紫、会话=成功绿）。 */
-.dsh-mcp-ctx{display:flex;flex:1;flex-direction:column;gap:14px;min-height:0;overflow-y:auto;overflow-x:hidden;padding-right:2px}
+     ① 有多大 / 还剩多少 / 值不值（hero：总量 + 缓存 + 工具三条 KPI）
+     ② 被谁占着、具体是谁（duo：左图右表，同一件事的两种视图，图例互相联动）
+     ③ 过程与趋势（insights：每轮规模 + 搜索记录）
+   每层一张卡，层级靠**留白与字号**区分，不靠多层边框——卡片套卡片会让整页发闷。
+   滚动由容器负责，子块不许收缩。 */
+.dsh-mcp-ctx{display:flex;flex:1;flex-direction:column;gap:12px;min-height:0;overflow-y:auto;overflow-x:hidden;padding-right:2px}
 /* ⚠️ 每个直接子块都必须 flex:none。整面是纵向 flex + overflow-y:auto，子块默认 flex:0 1 auto
    会因为"装不下"被压扁到 0 高，而内容仍然溢出可见——真机上看到的正是**几段文字叠在一起**。
    滚动由容器负责，子块不许收缩。 */
 .dsh-mcp-ctx>*{flex:none}
+
+/* ── ① 顶部信息条：会话（左）+ 模型/轮次/新鲜度（右）───────────────────
+   原来这两件事分在页面首尾（会话条在上、脚注在下），读一组数字要在屏幕上跳一次。
+   合并成一行之后，"这组数字是谁的、什么时候的"在同一个视线里。 */
+.dsh-mcp-ctx-top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;flex-wrap:wrap}
+.dsh-mcp-ctx-top-left{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
+.dsh-mcp-ctx-top-meta{display:inline-flex;align-items:center;gap:10px;min-width:0;flex:none;flex-wrap:wrap;justify-content:flex-end}
+
+/* ── ② hero：总量 / 缓存 / 工具 三列并排 ──────────────────────────────────
+   三列而不是竖排：这三条回答的是同一层的三个问题（多大、贵不贵、工具占多少），
+   并排之后一屏就能比出"该关注哪个"，不用滚。 */
+.dsh-mcp-ctx-hero{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:10px;align-items:start;min-width:0}
+.dsh-mcp-ctx-overview{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:10px;min-width:0}
+/* ── ③ duo：左图右表，图例联动 ────────────────────────────────────────────
+   图与表是同一件事的两种视图（"谁占着"×"具体是谁"），并排才读得通；
+   之前中间插了一张工具卡，等于把一句话拆成两半。 */
+.dsh-mcp-ctx-duo{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:10px;align-items:start;min-width:0}
+.dsh-mcp-ctx-insights{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:start;min-width:0}
+/* 网格/弹性子项要能收缩：不写 min-width:0 时，长工具名会把两栏里的那一栏撑破。
+   这两个修饰类除了这一条没有别的职责，所以是"结构补丁"，不是装饰。 */
+.dsh-mcp-ctx-composition,.dsh-mcp-ctx-trend,.dsh-mcp-ctx-ranking{min-width:0}
+
 .dsh-mcp-ctx-empty{display:flex;align-items:center;justify-content:center;min-height:88px;padding:14px;border:.5px dashed var(--mcp-line);border-radius:var(--mcp-r-lg);color:var(--mcp-mut);font-size:11.5px}
 .dsh-mcp-ctx-blank{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;width:100%;max-width:540px;margin:auto;padding:36px 28px;border:.5px dashed var(--mcp-line);border-radius:var(--mcp-r-lg);background:color-mix(in srgb,var(--mcp-bg-2) 55%,transparent);text-align:center}
 .dsh-mcp-ctx-blank-title{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:600;line-height:1.5}
@@ -698,8 +752,8 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 /* 多会话总览：一行一个会话，用量条放在中间，谁快满了/谁在生成一眼可见。 */
 .dsh-mcp-ctx-all-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;min-width:0}
 .dsh-mcp-ctx-all-title{color:var(--dsw-alias-label-primary);font-size:12.5px;font-weight:650;line-height:1.4}
-.dsh-mcp-ctx-all{display:flex;flex-direction:column;gap:8px;min-width:0}
-.dsh-mcp-ctx-allrow{display:flex;flex-direction:column;gap:7px;min-width:0;padding:12px 14px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:linear-gradient(180deg,var(--mcp-bg-2),var(--mcp-bg-1));color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .12s,background .12s}
+.dsh-mcp-ctx-all{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:8px;min-width:0}
+.dsh-mcp-ctx-allrow{display:flex;flex-direction:column;gap:7px;min-width:0;padding:12px 14px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:var(--mcp-bg-1);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .12s,background .12s}
 .dsh-mcp-ctx-allrow:hover{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}
 .dsh-mcp-ctx-allrow.running{border-color:color-mix(in srgb,var(--mcp-ok) 42%,var(--mcp-line))}
 .dsh-mcp-ctx-allrow-top{display:flex;align-items:center;gap:8px;min-width:0}
@@ -718,10 +772,11 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 
 /* ── 顶部两张卡：总量与缓存 ── */
 .dsh-mcp-ctx-overview{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:10px}
-.dsh-mcp-ctx-card{display:flex;flex-direction:column;gap:5px;min-width:0;padding:13px 15px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:linear-gradient(180deg,var(--mcp-bg-2),var(--mcp-bg-1))}
-.dsh-mcp-ctx-card-label{display:flex;align-items:center;gap:8px;color:var(--mcp-mut);font-size:11px;line-height:1.4}
-.dsh-mcp-ctx-card-value{display:flex;align-items:baseline;gap:5px;color:var(--dsw-alias-label-primary);font-size:27px;font-weight:640;line-height:1.12;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
-.dsh-mcp-ctx-card-value.sm{font-size:21px}
+.dsh-mcp-ctx-card{display:flex;flex-direction:column;gap:5px;min-width:0;padding:13px 15px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:var(--mcp-bg-1)}
+.dsh-mcp-ctx-card-label{display:flex;align-items:center;gap:8px;color:var(--mcp-mut);font-size:11.5px;line-height:1.4}
+.dsh-mcp-ctx-card-value{display:flex;align-items:baseline;gap:5px;color:var(--dsw-alias-label-primary);font-size:28px;font-weight:640;line-height:1.1;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
+/* 次要大数（缓存命中率）比主数小一档：它回答"贵不贵"，不是"还剩多少"。 */
+.dsh-mcp-ctx-card-value.sm{font-size:19px}
 .dsh-mcp-ctx-card-value b{font-weight:680}
 .dsh-mcp-ctx-card-sep{color:var(--mcp-mut);font-weight:400}
 .dsh-mcp-ctx-card-cap{color:var(--dsw-alias-label-secondary);font-weight:560}
@@ -773,10 +828,14 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 .dsh-mcp-ctx-grid-cell.kind-conversation{background:var(--mcp-ok)}
 .dsh-mcp-ctx-grid-cell.kind-free{background:var(--mcp-bg-3);opacity:.5}
 
-/* ── 图例 ── */
-.dsh-mcp-ctx-legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-width:0}
-.dsh-mcp-ctx-legend-item{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--mcp-mut);font-size:10.5px;line-height:1.5}
-.dsh-mcp-ctx-legend-item.free{opacity:.8}
+/* ── 图例 ──
+   两列网格而不是单行流式：一台服务器上通常 3–5 类，单行流式在 540px 的左栏里正好挤出
+   「3 项 + 剩余空间单独一行」的孤儿行，看起来像没排完。两列是**确定的**排布：
+   分类按固定顺序填，剩余空间永远在最后一格（右下）。
+   它同时是「图 → 表」的入口：每一项都可点（见 .pick）。 */
+.dsh-mcp-ctx-legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;min-width:0}
+.dsh-mcp-ctx-legend-item{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--mcp-mut);font-size:11px;line-height:1.5}
+.dsh-mcp-ctx-legend-item.free{opacity:.85}
 .dsh-mcp-ctx-dot{width:8px;height:8px;flex:none;border-radius:2px;background:var(--mcp-mut)}
 .dsh-mcp-ctx-dot.kind-system{background:var(--mcp-kind-system)}
 .dsh-mcp-ctx-dot.kind-tools{background:var(--mcp-info)}
@@ -791,12 +850,12 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 .dsh-mcp-ctx-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .dsh-mcp-ctx-stat{display:flex;flex-direction:column;gap:2px;min-width:0;padding:8px 10px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-2)}
 .dsh-mcp-ctx-stat-value{color:var(--dsw-alias-label-primary);font-size:16px;font-weight:660;line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.dsh-mcp-ctx-stat-label{color:var(--mcp-mut);font-size:10px;line-height:1.4}
-.dsh-mcp-ctx-stat-note{color:var(--mcp-mut);font-size:9.5px;line-height:1.4;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-mcp-ctx-stat-label{color:var(--mcp-mut);font-size:11px;line-height:1.4}
+.dsh-mcp-ctx-stat-note{color:var(--mcp-mut);font-size:10.5px;line-height:1.4;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* 目录状态一行（原「目录体检」）：一行说完"哪些工具按需、目录多大、有没有被截"。 */
 .dsh-mcp-ctx-catalog{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0;padding-top:8px;border-top:.5px solid var(--mcp-line)}
-.dsh-mcp-ctx-catalog-label{flex:none;color:var(--mcp-mut);font-size:10px;font-weight:600;line-height:1.5}
+.dsh-mcp-ctx-catalog-label{flex:none;color:var(--mcp-mut);font-size:10.5px;font-weight:600;line-height:1.5}
 .dsh-mcp-ctx-catalog-text{min-width:0;color:var(--dsw-alias-label-secondary);font-size:10.5px;line-height:1.5;overflow-wrap:anywhere}
 .dsh-mcp-ctx-catalog.warn .dsh-mcp-ctx-catalog-text{color:var(--mcp-warn)}
 .dsh-mcp-ctx-catalog-hint{flex-basis:100%;color:var(--mcp-mut);font-size:10px;line-height:1.5}
@@ -814,7 +873,7 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 /* ⚠️ 副标题必须**限宽 + 省略**：系统提示词那一条的副标题是提示词首行（最长 96 字），不给上限
    它会把 flex:none 撑到几百像素，把同一行里的标签挤成 0 宽、把大小推出卡片外——真机预览里
    首行只剩一句英文、标签「系统提示词」整条消失。 */
-.dsh-mcp-ctx-row-sub{flex:0 1 auto;min-width:0;max-width:42%;overflow:hidden;text-overflow:ellipsis;color:var(--mcp-mut);font-size:10px;line-height:1.45;white-space:nowrap}
+.dsh-mcp-ctx-row-sub{flex:0 1 auto;min-width:0;max-width:42%;overflow:hidden;text-overflow:ellipsis;color:var(--mcp-mut);font-size:10.5px;line-height:1.45;white-space:nowrap}
 /* 「其余 N 项」：明细被截断时的那一行。它是**说明这一行不是条目**，所以不画条、不上色。 */
 .dsh-mcp-ctx-more{padding:4px 3px;color:var(--mcp-mut);font-size:10px;line-height:1.45}
 .dsh-mcp-ctx-row-bar{flex:1 1 auto;min-width:40px;height:6px;border-radius:999px;corner-shape:round;background:var(--mcp-bg-3);overflow:hidden}
@@ -835,18 +894,84 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 .dsh-mcp-ctx-turn-bar:hover .dsh-mcp-ctx-turn-fill{filter:brightness(1.2)}
 
 /* ── 脚注 ── */
-.dsh-mcp-ctx-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:4px;border-top:.5px solid var(--mcp-line);color:var(--mcp-mut);font-size:10px;line-height:1.5}
-.dsh-mcp-ctx-foot-meta{display:inline-flex;align-items:center;gap:10px;flex:none;font-variant-numeric:tabular-nums}
-.dsh-mcp-ctx-foot-model{min-width:0;color:var(--dsw-alias-brand-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* 三项都用**单一类名**：早先这里写成 .n.dsh-mcp-ctx-foot-fresh.busy，那个 .n 是编辑时
-   留下的残渣——选择器永远不匹配，于是「本轮还在生成」的警示色和「更新中」的绿色全都静默失效
-   （样式表不报错，界面上只是少了颜色，没人会发现）。 */
-.dsh-mcp-ctx-foot-fresh{color:var(--mcp-mut)}
-.dsh-mcp-ctx-foot-fresh.busy{color:var(--mcp-warn)}
-.dsh-mcp-ctx-foot-live{color:var(--mcp-ok)}
-.dsh-mcp-ctx-foot-err{color:var(--mcp-warn)}
-@media (max-width:900px){.dsh-mcp-ctx-overview{grid-template-columns:minmax(0,1fr)}.dsh-mcp-ctx-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:760px){.dsh-mcp-ctx-card-value{font-size:23px}.dsh-mcp-ctx-row-label{max-width:46%}.dsh-mcp-ctx-turn-bars{height:52px}}
+/* ── 元信息小字：模型 / 轮次 / 新鲜度 / 读取状态 ─────────────────────────────
+   它们同时出现在**顶部信息条**与**多会话总览的标题行**，所以命名按"是什么"（元信息）
+   而不是"在哪"（原来叫 -foot，可它已经搬到顶部了，名字会骗人）。
+   三项都用**单一类名**：早先写成 .n.dsh-mcp-ctx-foot-fresh.busy，那个 .n 是编辑时
+   留下的残渣——选择器永远不匹配，于是「本轮还在生成」的警示色和「更新中」的绿色全都静默失效。 */
+.dsh-mcp-ctx-top-model{min-width:0;color:var(--dsw-alias-brand-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.dsh-mcp-ctx-top-fresh{color:var(--mcp-mut)}
+.dsh-mcp-ctx-top-fresh.busy{color:var(--mcp-warn)}
+.dsh-mcp-ctx-top-live{color:var(--mcp-ok)}
+.dsh-mcp-ctx-top-err{color:var(--mcp-warn)}
+.dsh-mcp-ctx-top-meta-num{color:var(--mcp-mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* ── 比例总览条：一条 10px 高的堆叠条，把"谁占着"在一行里说完 ──────────────
+   块图给大小关系，这一条给精确比例；两处用的是同一份 segments（同一个尺度）。
+   段与段之间留 1px 底色缝（gap），深浅主题下都能看出边界。 */
+.dsh-mcp-ctx-strip{display:flex;gap:1px;width:100%;height:10px;border-radius:999px;corner-shape:round;overflow:hidden;background:var(--mcp-bg-3)}
+.dsh-mcp-ctx-strip-seg{display:block;height:100%;min-width:2px}
+.dsh-mcp-ctx-strip-seg.kind-system{background:var(--mcp-kind-system)}
+.dsh-mcp-ctx-strip-seg.kind-tools{background:var(--mcp-info)}
+.dsh-mcp-ctx-strip-seg.kind-tool-result{background:var(--mcp-warn)}
+.dsh-mcp-ctx-strip-seg.kind-attachment{background:var(--mcp-kind-attachment)}
+.dsh-mcp-ctx-strip-seg.kind-conversation{background:var(--mcp-ok)}
+
+/* ── 图例：可点（点一下筛到这一类），占比跟在数值后面 ──────────────────────
+   它是「图 → 表」联动的入口：图例已经写着每类的名字与数值，读者不必先在窄列里
+   点中小色块再去别处找筛选。button 的外形按图例项重置，不引入第二个按钮语言。 */
+.dsh-mcp-ctx-legend-item.pick{appearance:none;-webkit-appearance:none;padding:2px 6px;margin:0;border:1px solid transparent;border-radius:999px;corner-shape:round;background:transparent;color:var(--mcp-mut);font:inherit;font-size:11px;line-height:1.5;cursor:pointer;transition:background .12s,border-color .12s,color .12s;justify-self:start;max-width:100%;min-width:0}
+.dsh-mcp-ctx-legend-item.pick:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dsh-mcp-ctx-legend-item.pick:focus-visible{outline:1px solid var(--mcp-accent);outline-offset:1px}
+.dsh-mcp-ctx-legend-item.pick.sel{border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--dsw-alias-label-primary)}
+/* 选中态同时靠**文字权重**表达（不只靠颜色）：色觉差异下也要能读出"正在看哪一类"。 */
+.dsh-mcp-ctx-legend-item.pick.sel .dsh-mcp-ctx-legend-label{font-weight:650}
+
+/* ── 多会话总览：占比单独一段，好一眼比出"谁快满了" ──────────────────────
+   使用量拆成「绝对值 · 占比」两段（文字连起来仍是「472K / 1.0M · 47%」）：
+   占比是给人**比大小**的那个数，所以它单独成段、加粗、按健康度上色；
+   绝对量退成次要字重。 */
+.dsh-mcp-ctx-allrow-usage{color:var(--mcp-mut);font-size:10.5px;font-variant-numeric:tabular-nums}
+.dsh-mcp-ctx-allrow-sep{margin:0 4px;color:var(--mcp-mut);font-size:10.5px}
+.dsh-mcp-ctx-allrow-pct{font-size:12px;font-weight:660;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary)}
+.dsh-mcp-ctx-allrow-pct.ok{color:var(--mcp-ok)}
+.dsh-mcp-ctx-allrow-pct.warn{color:var(--mcp-warn)}
+.dsh-mcp-ctx-allrow-pct.err{color:var(--mcp-err)}
+
+/* ── 每轮趋势：柱分两层（底部缓存读、顶部新付），首尾标轮次 ─────────────── */
+.dsh-mcp-ctx-turn-fill{position:relative;overflow:hidden}
+/* 新付的那一层用**警告色**，不用品牌色：暗色主题下品牌色偏灰蓝，正好把底下的蓝盖成一片灰，
+   实机上看起来像"柱子没上色"。语义上也更对——顶部这一截是**你要为之付费的**新增，
+   底部才是缓存读到的。两层颜色不同，且 title 里同时写着总量与命中率（不靠颜色单独表意）。 */
+.dsh-mcp-ctx-turn-fresh{position:absolute;top:0;left:0;right:0;display:block;background:var(--mcp-warn);border-radius:2px 2px 0 0;opacity:.95}
+.dsh-mcp-ctx-turn-axis{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--mcp-mut);font-size:10px;line-height:1.5;font-variant-numeric:tabular-nums}
+
+/* ── 右栏（占用排行）自己滚：图的高度不被 20 行明细拉长 ────────────────────
+   两栏并排时"左边图固定高、右边表无限长"会把整页撑长，读者滚动时图就滑走了。
+   让表在自己栏内滚，图始终在视线里——这也是并排布局能成立的前提。 */
+.dsh-mcp-ctx-ranking .dsh-mcp-ctx-rows{max-height:340px;overflow-y:auto;padding-right:4px}
+
+/* ── 字阶收敛：辅助信息不再掉到 9.5–10px ─────────────────────────────────
+   这一面原来用了 11 档字号，其中 9.5–10.5px 那几档是"看得见但读不清"的地带。
+   收成三档：辅助 10.5–11px、正文 11.5–12px、标题 12–13px、大数 19–28px。
+   （具体声明改在各自原本的规则里，这里不写覆盖——同一个属性两处声明就是两个真相源。） */
+
+@media (max-width:900px){
+  .dsh-mcp-ctx-hero{grid-template-columns:minmax(0,1fr)}
+  .dsh-mcp-ctx-duo{grid-template-columns:minmax(0,1fr)}
+  .dsh-mcp-ctx-insights{grid-template-columns:minmax(0,1fr)}
+  .dsh-mcp-ctx-ranking .dsh-mcp-ctx-rows{max-height:none;overflow:visible}
+  .dsh-mcp-ctx-overview{grid-template-columns:minmax(0,1fr)}
+  .dsh-mcp-ctx-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:760px){
+  .dsh-mcp-ctx-card-value{font-size:24px}
+  .dsh-mcp-ctx-row-label{max-width:46%}
+  .dsh-mcp-ctx-turn-bars{height:52px}
+  .dsh-mcp-ctx-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dsh-mcp-ctx-top{align-items:flex-start}
+  .dsh-mcp-ctx-top-meta{justify-content:flex-start}
+}
 `;
 
 // ── Skills（能力层第二面）样式 ────────────────────────────────────────────────
@@ -916,6 +1041,892 @@ const SKILLS_CSS = `.dsh-skills-root{display:flex;flex-direction:column;min-heig
 `;
 
 const h = React2.createElement;
+// Russian namespace dictionary for dsh-client-locale. Generated from the validated RU evidence batch.
+const RU_DICT = {
+  // 内置工具别名：API 名保持不变，仅翻译展示名。
+  "切换工作目录": "Сменить рабочий каталог",
+  "读取文件": "Прочитать файл",
+  "写入文件": "Записать файл",
+  "编辑文件": "Изменить файл",
+  "查看图片": "Посмотреть изображение",
+  "应用补丁": "Применить патч",
+  "结构化编辑": "Структурное редактирование",
+  "查找文件": "Найти файлы",
+  "搜索文件内容": "Поиск в файлах",
+  "转换文档": "Преобразовать документ",
+  "重算表格": "Пересчитать таблицу",
+  "渲染文档": "Визуализировать документ",
+  "运行命令": "Выполнить команду",
+  "打开终端": "Открыть терминал",
+  "向终端发送": "Отправить в терминал",
+  "读取终端": "Прочитать терминал",
+  "发送终端信号": "Послать сигнал терминалу",
+  "关闭终端": "Закрыть терминал",
+  "列出终端": "Список терминалов",
+  "列出用户终端": "Список терминалов пользователя",
+  "读取用户终端": "Прочитать терминал пользователя",
+  "网页搜索": "Поиск в интернете",
+  "抓取网页": "Получить веб-страницу",
+  "浏览器操作": "Действие в браузере",
+  "提取网页数据": "Извлечь данные страницы",
+  "打开网页": "Открыть страницу",
+  "观察页面": "Изучить страницу",
+  "网页截图": "Снимок страницы",
+  "管理标签页": "Управлять вкладками",
+  "列出 MCP 资源": "Список ресурсов MCP",
+  "列出资源模板": "Список шаблонов ресурсов",
+  "读取 MCP 资源": "Прочитать ресурс MCP",
+  "待办清单": "Список задач",
+  "查看当前目标": "Посмотреть текущую цель",
+  "创建持续目标": "Создать долгосрочную цель",
+  "更新目标": "Обновить цель",
+  "退出计划模式": "Выйти из режима планирования",
+  "列出后台任务": "Список фоновых задач",
+  "读取任务输出": "Прочитать вывод задачи",
+  "停止后台任务": "Остановить фоновую задачу",
+  "委派子任务": "Делегировать подзадачу",
+  "带上下文委派": "Делегировать с контекстом",
+  "列出子代理模型": "Список моделей субагентов",
+  "给子代理发消息": "Написать субагенту",
+  "列出子代理": "Список субагентов",
+  "中断子代理": "Прервать субагента",
+  "等待子代理": "Ожидать субагента",
+  "编排多代理": "Оркестрация агентов",
+  "创建团队任务": "Создать командную задачу",
+  "查看团队任务": "Посмотреть командную задачу",
+  "列出团队任务": "Список командных задач",
+  "更新团队任务": "Обновить командную задачу",
+  "按别名委派": "Делегировать по псевдониму",
+  "加载技能": "Загрузить навык",
+  "向用户提问": "Задать вопрос пользователю",
+  "交付文件": "Передать файлы",
+  "提议操作": "Предложить действие",
+  "创建定时任务": "Создать задачу по расписанию",
+  "列出定时任务": "Список задач по расписанию",
+  "查看定时任务": "Посмотреть задачу по расписанию",
+  "编辑定时任务": "Изменить задачу по расписанию",
+  "代码导航": "Навигация по коду",
+  "创建工作树": "Создать рабочее дерево",
+  "进入工作树": "Войти в рабочее дерево",
+  "退出工作树": "Выйти из рабочего дерева",
+  "加载工作区依赖": "Загрузить зависимости рабочего пространства",
+  "列出工作区": "Список рабочих пространств",
+  "管理插件": "Управлять плагинами",
+  "插件市场": "Каталог плагинов",
+  "列出 Cordis 条目": "Список записей Cordis",
+  "查询 Cordis 条目": "Запросить запись Cordis",
+  "检查 Cordis 接口": "Проверить интерфейсы Cordis",
+  "运行代码": "Выполнить код",
+  "列出会话": "Список сессий",
+  "搜索会话": "Поиск сессий",
+  "追踪会话": "Проследить сессию",
+  "读取会话事件": "Прочитать событие сессии",
+  "搜索会话事件": "Поиск событий сессии",
+  "追踪会话事件": "Проследить событие сессии",
+  "循环任务": "Циклическая задача",
+  "项目 · .dsh/skills": "Проект · .dsh/skills",
+  "项目 · .agents/skills": "Проект · .agents/skills",
+  "自定义目录": "Пользовательский каталог",
+  "全局 · .dsh/skills": "Глобально · .dsh/skills",
+  "全局 · .agents/skills": "Глобально · .agents/skills",
+  "内置（只读）": "Встроенные (только чтение)",
+  "项目": "Проект",
+  "项目 {name}": "Проект {name}",
+  "全部": "Все",
+  "全部作用域（{count}）": "Все области ({count})",
+  "••••••（保留原值）": "•••••• (оставить текущее значение)",
+  "取消": "Отмена",
+  "关闭": "Закрыть",
+  "保存": "Сохранить",
+  "保存中…": "Сохранение…",
+  "添加": "Добавить",
+  "编辑": "Изменить",
+  "移除": "Удалить",
+  "启用": "Включить",
+  "停用": "Отключить",
+  "重试": "Повторить",
+  "重试中…": "Повторная попытка…",
+  "刷新": "Обновить",
+  "刷新中…": "Обновление…",
+  "加载中…": "Загрузка…",
+  "安装": "Установить",
+  "安装中…": "Установка…",
+  "复制": "Копировать",
+  "复制 JSON": "Копировать JSON",
+  "复制失败": "Не удалось скопировать",
+  "已复制到剪贴板": "Скопировано в буфер обмена",
+  "已复制 JSON 到剪贴板": "JSON скопирован в буфер обмена",
+  "复制失败，请手动全选复制": "Не удалось скопировать — выделите всё и скопируйте вручную",
+  "下载文件": "Скачать файл",
+  "排序": "Сортировка",
+  "默认顺序": "По умолчанию",
+  "按名称": "По имени",
+  "名称": "Имя",
+  "按状态": "По статусу",
+  "状态": "Статус",
+  "位置": "Расположение",
+  "来源": "Источник",
+  "许可": "Лицензия",
+  "文档": "Документация",
+  "页面": "Страница",
+  "概览": "Обзор",
+  "诊断": "Диагностика",
+  "技能正文": "Содержимое навыка",
+  "详情分区": "Разделы подробностей",
+  "必填": "Обязательно",
+  "可选": "Необязательно",
+  "可选值：{values}": "Допустимые значения: {values}",
+  "默认值：{value}": "Значение по умолчанию: {value}",
+  "收起参数": "Скрыть аргументы",
+  "查看参数": "Показать аргументы",
+  "收起原始 JSON": "Скрыть исходный JSON",
+  "查看原始 JSON": "Показать исходный JSON",
+  "扩展中心": "Центр расширений",
+  "工具箱": "Инструменты",
+  "工具箱面板": "Панель инструментов",
+  "工具箱面板（可拖拽移动）": "Панель инструментов (можно перемещать)",
+  "打开工具箱面板": "Открыть панель инструментов",
+  "能力层": "Слой возможностей",
+  "模式": "Режим",
+  "入口": "Точки входа",
+  "入口显示：{mode}": "Отображение точек входа: {mode}",
+  "悬浮按钮 + 侧栏入口": "Плавающая кнопка + вход в боковой панели",
+  "仅悬浮按钮": "Только плавающая кнопка",
+  "仅侧栏入口": "Только вход в боковой панели",
+  "技能": "Навыки",
+  "已安装": "Установлено",
+  "发现市场": "Маркетплейс",
+  "挂载失败": "Ошибка монтирования",
+  "作用域隔离失败": "Ошибка изоляции области видимости",
+  "作用域故障": "Сбой области видимости",
+  "已禁用": "Отключено",
+  "状态未知": "Статус неизвестен",
+  "连接中…": "Подключение…",
+  "连接失败": "Ошибка подключения",
+  "尚未建立连接（新会话自动挂载）": "Соединение ещё не установлено (автоматически монтируется в новом сеансе)",
+  "已连接": "Подключено",
+  "已停止": "Остановлено",
+  "失败": "Ошибка",
+  "已连接 · {refs} 个会话在用{tools}": "Подключено · используется в сессиях: {refs}{tools}",
+  "已连接 · 当前无会话使用（连接保留，下次直接用）{tools}": "Подключено · сейчас не используется сессиями (соединение сохраняется для следующего раза){tools}",
+  " · {count} 工具": " · Инструментов: {count}",
+  "{count} 工具": "Инструментов: {count}",
+  "{count} 个工具": "Инструментов: {count}",
+  "{count} 个会话共用": "Совместно используется сессиями: {count}",
+  "（宿主没有给出原因）": "(Хост не указал причину)",
+  "宿主 MCP 读取失败": "Не удалось прочитать MCP хоста",
+  "skills 服务未就绪": "Сервис skills не готов",
+  "宿主 skills 服务未就绪，技能面已降级": "Сервис skills хоста не готов, панель навыков работает в ограниченном режиме",
+  "未取到 remote.skillsManager（{reason}）。技能面不可用，MCP 面不受影响。": "Не удалось получить remote.skillsManager ({reason}). Панель навыков недоступна, панель MCP не затронута.",
+  "原因未知": "Причина неизвестна",
+  "排查": "Диагностика",
+  "检查宿主是否挂载并启用了 @deepseek-ai/dsh-skill": "Проверьте, что хост смонтировал и включил @deepseek-ai/dsh-skill",
+  "MCP 配置读取失败": "Не удалось прочитать конфигурацию MCP",
+  "加载失败": "Ошибка загрузки",
+  "全局": "Глобально",
+  "全局（当前 profile）": "Глобально (текущий профиль)",
+  "全局配置": "Глобальная конфигурация",
+  "宿主管辖": "Под управлением хоста",
+  "由 DSH 的 MCP 管理器管辖": "Управляется менеджером MCP DSH",
+  "宿主管辖，只读": "Под управлением хоста, только чтение",
+  "宿主管辖 · 只读": "Под управлением хоста · только чтение",
+  "宿主的 MCP 管理器（只读）": "Менеджер MCP хоста (только чтение)",
+  "宿主配置": "Конфигурация хоста",
+  "同名宿主管辖": "Также под управлением хоста",
+  "另有一个同名的宿主管辖 MCP 服务器，由 DSH 的 MCP 管理器挂载。本面板这一行可正常编辑；要改宿主管辖的那条，请到宿主侧（profile / 其它插件 / 设置页）。": "Есть ещё одно MCP-сервер с тем же именем под управлением хоста, смонтированный менеджером MCP DSH. Эту строку панели можно редактировать как обычно; чтобы изменить сервер под управлением хоста, используйте сторону хоста (профиль / другой плагин / настройки).",
+  "已移除但释放失败": "Удалён, но освобождение не удалось",
+  "此服务器已从宿主配置中移除，但宿主未能确认清理完成；它只是残留记录，会在宿主完成清理或重启后消失。": "Этот сервер был удалён из конфигурации хоста, но хост не смог подтвердить очистку. Это лишь остаточная запись; она исчезнет после завершения очистки или перезапуска хоста.",
+  "读取宿主管辖的 MCP 清单失败": "Не удалось прочитать список MCP под управлением хоста",
+  "宿主 mcpManager.list() 返回了无效结果": "Хост mcpManager.list() вернул некорректный результат",
+  "该服务器由宿主的 MCP 管理器管辖，本面板只读，不读取它的工具定义": "Этот сервер управляется менеджером MCP хоста; эта панель только для чтения и не читает определения его инструментов",
+  "缺少凭据": "Нет учётных данных",
+  "MCP 重连次数用尽，连接已放弃": "Попытки переподключения MCP исчерпаны, соединение закрыто",
+  "连接已断开（未启用自动重连）": "Соединение разорвано (автопереподключение отключено)",
+  "上一代连接未确认关闭，已阻止替换": "Закрытие предыдущего поколения соединения не подтверждено; замена заблокирована",
+  "插件激活失败": "Не удалось активировать плагин",
+  "关闭未确认或本地清理失败": "Закрытие не подтверждено или локальная очистка не удалась",
+  "宿主侧配置（本面板不可见）": "Настроено на стороне хоста (здесь не видно)",
+  "宿主侧决定": "Определяется хостом",
+  "由 DSH 的 MCP 管理器管辖，本面板只读": "Управляется менеджером MCP DSH; эта панель только для чтения",
+  "此 MCP 由 DSH 的 MCP 管理器管辖（profile / 其它插件 / 设置页）。本面板只读：连接、启停与配置请在宿主侧修改；这里只显示它的状态与工具数。": "Этот сервер MCP управляется менеджером MCP DSH (профиль / другой плагин / настройки). Эта панель только для чтения: подключение, включение и конфигурацию меняйте на стороне хоста; здесь показаны только состояние и число инструментов.",
+  "项目配置": "Конфигурация проекта",
+  "选择左侧的一个 MCP": "Выберите MCP слева",
+  "这里会显示它的连接配置、已注册的工具，以及连接失败时的诊断。": "Здесь отображаются параметры подключения, зарегистрированные инструменты и диагностика ошибок подключения.",
+  "选择左侧的一个技能": "Выберите навык слева",
+  "这里会显示它的位置与调用权限、SKILL.md 正文，以及遮蔽或校验失败时的诊断。": "Здесь отображаются расположение и права на вызов, текст SKILL.md, а также диагностика затенения или ошибок проверки.",
+  "没有匹配的 MCP": "Нет подходящих MCP",
+  "没有全局 MCP": "Нет глобальных MCP",
+  "没有匹配的全局 MCP": "Нет подходящих глобальных MCP",
+  "没有发现技能。检查宿主是否挂载了 dsh-skill 内置插件。": "Навыки не найдены. Проверьте, подключён ли на хосте встроенный плагин dsh-skill.",
+  "没有匹配的技能": "Нет подходящих навыков",
+  "搜索 MCP…": "Поиск MCP…",
+  "搜索全局 MCP…": "Поиск глобальных MCP…",
+  "搜索技能…": "Поиск навыков…",
+  "搜索服务、用途或提供方…": "Поиск по сервисам, назначению или поставщикам…",
+  "搜索 skillhub.cn（回车）": "Поиск на skillhub.cn (Enter)",
+  "搜索 MCP 服务": "Поиск сервисов MCP",
+  "搜索技能": "Поиск навыков",
+  "按分类浏览": "Просмотр по категориям",
+  "按传输过滤": "Фильтр по транспорту",
+  "按状态过滤": "Фильтр по статусу",
+  "排序方式": "Порядок сортировки",
+  "全部传输": "Все транспорты",
+  "全部状态": "Все статусы",
+  "添加 MCP": "Добавить MCP",
+  "添加项目 MCP": "Добавить MCP проекта",
+  "编辑 MCP": "Изменить MCP",
+  "导入 MCP": "Импорт MCP",
+  "导入 MCP（{scope}）": "Импорт MCP ({scope})",
+  "导出项目 MCP": "Экспорт MCP проекта",
+  "{chars} 字符": "Символов: {chars}",
+  "重新读取最近日志": "Перечитать последние логи",
+  "查看最近日志": "Показать последние логи",
+  "没有采集到日志": "Логи не обнаружены",
+  "最新的在最前（宿主只保留最近 12 条）": "Сначала новые (хост хранит последние 12 записей)",
+  "读取日志失败": "Не удалось прочитать логи",
+  "没有可写入的技能位置": "Нет доступной для записи папки навыков",
+  "从本机选择技能文件（.md 或压缩包）导入到当前落点": "Выберите файл навыка (.md или архив) на этом компьютере и импортируйте его в текущее назначение",
+  "选择要导入的技能文件": "Выберите файл навыка для импорта",
+  "导入本机技能": "Импорт локального навыка",
+  "引用未归还：refs {refs} > 会话 {sessions}": "Ссылки не возвращены: refs {refs} > сеансы {sessions}",
+  "连接是旧配置建的（写盘后重载未完成）": "Соединение создано по старой конфигурации (перезагрузка после записи не завершена)",
+  "读不出当前配置：{reason}": "Не удаётся прочитать текущую конфигурацию: {reason}",
+  "作用域故障：{reason}": "Сбой области: {reason}",
+  "同名条目多条：{names}": "Несколько записей с одинаковым именем: {names}",
+  "{name}  refs {refs} / 会话 {sessions}": "{name}  refs {refs} / сеансы {sessions}",
+  "读取连接诊断失败": "Не удалось прочитать диагностику соединения",
+  "每条项目共享连接的引用与配置状态（排障用）": "Ссылки и состояние конфигурации для каждого общего соединения проекта (для диагностики)",
+  "收起连接诊断": "Свернуть диагностику соединений",
+  "没有活动的项目连接": "Нет активных соединений проекта",
+  "连接诊断": "Диагностика соединений",
+  "导出全局 MCP": "Экспорт глобального MCP",
+  "导出全局": "Экспортировать глобальные",
+  "导出全局层的 MCP 配置（JSON，可备份或迁移）。注意：面板添加过的条目已是实际值，可能含明文凭据": "Экспорт конфигурации MCP глобального уровня (JSON, для резервной копии или переноса). Внимание: записи, добавленные через панель, уже содержат реальные значения и могут включать учётные данные в открытом виде",
+  "这是全局层的完整配置。⚠️ 字面写入的凭据会原样出现在这里，请按密钥对待。!!js 表达式保留源码；展示和导出不会把它求值为实际值。": "Это полная конфигурация глобального уровня. ⚠️ Буквально записанные учётные данные отображаются здесь как есть — обращайтесь с ними как с секретом. Выражения !!js сохраняют исходный код; при отображении и экспорте они не вычисляются.",
+  "格式与 .dsh/mcp.json 一致：可以放进目标工作区的 .dsh/mcp.json，或用「导入 MCP」粘贴回来（粘贴到全局层就是同名更新）。全局层没有 exclude（那是项目屏蔽全局 MCP 的字段）。": "Формат совпадает с форматом .dsh/mcp.json. Файл можно поместить в .dsh/mcp.json целевого рабочего пространства или импортировать через «Импорт MCP» (импорт в глобальную конфигурацию обновит записи с теми же именами). В глобальной конфигурации нет поля exclude: оно позволяет проекту скрывать глобальные MCP.",
+  "复制项目 MCP": "Копировать MCP проекта",
+  "复制项目 MCP 到另一个工作区": "Копировать MCP проекта в другое рабочее пространство",
+  "导出": "Экспорт",
+  "复制到…": "Копировать в…",
+  "排序 MCP": "Сортировать MCP",
+  "排序技能": "Сортировать навыки",
+  "更多操作": "Другие действия",
+  "刷新列表": "Обновить список",
+  "重连": "Переподключить",
+  "重连本项目共享连接（拆掉旧连接并按当前配置重建，不影响其他会话）": "Переподключить общее подключение этого проекта (разорвать старое соединение и пересоздать по текущей конфигурации; другие сеансы не затрагиваются)",
+  "导出本项目的 MCP 配置（JSON，可备份、跨机器迁移或分享）": "Экспортировать MCP-конфигурацию этого проекта (JSON — для резервного копирования, переноса на другую машину или обмена)",
+  "把本项目的 MCP 复制到另一个已注册的工作区": "Копировать MCP этого проекта в другое зарегистрированное рабочее пространство",
+  "npx 或 C:\\path\\to\\bin.exe": "npx или C:\\path\\to\\bin.exe",
+  ".dsh/skills": ".dsh/skills",
+  ".agents/skills": ".agents/skills",
+  "项目 {name} · {detail}": "Проект {name} · {detail}",
+  "Filesystem · 本地文件读写": "Filesystem · Локальное чтение и запись файлов",
+  "Memory · 知识图谱记忆": "Memory · Память в виде графа знаний",
+  "Sequential Thinking · 分步推理": "Sequential Thinking · Пошаговые рассуждения",
+  "Time · 时区时间工具（需 uvx）": "Time · Инструменты времени и часовых поясов (требуется uvx)",
+  "Git · 版本控制（需 uvx）": "Git · Контроль версий (требуется uvx)",
+  "目标工作区当前有 {count} 个 MCP": "В целевом рабочем пространстве серверов MCP: {count}",
+  "新增：{names}": "Добавлено: {names}",
+  "、": ", ",
+  "：": ": ",
+  "覆盖同名：{names}": "Перезаписать одноимённые: {names}",
+  "跳过同名（保留目标原配置）：{names}": "Пропустить одноимённые (сохранить исходную конфигурацию цели): {names}",
+  "没有要写入的条目": "Нет элементов для записи",
+  "{total} 个服务 · {on} 启用{suffix}": "Серверов: {total} · включено: {on}{suffix}",
+  " · {count} 失败": " · сбоев: {count}",
+  "{total} 个技能 · {on} 已启用{suffix}": "Навыков: {total} · включено: {on}{suffix}",
+  " · {count} 已停用": " · отключено: {count}",
+  "：已启用": ": включено",
+  "：已禁用": ": Отключено",
+  "禁用": "Отключить",
+  "来自其他配置层，只读": "Из другого слоя конфигурации, только для чтения",
+  "已屏蔽：": "Заблокировано: ",
+  "可见：": "Видно: ",
+  "已在此项目屏蔽，点击恢复可见": "Заблокировано в этом проекте, нажмите, чтобы снова показать",
+  "在此项目可见，点击屏蔽": "Видно в этом проекте, нажмите, чтобы заблокировать",
+  "已屏蔽": "Заблокировано",
+  "复制 {label}": "Копировать {label}",
+  "隐藏 {label}": "Скрыть {label}",
+  "显示 {label}": "Показать {label}",
+  "显示/隐藏 {label}": "Показать/скрыть {label}",
+  "此 MCP 由全局配置提供。要改它的连接配置，请切到「全局」标签页；在这里只能决定它对本项目是否可见。": "Этот MCP предоставлен глобальной конфигурацией. Чтобы изменить параметры подключения, перейдите на вкладку «Глобальные»; здесь можно только определить, виден ли он этому проекту.",
+  "以下项目也定义了同名 serverName：{names}。DSH 0.1.5 起各注册作用域可独立使用同名；更早的版本按全进程唯一判定，同名会导致其中一份启动失败。": "Следующие проекты также определяют serverName: {names}. Начиная с DSH 0.1.5 каждое пространство регистрации может независимо использовать одно и то же имя; в более ранних версиях требовалась уникальность в пределах всего процесса, поэтому при совпадении имён один из них не запускался.",
+  "工具命名与其他 serverName 前缀重叠，无法可靠判断归属；请避免在 serverName 中使用双下划线。": "Имена инструментов пересекаются с префиксами других serverName, поэтому принадлежность нельзя определить надёжно; избегайте двойных подчёркиваний в serverName.",
+  "serverName 同名冲突": "Конфликт одинаковых serverName",
+  "已在此项目屏蔽": "Заблокирован в этом проекте",
+  "在此项目可见": "Виден в этом проекте",
+  "来自 mcp-client 最近日志": "Из последних журналов mcp-client",
+  "连接信息": "Сведения о подключении",
+  "传输": "Транспорт",
+  "命令": "Команда",
+  "参数": "Аргументы",
+  "工作目录": "Рабочий каталог",
+  "是": "Да",
+  "配置来源": "Источник конфигурации",
+  "{base}，另有 {count} 条同名条目由其他配置层提供（{ids}）": "{base}, плюс записи с тем же именем из другого слоя конфигурации — {count} ({ids})",
+  "同一 serverName 在 loader 里还有 {count} 条条目，由其他配置层提供（{items}）。mcp-client 在连接期按作用域判重，同名条目里只有一条能连上；本面板只能编辑/移除属于当前 profile 的那条。": "В loader для того же serverName есть дополнительные записи из других слоёв конфигурации: {count} ({items}). При подключении mcp-client отбрасывает дубликаты в одной области регистрации, поэтому подключиться может только одна запись с таким именем. На этой панели можно изменять и удалять только запись текущего профиля.",
+  "（已禁用）": " (отключено)",
+  "项目配置 .dsh/mcp.json（可编辑，本项目会话共享一份连接）": "Конфигурация проекта .dsh/mcp.json (редактируемая; сеансы в этом проекте совместно используют одно подключение)",
+  "当前 Web profile（可编辑）": "Текущий веб-профиль (редактируемый)",
+  "其他 bundle / Agent（只读）": "Другие бандлы / агенты (только для чтения)",
+  "调用超时": "Тайм-аут вызова",
+  "启动失败策略": "Стратегия при сбое запуска",
+  "阻止插件启动": "Блокировать запуск плагина",
+  "记录错误并继续": "Записать ошибку и продолжить",
+  "自动重连": "Автопереподключение",
+  "{min}–{max} ms，最多 {attempts} 次": "от {min} до {max} мс, не более {attempts} раз",
+  "环境变量": "Переменные среды",
+  "环境变量 {name}": "Переменная среды {name}",
+  "工具（{count}）": "Инструменты ({count})",
+  "工具归属存在命名歧义": "Принадлежность инструмента неоднозначна",
+  "尚无会话持有该项目连接，或连接尚未就绪": "Ни одна сессия пока не удерживает подключение для этого проекта, или подключение не готово",
+  "暂无工具": "Пока нет инструментов",
+  "未检测到配置层冲突或工具归属歧义。": "Конфликты слоёв конфигурации или неоднозначность принадлежности инструментов не обнаружены.",
+  "请填写 MCP 名称": "Укажите имя MCP",
+  "隐藏原值：": "Скрыть исходное значение:",
+  "显示原值：": "Показать исходное значение:",
+  "从预设模板快速填充（可选，命令需本机 npx/uvx）": "Быстрое заполнение по предустановленному шаблону (необязательно; для команды нужны локальные npx/uvx)",
+  "选择预设模板": "Выберите предустановленный шаблон",
+  "— 选择预设 —": "— Выберите пресет —",
+  "MCP 名称（唯一标识，不可改）": "Имя MCP (уникальный идентификатор, нельзя изменить)",
+  "传输类型": "Тип транспорта",
+  "HTTP（远程）": "HTTP (удалённый)",
+  "stdio（本地进程）": "stdio (локальный процесс)",
+  "参数（每行一个，原样传给进程）": "Аргументы (по одному в строке, передаются процессу как есть)",
+  "工作目录 cwd（可选）": "Рабочий каталог cwd (необязательно)",
+  "Headers（可选）": "Заголовки (необязательно)",
+  "环境变量（可选，值写 !!js process.env.KEY 引用密钥）": "Переменные окружения (необязательно; чтобы сослаться на секрет, укажите в значении !!js process.env.KEY)",
+  "Bearer … 或 !!js process.env.KEY": "Bearer … или !!js process.env.KEY",
+  "删除此项": "Удалить эту запись",
+  "删除 {name}": "Удалить {name}",
+  "配置项": "Записи конфигурации",
+  "+ 添加": "+ Добавить",
+  "运行策略": "Политика выполнения",
+  "工具调用超时（毫秒）": "Тайм-аут вызова инструмента (мс)",
+  "首次连接失败时阻止插件启动": "Блокировать запуск плагина при сбое первого подключения",
+  "不支持的配置值": "Неподдерживаемое значение конфигурации",
+  "全局配置（在此只读）": "Глобальная конфигурация (здесь только для чтения)",
+  "项目配置 .dsh/mcp.json（当前面板只读）": "Конфигурация проекта .dsh/mcp.json (в этой панели только для чтения)",
+  "当前 Web profile（当前面板只读）": "Текущий Web profile (в этой панели только чтение)",
+  "请选择新的布尔值": "Выберите новое логическое значение",
+  "请为字段 {field} 提供新值，或恢复保留原值": "Укажите новое значение для поля {field} или оставьте исходное значение",
+  "数字字段必须填写有效数字": "Для числовых полей требуется допустимое число",
+  "表达式（原值已隐藏）": "Выражение (исходное значение скрыто)",
+  "表达式配置（未求值）": "Конфигурация выражения (не вычислена)",
+  "此配置只读，不能在这里保存": "Эта конфигурация доступна только для чтения, сохранить её здесь нельзя",
+  "无法识别传输类型，不能安全编辑": "Тип транспорта не распознан, редактирование небезопасно",
+  "部分配置值不受当前面板支持，请在源配置中修正": "Некоторые значения конфигурации не поддерживаются этой панелью; исправьте их в исходной конфигурации",
+  "配置值缺少可编辑的类型信息，请刷新后重试": "В значениях конфигурации отсутствует информация о редактируемом типе; обновите страницу и повторите попытку",
+  "字段 {field} 使用表达式，展示时不求值；保留时不改原文": "Поле {field} использует выражение: при отображении оно не вычисляется, а при сохранении исходный текст остаётся без изменений",
+  "字段 {field} 的值不受当前面板支持": "Значение поля {field} не поддерживается этой панелью",
+  "保留现有表达式：{field}": "Сохранить текущее выражение: {field}",
+  "此字段保留原值；取消保留后按下方新值替换": "Поле сохраняет исходное значение; снимите флажок, чтобы заменить его новым значением ниже",
+  "否": "Нет",
+  "全部延迟": "Отложить все",
+  "取消全部延迟": "Отменить отложение всех",
+  "延迟": "Отложено",
+  "全量": "Постоянно загружен",
+  "该服务器不属于本插件的配置，延迟开关要回到它自己的作用域里改": "Этот сервер не настраивается этим плагином; отложение нужно менять там, где он задан",
+  "整台默认按需：模型经 tool_search 按需加载。点击把整台设为全量常驻。": "Весь сервер по умолчанию работает по требованию через tool_search. Нажмите, чтобы сделать весь сервер постоянно загруженным.",
+  "整台默认常驻：工具每轮都在上下文里。点击把整台切到按需加载。": "Весь сервер по умолчанию постоянно загружен: инструменты на каждом ходу присутствуют в контексте. Нажмите, чтобы переключить весь сервер на загрузку по требованию.",
+  "（另有 {count} 个工具在「工具」页单独设置，仍按那里生效）": "Настройки инструментов на странице «Инструменты»: {count}; они продолжают действовать",
+  "{count} 个工具在「工具」页被单独设置，仍按那里生效": "Инструменты с отдельными настройками: {count}; эти настройки по-прежнему действуют",
+  "{count} 单独设置": "Отдельно настроено: {count}",
+  "ToolSearch 总开关生效中（所有工具常驻），服务器级开关不生效": "Действует главный переключатель ToolSearch (все инструменты загружены постоянно); переключатель уровня сервера не действует",
+  "ToolSearch 总开关（DSH_MCP_TOOL_SEARCH=off）生效中：所有工具常驻，本页设置暂不生效；关掉开关后设置会恢复。": "Действует главный переключатель ToolSearch (DSH_MCP_TOOL_SEARCH=off): все инструменты загружены постоянно, настройки на этой странице пока не действуют; после отключения переключателя настройки восстановятся.",
+  "当前整体方案为「全部常驻」（配置里写的），服务器级开关不生效": "Текущая общая схема — «все постоянно» (задано в конфигурации); переключатель уровня сервера не действует",
+  "已把 {name} 的默认加载方式设为延迟": "Для {name} установлен способ загрузки по умолчанию «по запросу»",
+  "已把 {name} 的默认加载方式设为全量": "Для {name} установлен способ загрузки по умолчанию «полная загрузка»",
+  "已把全部 MCP 的默认加载方式设为延迟": "Все MCP-серверы теперь по умолчанию загружаются по требованию",
+  "已把全部 MCP 的默认加载方式设为全量": "Все MCP-серверы теперь по умолчанию полностью резидентны",
+  "加载方式": "Режим загрузки",
+  "按需加载（{count} 个工具经 tool_search 搜索）": "По требованию · инструментов: {count} · tool_search",
+  "全量常驻（{count} 个工具每轮都在上下文里）": "Постоянно в контексте · инструментов: {count}",
+  "混合（{total} 个中 {resident} 个常驻 / {deferred} 个按需）{extra}": "Смешанный ({resident} постоянно / {deferred} по запросу из {total}){extra}",
+  "；{count} 个工具在「工具」页单独设置": "Отдельные настройки на странице «Инструменты»: {count}",
+  "整台设为延迟（尚无工具）": "Сервер по умолчанию — по запросу (инструментов пока нет)",
+  "整台设为全量（尚无工具）": "Сервер по умолчанию — постоянно (инструментов пока нет)",
+  "加载方式（延迟 / 全量）在服务器列表的芯片与「工具」页里改；这里只管连接与超时。": "Режим загрузки (по запросу / постоянно) меняется в чипе списка серверов и на странице «Инструменты»; здесь — только подключение и тайм-ауты.",
+  "把当前 Web profile 的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型经 tool_search 按需搜索；「工具」页的单独设置仍生效": "Загрузить серверы MCP текущего веб-профиля по требованию. Количество: {count}; модель будет искать их через tool_search. Индивидуальные настройки на странице «Инструменты» остаются в силе",
+  "把当前 Web profile 的所有 MCP 的默认加载方式设为全量（{count} 个）；「工具」页的单独设置仍生效": "Сделать серверы MCP текущего веб-профиля постоянно загруженными. Количество: {count}; индивидуальные настройки на странице «Инструменты» остаются в силе",
+  "把该项目的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型经 tool_search 按需搜索；「工具」页的单独设置仍生效": "Загрузить серверы MCP этого проекта по требованию. Количество: {count}; модель будет искать их через tool_search. Индивидуальные настройки на странице «Инструменты» остаются в силе",
+  "把该项目的所有 MCP 的默认加载方式设为全量（{count} 个）；「工具」页的单独设置仍生效": "Сделать серверы MCP этого проекта постоянно загруженными. Количество: {count}; индивидуальные настройки на странице «Инструменты» остаются в силе",
+  "跟随服务器": "Как на сервере",
+  "跟随全局": "Как глобально",
+  "宿主默认": "По умолчанию хоста",
+  "（未单独设置）": " (не задано отдельно)",
+  "整台：{value}{follow}": "По умолчанию для сервера: {value}{follow}",
+  "整台默认在 MCP 列表的芯片上改；这里只显示结果": "Значение по умолчанию для сервера меняется в чипе списка MCP; здесь отображается только результат",
+  "整体方案为「全部常驻」（配置里写的）：本页的逐工具设置会保留，但此刻不生效。": "Общий режим — «Все постоянно активны» (задано в конфигурации): настройки отдельных инструментов на этой странице сохранены, но сейчас не действуют.",
+  "{source}（{value}）": "Источник: {source}; значение: {value}",
+  "不单独设置这个工具：使用上一级的决定（当前：{value}）": "Не задавать для этого инструмента отдельно: использовать решение верхнего уровня (сейчас: {value})",
+  "不跟随上一级设置": "Не следовать настройке верхнего уровня",
+  "单独设置": "Переопределено",
+  "有覆盖": "Переопределено",
+  "我的分组": "Мои группы",
+  "未分组": "Без группы",
+  "+ 新建分组": "+ Новая группа",
+  "新建分组": "Новая группа",
+  "重命名分组": "Переименовать группу",
+  "重命名": "Переименовать",
+  "删除分组": "Удалить группу",
+  "删除": "Удалить",
+  "确定": "ОК",
+  "分组名称": "Название группы",
+  "例如：表格工具": "Например: инструменты для таблиц",
+  "组名不能为空": "Название группы не может быть пустым",
+  "组名已存在": "Такое название группы уже существует",
+  "分组是全局的；切到「全局」作用域里改": "Группы глобальные; чтобы изменить их, переключитесь на область «Глобально»",
+  "分组操作": "Действия с группой",
+  "整组加载方式": "Режим загрузки группы",
+  "跟随宿主默认": "Как у хоста по умолчанию",
+  "跟随": "Следовать",
+  "跟随分组「{name}」": "Следовать группе «{name}»",
+  "不单独设置这个分组：成员跟随宿主默认": "Не задавать эту группу отдельно: участники следуют значению по умолчанию хоста",
+  "把选中的 {count} 个加进来": "Добавить выбранные элементы: {count}",
+  "加入选中的 {count} 个": "Добавить выбранные элементы: {count}",
+  "还没有工具：勾选上面的工具后点「加入分组」": "Инструментов пока нет: отметьте инструменты выше и нажмите «Добавить в группу»",
+  "{count} 个在自定义分组里": "В пользовательских группах: {count}",
+  "这些工具已归入自定义分组，去「我的分组」里管理": "Эти инструменты входят в пользовательские группы — управляйте ими в разделе «Мои группы»",
+  "{count} 个工具将回到「未分组」并跟随宿主默认；它们自己的逐工具设置不受影响。": "Инструменты вернутся в «Без группы» и будут следовать настройке хоста по умолчанию. Количество: {count}; индивидуальные настройки не изменятся.",
+  "批量设置": "Массовые настройки",
+  "匹配 {count} 个": "Совпадений: {count}",
+  "已选 {count} 个 · 共匹配 {total} 个": "Выбрано: {count} · совпадений: {total}",
+  "设为常驻": "Сделать резидентным",
+  "设为按需": "Сделать по требованию",
+  "存为分组": "Сохранить как группу",
+  "撤销这一步": "Отменить этот шаг",
+  "清空选择": "Очистить выбор",
+  "加入分组": "Добавить в группу",
+  "加入分组…": "Добавить в группу…",
+  "新建分组…": "Новая группа…",
+  "选择 {name}": "Выбрать {name}",
+  "选择这一组的全部工具": "Выбрать все инструменты этой группы",
+  "没有可设置的工具。": "Нет инструментов для настройки.",
+  "没有匹配的工具": "Нет подходящих инструментов",
+  "其他工具": "Другие инструменты",
+  "只看 {name}": "Только {name}",
+  "只看这台": "Только этот сервер",
+  "显示全部": "Показать все",
+  "未归属": "Не назначено",
+  "全部常驻": "Все постоянные",
+  "全部按需": "Все по требованию",
+  "{resident} 常驻 / {deferred} 按需": "{resident} постоянных / {deferred} по требованию",
+  "{policy} · {count} 个单独设置": "{policy} · отдельных настроек: {count}",
+  "搜索设置": "Поиск настроек",
+  "搜索设置是全局配置；切到「全局」作用域里改。": "Настройки поиска глобальны; чтобы изменить их, переключитесь на область «Глобально».",
+  "作用域": "Область",
+  "更多作用域（{count}）": "Других областей: {count}",
+  "类型": "Тип",
+  "按类型筛选": "Фильтр по типу",
+  "内置": "Встроенные",
+  "其他": "Другие",
+  "MCP 服务器": "MCP-серверы",
+  "内置工具（按用途）": "Встроенные инструменты (по назначению)",
+  "其他插件与未识别": "Другие плагины и нераспознанные",
+  "文件": "Файлы",
+  "命令与终端": "Команды и терминалы",
+  "网络": "Веб",
+  "MCP 资源": "Ресурсы MCP",
+  "任务与后台": "Задачи и фоновые задания",
+  "子代理与团队": "Субагенты и команды",
+  "技能与交互": "Навыки и взаимодействие",
+  "定时": "Расписания",
+  "代码与工作区": "Код и рабочая область",
+  "宿主与插件": "Хост и плагины",
+  "其他内置": "Другие встроенные",
+  "按服务器 / 用途分组": "Сгруппировано по серверу / назначению",
+  "在工具页管理": "Управление на странице инструментов",
+  "加载方式（整台默认与逐工具）在「工具」页按服务器分组管理；这里显示已注册的工具与参数。": "Способ загрузки (по умолчанию для сервера и для каждого инструмента) управляется группами серверов на странице «Инструменты»; здесь показаны зарегистрированные инструменты и их параметры.",
+  "工具": "Инструменты",
+  "放弃修改": "Отменить изменения",
+  "保存已完成，但重新读取失败：{error}": "Сохранено, но не удалось перезагрузить: {error}",
+  "已保存工具加载策略": "Политика загрузки инструментов сохранена",
+  "限制目录大小": "Ограничить размер каталога",
+  "目录上限需要一个正整数": "Для лимита каталога требуется положительное целое число.",
+  "工具加载": "Загрузка инструментов",
+  "可设置": "Настраиваемый",
+  "常驻": "Постоянный",
+  "按需": "По запросу",
+  "每轮都在上下文里": "В контексте на каждом ходу",
+  "搜索命中后加载": "Загружается после совпадения в поиске",
+  "受保护": "Защищено",
+  "已改 {count} 项": "Изменено элементов: {count}",
+  "已改 {count} 项 + 参数": "Изменено элементов: {count} + настройки",
+  "参数已修改": "Настройки изменены",
+  "未保存，保存后下一次请求生效": "Не сохранено; применится к следующему запросу после сохранения",
+  "目录默认全部列出，只有工具特别多时才需要设上限。": "По умолчанию каталог показывает все инструменты; ограничение нужно только при очень большом их количестве.",
+  "参数已保存": "Настройки сохранены",
+  "最多字符数": "Максимальное количество символов",
+  "按名称或用途搜索": "Поиск по названию или назначению",
+  "按加载策略筛选": "Фильтр по политике загрузки",
+  "没有匹配的工具。": "Подходящие инструменты не найдены.",
+  "正在读取…": "Загрузка…",
+  "默认": "По умолчанию",
+  "断开后自动重连": "Автопереподключение после разрыва соединения",
+  "首次延迟 ms": "Начальная задержка, мс",
+  "最大延迟 ms": "Максимальная задержка, мс",
+  "最大尝试次数": "Максимальное число попыток",
+  "读取 MCP 目录失败": "Не удалось прочитать каталог MCP",
+  "移除失败：{name}": "Не удалось удалить: {name}",
+  "已移除 {names}": "Удалено: {names}",
+  "安装 MCP 失败": "Не удалось установить MCP",
+  "已配置": "Настроено",
+  "需密钥": "Требуется секрет",
+  "需连接信息": "Требуются данные подключения",
+  "免密钥": "Секрет не требуется",
+  "全局已装": "Установлено глобально",
+  "需填参数": "Требуются аргументы",
+  "安装后需编辑，替换 {names}": "Изменить после установки, заменив {names}",
+  "密钥：{names}": "Секреты: {names}",
+  "连接：{names}": "Подключения: {names}",
+  "已写入{scope}": "Записано в {scope}",
+  "本项目配置": "Конфигурация этого проекта",
+  "需先填参数": "Сначала укажите параметры",
+  "全局已装 · 可加一份项目副本": "Установлено глобально · можно добавить копию в проект",
+  "可直接安装": "Готово к установке",
+  "打开官方文档": "Открыть официальную документацию",
+  "MCP 发现市场": "Маркетплейс обнаружения MCP",
+  "安装到": "Установить в",
+  "安装到哪个作用域": "В какую область установить",
+  "内置 MCP 目录": "Встроенный каталог MCP",
+  "正在读取目录…": "Чтение каталога…",
+  "{total} 个服务 · 已配置 {installed} 个 · 装入{scope}": "{total} сервисов · настроено {installed} · установка в {scope}",
+  "本项目 {name}": "Этот проект {name}",
+  "未配置优先": "Сначала ненастроенные",
+  "只要免密钥": "Только без ключа",
+  "显示 {visible} / {total}": "Показано {visible} / {total}",
+  "读取目录失败": "Не удалось прочитать каталог",
+  "移除失败": "Не удалось удалить",
+  "安装失败": "Не удалось установить",
+  "没有匹配的服务，换个关键词或分类试试": "Подходящих сервисов нет — попробуйте другой запрос или категорию",
+  "目录是空的": "Каталог пуст",
+  "收录 ≠ 背书。": "Публикация ≠ одобрение.",
+  "内置目录只保证「命令与协议形态已核对」，不审查服务端行为。装上之前请确认来源可信——尤其是需要密钥或连接信息的那些。": "Встроенный каталог подтверждает только то, что команда и формат протокола проверены; поведение сервера он не проверяет. Перед установкой убедитесь, что источнику можно доверять — особенно если сервису нужны секреты или параметры подключения.",
+  "读取本机客户端配置失败": "Не удалось прочитать локальную конфигурацию клиента",
+  "这条配置里没有可导入的 MCP": "В этой конфигурации нет MCP, доступных для импорта",
+  "预览失败": "Не удалось создать предпросмотр",
+  "JSON 解析失败": "Не удалось разобрать JSON",
+  "导入失败": "Не удалось выполнить импорт",
+  "替换会删除{scope}": "Замена удалит {scope}",
+  "该项目": "этот проект",
+  "当前 Web profile": "Текущий Web profile",
+  "{warning}中未出现在 JSON 里的 MCP。确认继续？": "MCP из {warning}, которых нет в JSON. Все равно продолжить?",
+  "{warning}中未出现在这份来源里的 MCP。确认继续？": "MCP из {warning}, которых нет в этом источнике. Продолжить?",
+  "无": "Нет",
+  "更新：{names}": "Обновление: {names}",
+  "移除：{names}": "Удаление: {names}",
+  "提示：{warning}": "Примечание: {warning}",
+  "项目级": "Уровень проекта",
+  "没检测到这个项目的项目级 MCP 配置（.mcp.json / .codex/config.toml / .pi/mcp.json / opencode.json 等），可在下面手动粘贴": "Конфигурация MCP уровня проекта для этого проекта не обнаружена (.mcp.json / .codex/config.toml / .pi/mcp.json / opencode.json и т.д.) — можно вставить вручную ниже",
+  "没检测到本机客户端的全局 MCP 配置（~/.claude.json / ~/.codex/config.toml / ~/.config/opencode/opencode.json 等），可在下面手动粘贴": "Глобальная конфигурация MCP локальных клиентов не обнаружена (~/.claude.json / ~/.codex/config.toml / ~/.config/opencode/opencode.json и т.д.) — можно вставить вручную ниже",
+  "导入 MCP{scope}": "Импорт MCP {scope}",
+  "（{name}）": " — область {name}",
+  "从本机客户端导入{layer}配置（只读，不修改它们的文件）": "Импорт конфигурации {layer} из локальных клиентов (только чтение, их файлы не изменяются)",
+  "正在扫描本机客户端配置…": "Сканирование конфигураций локальных клиентов…",
+  "{count} 个 MCP：{names}": "Число серверов MCP: {count}; имена: {names}",
+  "没有可导入的 MCP": "Нет MCP для импорта",
+  "含需掩码字段：{names}（导入后在详情页可用眼睛查看）": "Содержит поля для маскировки: {names} (после импорта их можно посмотреть на странице деталей по значку глаза)",
+  "环境变量未设置：{names}（导入后该处会得到空值）": "Переменные окружения не заданы: {names} (после импорта они будут пустыми)",
+  "{count} 条提示，导入时逐条列出": "Замечаний: {count}; при импорте они перечисляются по одному",
+  "或粘贴 JSON：支持 Claude/Cursor/Cline/Roo 的 mcpServers、VS Code 的 servers，以及单个 MCP 对象": "Или вставьте JSON: поддерживаются mcpServers из Claude/Cursor/Cline/Roo, servers из VS Code и одиночный объект MCP",
+  "合并（同名更新）": "Объединить (обновление по имени)",
+  "替换该项目": "Заменить этот проект",
+  "替换当前 Profile": "Заменить текущий профиль",
+  "取消选择来源": "Очистить выбранный источник",
+  "导入中…": "Импорт…",
+  "确认从来源导入": "Подтвердить импорт из источника",
+  "解析中…": "Разбор…",
+  "预览": "Предпросмотр",
+  "确认导入": "Подтвердить импорт",
+  "解析并预览": "Разобрать и показать предпросмотр",
+  "导出失败": "Ошибка экспорта",
+  "已开始下载 {filename}": "Загрузка началась: {filename}",
+  "下载失败：{error}（可改用「复制 JSON」）": "Не удалось загрузить: {error} (можно использовать «Копировать JSON»)",
+  "导出项目 MCP{scope}": "Экспорт MCP проекта{scope}",
+  "正在读取项目配置…": "Чтение конфигурации проекта…",
+  "共 {count} 个 MCP{suffix}": "Всего серверов MCP: {count}{suffix}",
+  "，含 exclude（{names}）": ", включая exclude ({names})",
+  "这是完整配置：字面写死的凭据（URL 里的 token、字面 header / env 值）会原样出现在这里，请按密钥对待。用 ${VAR} 引用的位置保持引用写法，不会被解析成明文。": "Это полная конфигурация: жёстко прописанные учётные данные (токены в URL, буквальные значения header / env) отображаются здесь как есть — обращайтесь с ними как с секретами. Ссылки вида ${VAR} сохраняются в виде ссылок и не подставляются открытым текстом.",
+  "格式与 .dsh/mcp.json 一致：可以直接放进目标工作区的 .dsh/mcp.json，或用「导入 MCP」粘贴回来（粘贴只读取 mcpServers，exclude 需要手动设）。": "Формат совпадает с .dsh/mcp.json: можно вставить напрямую в .dsh/mcp.json целевого рабочего пространства или вставить обратно через «Импорт MCP» (при вставке читается только mcpServers; exclude нужно задать вручную).",
+  "无法预览目标工作区": "Не удалось открыть предпросмотр целевого рабочего пространства",
+  "源：{source}。复制在宿主内完成，配置与凭据不会经过浏览器。": "Источник: {source}. Копирование выполняется внутри хоста; конфигурация и учётные данные не проходят через браузер.",
+  "目标工作区": "Целевое рабочее пространство",
+  "选择目标工作区…": "Выберите целевое рабочее пространство…",
+  "{name}（{count} 个 MCP）{suffix}": "Сервер {name}: MCP: {count}{suffix}",
+  " · 配置无效": " · некорректная конфигурация",
+  "没有其他已注册的工作区：先在 DSH 里打开另一个项目，它会出现在顶部标签页里。": "Других зарегистрированных рабочих пространств нет: сначала откройте другой проект в DSH, и он появится на верхней панели вкладок.",
+  "要复制的 MCP（{selected}/{total}）": "MCP для копирования ({selected}/{total})",
+  "全不选": "Снять все",
+  "全选": "Выбрать все",
+  "目标已有同名条目时按下方选择处理": "Если в цели уже есть элемент с тем же именем, применить выбранный ниже вариант",
+  "跳过目标同名": "Пропускать одноимённые в цели",
+  "覆盖目标同名": "Перезаписывать одноимённые в цели",
+  "写入结果预览": "Предпросмотр результата записи",
+  "正在读取目标工作区配置…": "Чтение конфигурации целевого рабочего пространства…",
+  "选择已变化，正在按当前选择重算…": "Выбор изменён, выполняется пересчёт для текущего выбора…",
+  "等预览算出当前选择的结果": "Дождитесь расчёта предпросмотра для текущего выбора",
+  "复制中…": "Копирование…",
+  "已刷新项目 MCP，共 {count} 个": "MCP проекта обновлены. Всего: {count}",
+  "已刷新，共 {count} 个 MCP": "Обновлено MCP: {count}",
+  "{method} 成功": "{method} выполнено успешно",
+  "{method} 失败": "{method} не удалось",
+  "已启用 ": "Включено ",
+  "已禁用 ": "Отключено ",
+  "已重连 {name}": "Повторно подключено {name}",
+  "已请求重连 {name}": "Запрошено переподключение {name}",
+  "确认移除 MCP「{name}」？将从{scope}中删除。": "Удалить MCP «{name}»? Он будет удалён из {scope}.",
+  "当前 Web profile 配置": "Текущая конфигурация веб-профиля",
+  "已屏蔽 {name}，对运行中的会话立即生效": "{name} заблокирован, изменения сразу действуют для запущенных сессий",
+  "已取消屏蔽 {name}，对运行中的会话立即生效": "{name} разблокирован, изменения сразу действуют для запущенных сессий",
+  "该 MCP 来自其他配置层，配置只读，无法查看具体值": "Этот MCP из другого слоя конфигурации; конфигурация доступна только для чтения, просмотреть конкретные значения нельзя",
+  "读取配置失败": "Не удалось прочитать конфигурацию",
+  "已保存 {name}": "{name} сохранён",
+  "已添加 {name}": "Добавлено: {name}",
+  "保存失败": "Не удалось сохранить",
+  "添加失败": "Не удалось добавить",
+  "已导入 MCP": "MCP импортирован",
+  "已安装所选 MCP": "Выбранный MCP установлен",
+  "已复制": "Скопировано",
+  "调用失败": "Ошибка вызова",
+  "（配置无效：{error}）": "(Недопустимая конфигурация: {error})",
+  "技能服务未连接": "Сервис навыков не подключён",
+  "{count} 个项目 MCP 未能挂载到会话": "Не удалось подключить к сессии проектные MCP. Количество: {count}",
+  "。首个原因：{reason}　点开对应条目查看每一条的具体错误。": ". Первая причина: {reason} Откройте соответствующий пункт, чтобы увидеть конкретную ошибку по каждой из них.",
+  "　本项目当前有 {count} 个会话在运行。": "В этом проекте сейчас есть запущенные сессии. Количество: {count}.",
+  "{count} 个项目 MCP 的工具无法隔离（会出现在所有项目的会话里）": "Инструменты проектных MCP невозможно изолировать. Количество: {count}; они будут видны в сессиях всех проектов.",
+  "屏蔽未能写入会话作用域": "Не удалось записать блокировку в область действия сессии",
+  "正在升级到 v{version}…": "Обновление до v{version}…",
+  "已升级到 v{version}，重启宿主后生效": "Обновлено до v{version}; вступит в силу после перезапуска хоста",
+  "升级失败：{text}": "Не удалось обновить: {text}",
+  "本地链接安装，无法一键升级{suffix}": "Установка по локальной ссылке, обновление в один клик недоступно{suffix}",
+  "（当前 v{version}）": "(текущая v{version})",
+  "新版本 v{version} 可用": "Доступна новая версия v{version}",
+  "宿主代码在进程内执行，不重启等于没升级。": "Код хоста выполняется внутри процесса: без перезапуска обновление не вступит в силу.",
+  "升级由官方 pluginManager 执行，装完需要重启宿主。": "Обновление выполняется официальным pluginManager; после установки требуется перезапуск хоста.",
+  "升级由官方 pluginManager 执行，装完需要重启宿主": "Обновление выполняется официальным pluginManager; после установки требуется перезапуск хоста",
+  "升级": "Обновить",
+  "看这次改了什么": "Посмотреть изменения",
+  "查看更新方式": "Посмотреть способ обновления",
+  "本版本内不再提示": "Больше не показывать в этой версии",
+  "写入当前 Web profile 的 MCP 配置，所有项目共享": "Запись конфигурации MCP в текущий Web-профиль, общая для всех проектов",
+  "{path}（.dsh/mcp.json，只对该项目的会话生效）": "{path} (.dsh/mcp.json, действует только для сессий этого проекта)",
+  "还没有项目 MCP。点上方「添加项目 MCP」，或去「发现市场」安装。": "Проектных MCP пока нет. Нажмите «Добавить проектный MCP» выше или установите в «Обзоре маркетплейса».",
+  "共享的全局 MCP": "Общий глобальный MCP",
+  "项目 MCP": "MCP проекта",
+  "此项目还没有 MCP": "В этом проекте пока нет MCP",
+  "MCP 来源": "Источник MCP",
+  "全局共享": "Общий глобальный",
+  "搜索参数需要正整数": "Параметры поиска должны быть целыми положительными числами",
+  "已显示 {shown} / 共 {total} 条": "Показано {shown} из {total}",
+  "正在连接 skills 服务…": "Подключение к службе skills…",
+  "{visible}/{total} 可见": "Видно {visible}/{total}",
+  "新版本与当前 DSH 不兼容，未升级。": "Новая версия несовместима с текущим DSH; обновление не выполнено.",
+  "该包没有声明组合包，不能作为插件安装。": "Этот пакет не объявляет пакет-набор, поэтому не может быть установлен как плагин.",
+  "版本号不合法，未升级。": "Недопустимый номер версии; обновление не выполнено.",
+  "无法确定要升级哪个包，未升级。": "Не удалось определить, какой пакет обновлять; обновление не выполнено.",
+  "在 profile 里找不到这个插件，未升级。": "Плагин не найден в профиле; обновление не выполнено.",
+  "宿主正在停止，未升级；请重启后再试。": "Хост останавливается; обновление не выполнено. Перезапустите и попробуйте снова.",
+  "该包正在被使用，未升级。": "Пакет используется; обновление не выполнено.",
+  "构建授权已过期，未升级；请重试。": "Срок действия авторизации сборки истёк; обновление не выполнено. Повторите попытку.",
+  "当前 profile 由应用托管，不允许在这里改动。": "Текущий профиль управляется приложением и не может быть изменён здесь.",
+  "这一项无法被单独改动（随 DSH 提供）。": "Этот элемент нельзя изменить отдельно (поставляется вместе с DSH).",
+  "错误码 {code}": "Код ошибки {code}",
+  "pnpm 退出码 {code}": "Код выхода pnpm: {code}",
+  "升级失败（{bits}）：": "Не удалось выполнить обновление ({bits}):",
+  "，": ", ",
+  "升级失败：": "Не удалось выполнить обновление:",
+  "升级失败（{bits}）。": "Не удалось выполнить обновление ({bits}).",
+  "升级失败。": "Не удалось обновить.",
+  "本次更新内容": "Что нового в этом обновлении",
+  "v{version} 的更新": "Что нового в версии {version}",
+  "这些变化你可能想知道": "Эти изменения могут вас заинтересовать",
+  "知道了": "Понятно",
+  "已让位给另一个 MCP 管理插件": "Уступил место другому плагину управления MCP",
+  "检测到 {name} 已挂载，本面板不再注册入口，以免两个面板互相遮挡、同时改写同一份配置。": "Обнаружено, что {name} уже подключён, поэтому эта панель больше не регистрирует точку входа, чтобы панели не перекрывали друг друга и не изменяли одну и ту же конфигурацию.",
+  "另一个 MCP 管理插件": "Другой плагин управления MCP",
+  "卸载其中一个后重启 DSH 即可恢复。": "Удалите один из них и перезапустите DSH, чтобы восстановить работу.",
+  "旧机制停用": "Устаревший механизм отключён",
+  "已停用": "Отключено",
+  "模型不会自动调用它": "Модель не будет вызывать его автоматически",
+  "模型不用": "Не вызывается моделью",
+  "你不能用 /名字 手动调用它": "Вы не можете вызвать его вручную с помощью /имя",
+  "不可手调": "Недоступно для ручного вызова",
+  "模型只会收到「{scope}」那一份": "Модель получит только копию «{scope}»",
+  "被遮蔽": "Затенён",
+  "另有 {names}": "Плюс {names}",
+  "同名 {count} 份": "Одинаковых имён: {count}",
+  "：已停用": ": отключено",
+  "内置技能只读": "Встроенные навыки доступны только для чтения",
+  "面板没能定位这条技能的目录（技能目录可能是符号链接），因此读不到它的调用权限——文件本身可能是好的": "Панели не удалось найти каталог этого навыка (возможно, это символическая ссылка), поэтому права вызова прочитать не удалось — сам файл может быть в порядке",
+  "SKILL.md 的 frontmatter 读不出来（宿主会跳过这条技能），无法判断它的调用权限": "Не удалось прочитать frontmatter SKILL.md (хост пропустит этот навык), поэтому права вызова определить невозможно",
+  "（加载中…）": "(Загрузка…)",
+  "读取失败": "Ошибка чтения",
+  "宿主未返回原因": "Хост не вернул причину",
+  "（无正文）": "(Нет текста)",
+  "内置只读": "Встроенный, только для чтения",
+  "已启用": "Включено",
+  "模型可调用": "Вызывается моделью",
+  "模型不可调用": "Недоступно для вызова моделью",
+  "调用权限未知": "Права на вызов неизвестны",
+  "用户不可调用": "Недоступно для вызова пользователем",
+  "这是旧版启停机制（改名成 .disabled）留下的条目；恢复后请用新的停用方式": "Эта запись осталась от старого механизма включения/отключения (переименования в .disabled); после восстановления используйте новый способ отключения",
+  "旧机制残留": "Остаток старого механизма",
+  "删除技能": "Удалить навык",
+  "技能属性": "Свойства навыка",
+  "（未报告）": "(Не сообщается)",
+  "旧机制停用（SKILL.md.disabled）——点「启用」把它改回来": "Отключено старым механизмом (SKILL.md.disabled) — нажмите «Включить», чтобы вернуть обратно",
+  "已停用（disable-model-invocation: true + user-invocable: false）": "Отключено (disable-model-invocation: true + user-invocable: false)",
+  "未知（读不到这个文件）": "Неизвестно (не удаётся прочитать этот файл)",
+  "模型自动调用": "Автовызов модели",
+  "{name}：允许模型自动调用": "{name}: разрешить автовызов модели",
+  "写入 SKILL.md 的 disable-model-invocation。宿主用文件监听盯技能根，改动约 0.25 秒就生效（实测中位数 246ms），不必重启": "Записывает disable-model-invocation в SKILL.md. Хост отслеживает корень навыков через file watcher, изменения вступают в силу примерно за 0,25 секунды (медиана по замерам — 246 мс), перезапуск не нужен",
+  "允许": "Разрешить",
+  "禁止": "Запрещено",
+  "未知": "Неизвестно",
+  "用户可调用": "Доступно для вызова пользователем",
+  "{name}：允许用户手动调用": "{name}: разрешить ручной вызов пользователем",
+  "写入 SKILL.md 的 user-invocable：关掉后你就不能用 /名字 手动调用它（模型仍可自动调用）。与上面那个一起关掉就是「已停用」": "Записывает user-invocable в SKILL.md: после отключения вы больше не сможете вызывать его вручную через /имя (модель по-прежнему может вызывать его автоматически). Отключение вместе с параметром выше означает статус «Отключено».",
+  "同名遮蔽": "Затенение одинаковых имён",
+  "实际生效": "Фактически действует",
+  "来自 {scope}，模型只会收到那一份；本行是另一个作用域里的副本。": "Поступает из {scope}; модель получит только эту копию. Данная строка — копия в другой области видимости.",
+  "未检测到跨作用域同名遮蔽，本份已进入模型目录。": "Затенение одинаковых имён между областями видимости не обнаружено; эта копия включена в каталог модели.",
+  "安装 {name}": "Установить {name}",
+  "上游未提供许可信息": "Исходный проект не предоставил информацию о лицензии",
+  "上游页面": "Страница исходного проекта",
+  "外部源（skillhub.cn）": "Внешний источник (skillhub.cn)",
+  "本插件未核验": "Не проверено этим плагином",
+  "只做来源披露，不做许可判定、不做安全审查": "Только указание источника: без определения лицензии и без проверки безопасности",
+  "发布方": "Издатель",
+  "已认证{suffix}": "Проверено{suffix}",
+  "：{name}": "Издатель: {name}",
+  "未提供认证信息": "Данные верификации не предоставлены",
+  "安全扫描": "Проверка безопасности",
+  "上游未提供扫描结论": "Источник не предоставил результатов сканирования",
+  "运行前提": "Требования",
+  "需要 API Key": "Требуется API-ключ",
+  "不需要 API Key": "API-ключ не требуется",
+  "它会带来什么": "Что это даёт",
+  "进入模型上下文": "Входит в контекст модели",
+  "技能正文会作为指令注入会话": "Текст навыка внедряется в сессию как инструкции",
+  "可执行片段": "Исполняемое содержимое",
+  "上游未提供清单，本插件未核验：正文可能引用 scripts/ 等可执行文件": "Источник не предоставил манифест, плагин его не проверял: текст может ссылаться на исполняемые файлы, например scripts/",
+  "含 scripts/ 目录": "Содержит каталог scripts/",
+  "无 scripts/ 目录": "Нет каталога scripts/",
+  "工具权限": "Разрешения инструментов",
+  "上游未提供，本插件未核验": "Не предоставлено исходным проектом, не проверено этим плагином",
+  "未声明": "Не указано",
+  "　安装时创建": " Создаётся при установке",
+  "没有可写入的技能目录": "Нет доступного для записи каталога навыков",
+  "宿主报告的作用域都是只读的（例如只有内置技能）。装不了任何位置——先确认 DSH 的用户级技能目录存在且可写。": "Все области, сообщённые хостом, доступны только для чтения (например, только встроенные навыки). Установить ничего никуда нельзя — сначала убедитесь, что пользовательский каталог навыков DSH существует и доступен для записи.",
+  "我知道这是外部来源、本插件未做核验，愿意自行承担安装后的风险。": "Я понимаю, что это внешний источник, не проверенный данным плагином, и принимаю на себя риск установки.",
+  "先勾选上面的确认": "Сначала установите флажок подтверждения выше",
+  "确认并安装": "Подтвердить и установить",
+  "未知发布者": "Неизвестный издатель",
+  "下载 {count}": "Загрузок: {count}",
+  "（上游未提供说明）": "(Описание не предоставлено разработчиком)",
+  "已认证": "Проверено",
+  "需 API Key": "Требуется API-ключ",
+  "本地已有同名技能": "Навык с таким именем уже существует локально",
+  "来自 skillhub.cn": "С skillhub.cn",
+  "在 skillhub.cn 上查看": "Открыть на skillhub.cn",
+  "搜索失败": "Ошибка поиска",
+  "确认删除技能「{name}」？{target}会从磁盘移除，不可撤销。": "Удалить навык «{name}»? {target} будет удалён с диска, это действие нельзя отменить.",
+  "整个目录（含 scripts/references）": "Весь каталог (включая scripts/references)",
+  "该文件": "Этот файл",
+  "技能面板": "Панель навыков",
+  "技能发现市场": "Маркетплейс для поиска навыков",
+  "skillhub.cn（外部源）": "skillhub.cn (внешний источник)",
+  "正在搜索…": "Поиск…",
+  "已显示 {shown} / 共 {total} 条 · 装入{scope}": "Показано {shown} из {total} · Установить в {scope}",
+  "当前宿主进程还没有外部源接口": "В текущем хост-процессе пока нет интерфейса внешних источников",
+  "面板已更新，但这个正在运行的宿主进程是在更新之前启动的，所以它不认识 skillHubSearch。重启宿主（dsh 进程）后即可使用。": "Панель обновлена, но этот запущенный хост-процесс был запущен до обновления и не распознаёт skillHubSearch. Перезапустите хост (процесс dsh), чтобы использовать его.",
+  "连接 skillhub.cn 失败": "Не удалось подключиться к skillhub.cn",
+  "没有匹配的外部技能。": "Подходящие внешние навыки не найдены.",
+  "加载更多失败": "Не удалось загрузить ещё",
+  "加载更多": "Загрузить ещё",
+  "外部源，本插件未核验。": "Внешний источник, не проверен этим плагином.",
+  "skillhub.cn 上的技能由任何人发布，条目里没有许可信息；安装前会把上游给的发布方认证与安全扫描结论摆出来，但那不等于本插件的审查结论。收录 ≠ 背书。": "Навыки на skillhub.cn может публиковать кто угодно, и в записях нет сведений о лицензии; перед установкой показываются результаты проверки издателя и сканирования безопасности, полученные от источника, но это не выводы проверки самого плагина. Включение в каталог ≠ одобрение.",
+  "MCP 市场服务未连接（面板仍可用）": "Сервис магазина MCP не подключён (панель по-прежнему работает)",
+  "技能服务未连接（需要宿主挂载 dsh-skill）": "Сервис навыков не подключён (требуется монтирование dsh-skill в хосте)",
+  "上下文": "Контекст",
+  "上下文读取失败": "Не удалось прочитать контекст",
+  "已用上下文": "Использовано контекста",
+  "提示词缓存": "Кэш промптов",
+  "新增 {fresh}": "Добавлено: {fresh}",
+  "工具结果": "Результаты инструментов",
+  "工具定义": "Определения инструментов",
+  "会话内容": "Содержание диалога",
+  "附件": "Вложения",
+  "构成视图": "Вид композиции",
+  "块图": "Блоки",
+  "网格": "Сетка",
+  "没有可画的内容": "Нечего рисовать",
+  "最近的工具搜索": "Недавние поиски инструментов",
+  "关键词": "Ключевое слово",
+  "剩余空间": "Свободное место",
+  "系统提示词": "Системный промпт",
+  "接近上限": "Близко к лимиту",
+  "偏高": "Повышенный",
+  "健康": "В норме",
+  "正在读取上下文…": "Чтение контекста…",
+  "还没有可排布的上下文内容": "Пока нет содержимого контекста для размещения",
+  "这一类还没有内容": "В этой категории пока ничего нет",
+  "未知会话": "Неизвестная сессия",
+  "会话": "Сессия",
+  "命中": "Из кэша",
+  "整场 {percent}": "За всю сессию {percent}",
+  "{label}：{size} {unit}": "Значение для {label}: {size} {unit}",
+  "第 {turn} 轮：{size} token（缓存命中 {cache}）": "Ход {turn}: токены — {size} (из кэша: {cache})",
+  "第 {turn} 轮": "Ход {turn}",
+  "字符": "символы",
+  "已用上下文 {percent}": "Использовано контекста {percent}",
+  "目录": "Каталог",
+  "{names} 的工具按需搜索": "Инструменты от {names} ищутся по мере необходимости",
+  " 等 {count} 台": " и всего: {count}",
+  "{chars} 字符／轮": "{chars} символов / ход",
+  "截掉 {count} 个": "Обрезано элементов: {count}",
+  "截掉的只能靠关键词碰运气；到「工具」页把「限制目录大小」调大就能全部列出。": "Обрезанные можно наугад найти только по ключевым словам; увеличьте «Ограничение размера каталога» на вкладке «Инструменты», чтобы вывести их все.",
+  "系统": "Система",
+  "剩余": "Свободно",
+  "现在没有会话在运行": "Сейчас нет запущенных сеансов",
+  "还没有会话发出过请求": "Ни один сеанс ещё не отправлял запросов",
+  "跑起来之后，这里会显示每个会话占用了多少上下文。": "После запуска здесь будет показано, сколько контекста использует каждый сеанс.",
+  "{count} 个会话正在运行": "Активных сессий: {count}",
+  "← 全部会话": "← Все сеансы",
+  "生成中": "Генерация",
+  "还没有数据": "Данных пока нет",
+  " · {count} 次请求": "Запросов: {count}",
+  "已用 {percent} · 还剩 {free}": "Использовано {percent} · осталось {free}",
+  " · 大约还能发 {count} 条": "Примерная ёмкость в сообщениях: {count}",
+  "上下文被谁占着": "Что занимает контекст",
+  "每格 {size}，共 {count} 格": "Размер ячейки: {size}; всего ячеек: {count}",
+  "工具数": "Кол-во инструментов",
+  "占上下文": "Доля контекста",
+  "搜索次数": "Поиски",
+  "按名 {byName} · 关键词 {byKeyword}": "{byName} по имени · {byKeyword} по ключевому слову",
+  "其余 {count} 项": "Ещё {count}",
+  "未知工具": "Неизвестный инструмент",
+  "{count} 条消息": "Сообщений: {count}",
+  "{count} 轮": "Раундов: {count}",
+  "{count} 个工具的 schema": "Схем инструментов: {count}",
+  "读取失败，正在重试": "Не удалось прочитать, повторная попытка",
+  "明细": "Подробности",
+  "按分类筛选": "Фильтр по категории",
+  "每轮用掉多少": "Расход за ход",
+  "峰值 {peak} · 最新 {latest}": "Пик {peak} · последний {latest}",
+  "按名": "По имени",
+  "（空）": "(пусто)",
+  "这是上一轮的读数，本轮还在生成": "Показатели предыдущего хода; текущий ещё генерируется",
+  "这是最近一轮的读数": "Показатели последнего хода",
+  "{turns} 轮": "Ходов: {turns}",
+  "更新中": "обновление",
+  "一次搜回几个": "Результатов за поиск",
+  "模型搜一次最多拿回几个工具。调小可能漏掉要用的那个，调大每次多占一点上下文。默认 10。": "Сколько инструментов возвращает один поиск. Меньше — можно пропустить нужный; больше — каждый раз занимает чуть больше контекста. По умолчанию 10.",
+  "同时记住几个搜到的工具": "Сколько найденных инструментов держать под рукой",
+  "搜到过的工具会留在手边直接用。超了就先淘汰最久没用的。默认 20。": "Найденные инструменты остаются под рукой для прямого вызова. При превышении лимита первым удаляется тот, которым дольше всего не пользовались. По умолчанию 20.",
+}
+
 // ── 文案层（locale） ────────────────────────────────────────────────────
 //
 // 面板的每一句用户可见文案都走这里的 t()。两种语言：源码里的中文字面量是**基准**
@@ -935,6 +1946,87 @@ const LOCALE_NS = 'dsh-toolbox-ui';
 
 /** 英文词典：键是源码里的中文字面量（含 {占位符}），值是英文。 */
 const EN_DICT = {
+  // 内置工具别名：API 名保持不变，表里存中文原文，渲染时经 t() 求值。
+  '切换工作目录': 'Change working directory',
+  '读取文件': 'Read file',
+  '写入文件': 'Write file',
+  '编辑文件': 'Edit file',
+  '查看图片': 'View image',
+  '应用补丁': 'Apply patch',
+  '结构化编辑': 'Structured editing',
+  '查找文件': 'Find files',
+  '搜索文件内容': 'Search file contents',
+  '转换文档': 'Convert document',
+  '重算表格': 'Recalculate spreadsheet',
+  '渲染文档': 'Render document',
+  '运行命令': 'Run command',
+  '打开终端': 'Open terminal',
+  '向终端发送': 'Send to terminal',
+  '读取终端': 'Read terminal',
+  '发送终端信号': 'Signal terminal',
+  '关闭终端': 'Close terminal',
+  '列出终端': 'List terminals',
+  '列出用户终端': 'List user terminals',
+  '读取用户终端': 'Read user terminal',
+  '网页搜索': 'Search web',
+  '抓取网页': 'Fetch webpage',
+  '浏览器操作': 'Browser action',
+  '提取网页数据': 'Extract webpage data',
+  '打开网页': 'Open webpage',
+  '观察页面': 'Observe page',
+  '网页截图': 'Screenshot webpage',
+  '管理标签页': 'Manage tabs',
+  '列出 MCP 资源': 'List MCP resources',
+  '列出资源模板': 'List resource templates',
+  '读取 MCP 资源': 'Read MCP resource',
+  '待办清单': 'Todo list',
+  '查看当前目标': 'View current goal',
+  '创建持续目标': 'Create persistent goal',
+  '更新目标': 'Update goal',
+  '退出计划模式': 'Exit plan mode',
+  '列出后台任务': 'List background jobs',
+  '读取任务输出': 'Read job output',
+  '停止后台任务': 'Stop background job',
+  '委派子任务': 'Delegate subtask',
+  '带上下文委派': 'Delegate with context',
+  '列出子代理模型': 'List subagent models',
+  '给子代理发消息': 'Message subagent',
+  '列出子代理': 'List subagents',
+  '中断子代理': 'Interrupt subagent',
+  '等待子代理': 'Wait for subagent',
+  '编排多代理': 'Orchestrate agents',
+  '创建团队任务': 'Create team task',
+  '查看团队任务': 'View team task',
+  '列出团队任务': 'List team tasks',
+  '更新团队任务': 'Update team task',
+  '按别名委派': 'Delegate by alias',
+  '加载技能': 'Load skill',
+  '向用户提问': 'Ask user',
+  '交付文件': 'Deliver files',
+  '提议操作': 'Propose action',
+  '创建定时任务': 'Create scheduled task',
+  '列出定时任务': 'List scheduled tasks',
+  '查看定时任务': 'View scheduled task',
+  '编辑定时任务': 'Edit scheduled task',
+  '代码导航': 'Navigate code',
+  '创建工作树': 'Create worktree',
+  '进入工作树': 'Enter worktree',
+  '退出工作树': 'Exit worktree',
+  '加载工作区依赖': 'Load workspace dependencies',
+  '列出工作区': 'List workspaces',
+  '管理插件': 'Manage plugins',
+  '插件市场': 'Plugin market',
+  '列出 Cordis 条目': 'List Cordis entries',
+  '查询 Cordis 条目': 'Query Cordis entries',
+  '检查 Cordis 接口': 'Inspect Cordis interfaces',
+  '运行代码': 'Run code',
+  '列出会话': 'List sessions',
+  '搜索会话': 'Search sessions',
+  '追踪会话': 'Trace session',
+  '读取会话事件': 'Read session event',
+  '搜索会话事件': 'Search session events',
+  '追踪会话事件': 'Trace session event',
+  '循环任务': 'Recurring task',
   // —— 作用域与来源标签 ——
   '项目 · .dsh/skills': 'Project · .dsh/skills',
   '项目 · .agents/skills': 'Project · .agents/skills',
@@ -1043,6 +2135,30 @@ const EN_DICT = {
   '全局': 'Global',
   '全局（当前 profile）': 'Global (current profile)',
   '全局配置': 'Global configuration',
+  '宿主管辖 · 只读': 'Host-managed · read-only',
+  '宿主的 MCP 管理器（只读）': 'The host MCP manager (read-only)',
+  '宿主侧决定': 'Decided by the host',
+  '宿主管辖': 'Host-managed',
+  '由 DSH 的 MCP 管理器管辖': 'Managed by the DSH MCP manager',
+  '此 MCP 由 DSH 的 MCP 管理器管辖（profile / 其它插件 / 设置页）。本面板只读：连接、启停与配置请在宿主侧修改；这里只显示它的状态与工具数。': 'This MCP server is managed by the DSH MCP manager (profile / another plugin / Settings). This panel is read-only: change its connection, enablement, and configuration on the host side; only its status and tool count are shown here.',
+  '宿主侧配置（本面板不可见）': 'Configured on the host side (not visible here)',
+  '宿主管辖，只读': 'Host-managed, read-only',
+  '由 DSH 的 MCP 管理器管辖，本面板只读': 'Managed by the DSH MCP manager; this panel is read-only',
+  '宿主配置': 'Host configuration',
+  // —— 宿主管辖 MCP 的结构化 code / 状态文案（host-mcp-servers.js 只传 code + 原始 detail）——
+  '同名宿主管辖': 'Also host-managed',
+  '另有一个同名的宿主管辖 MCP 服务器，由 DSH 的 MCP 管理器挂载。本面板这一行可正常编辑；要改宿主管辖的那条，请到宿主侧（profile / 其它插件 / 设置页）。': 'There is also a host-managed MCP server with the same name, mounted by the DSH MCP manager. This panel can edit your row normally; to change the host-managed one, use the host side (profile / another plugin / Settings).',
+  '已移除但释放失败': 'Removed but release failed',
+  '此服务器已从宿主配置中移除，但宿主未能确认清理完成；它只是残留记录，会在宿主完成清理或重启后消失。': 'This server was removed from the host configuration, but the host could not confirm cleanup. It is only a leftover record and will disappear after the host completes cleanup or restarts.',
+  '读取宿主管辖的 MCP 清单失败': 'Could not read the host-managed MCP list',
+  '宿主 mcpManager.list() 返回了无效结果': 'The host mcpManager.list() returned an invalid result',
+  '该服务器由宿主的 MCP 管理器管辖，本面板只读，不读取它的工具定义': 'This server is managed by the host MCP manager; this panel is read-only and does not read its tool definitions',
+  '缺少凭据': 'Missing credentials',
+  'MCP 重连次数用尽，连接已放弃': 'MCP reconnect attempts exhausted; connection abandoned',
+  '连接已断开（未启用自动重连）': 'Connection closed (automatic reconnect is disabled)',
+  '上一代连接未确认关闭，已阻止替换': 'The previous connection generation was not confirmed closed; replacement was blocked',
+  '插件激活失败': 'Plugin activation failed',
+  '关闭未确认或本地清理失败': 'Close not confirmed or local cleanup failed',
   '项目配置': 'Project configuration',
   '选择左侧的一个 MCP': 'Select an MCP on the left',
   '这里会显示它的连接配置、已注册的工具，以及连接失败时的诊断。':
@@ -1100,7 +2216,7 @@ const EN_DICT = {
   '导出全局 MCP': 'Export global MCP',
   '导出全局': 'Export global',
   '导出全局层的 MCP 配置（JSON，可备份或迁移）。注意：面板添加过的条目已是实际值，可能含明文凭据': 'Export the global-layer MCP config (JSON, for backup or migration). Note: entries added through the panel are already resolved values, so they may contain plaintext credentials',
-  '这是全局层的完整配置。⚠️ 通过面板添加的条目在 profile 里已是**求值后的实际值**，因此 URL 里的 token、header / env 的字面值会原样出现在这里，请按密钥对待。手写的 ${VAR} 模板（!!js 表达式）会保留引用写法。': 'This is the full config of the global layer. ⚠️ Entries added through the panel are stored in the profile as **resolved values**, so tokens in URLs and literal header / env values appear here verbatim — treat this as a secret. Hand-written templates (!!js expressions) keep their reference form.',
+  '这是全局层的完整配置。⚠️ 字面写入的凭据会原样出现在这里，请按密钥对待。!!js 表达式保留源码；展示和导出不会把它求值为实际值。': 'This is the full global configuration. ⚠️ Literal credentials appear here verbatim; treat this as a secret. !!js expressions retain their source, and display/export does not evaluate them.',
   '格式与 .dsh/mcp.json 一致：可以放进目标工作区的 .dsh/mcp.json，或用「导入 MCP」粘贴回来（粘贴到全局层就是同名更新）。全局层没有 exclude（那是项目屏蔽全局 MCP 的字段）。': 'Same format as .dsh/mcp.json: drop it into a target workspace\'s .dsh/mcp.json, or paste it back through "Import MCP" (pasting into the global layer updates by name). The global layer has no exclude (that field means "this project hides these global MCPs").',
   '复制项目 MCP': 'Copy project MCP',
   '复制项目 MCP 到另一个工作区': 'Copy project MCP to another workspace',
@@ -1166,12 +2282,10 @@ const EN_DICT = {
   '参数': "Args",
   '工作目录': "Working directory",
   '是': "Yes",
-  '否（补丁中 disabled: true）': "No (disabled: true in patch)",
   '配置来源': "Config source",
   '{base}，另有 {count} 条同名条目由其他配置层提供（{ids}）': "{base}, plus {count} other same-named entries from another config layer ({ids})",
   '同一 serverName 在 loader 里还有 {count} 条条目，由其他配置层提供（{items}）。mcp-client 在连接期按作用域判重，同名条目里只有一条能连上；本面板只能编辑/移除属于当前 profile 的那条。': "The same serverName also exists as {count} more loader entries owned by other config layers ({items}). mcp-client rejects duplicates per registration scope at connect time, so only one of them can connect; this panel can only edit/remove the entry owned by the current profile.",
   '（已禁用）': " (disabled)",
-  '全局配置（在「全局」标签页可编辑）': "Global config (editable on the \"Global\" tab)",
   '项目配置 .dsh/mcp.json（可编辑，本项目会话共享一份连接）': "Project config .dsh/mcp.json (editable, sessions in this project share one connection)",
   '当前 Web profile（可编辑）': "Current Web profile (editable)",
   '其他 bundle / Agent（只读）': "Other bundles / Agents (read-only)",
@@ -1189,9 +2303,6 @@ const EN_DICT = {
   '暂无工具': "No tools yet",
   '未检测到配置层冲突或工具归属歧义。': "No config layer conflicts or tool ownership ambiguity detected.",
   '请填写 MCP 名称': "Please enter an MCP name",
-  '工具超时和最大尝试次数必须是正整数': "Tool timeout and max attempts must be positive integers",
-  '重连延迟必须是有效正数且不超过 2147483647 ms': "Reconnect delay must be a valid positive number no greater than 2147483647 ms",
-  '首次延迟不能大于最大延迟': "Initial delay cannot exceed max delay",
   '隐藏原值：': "Hide original value: ",
   '显示原值：': "Show original value: ",
   '从预设模板快速填充（可选，命令需本机 npx/uvx）': "Quick-fill from a preset template (optional, command requires local npx/uvx)",
@@ -1213,6 +2324,24 @@ const EN_DICT = {
   '运行策略': "Runtime policy",
   '工具调用超时（毫秒）': "Tool invocation timeout (ms)",
   '首次连接失败时阻止插件启动': "Block plugin startup on initial connection failure",
+  '不支持的配置值': "Unsupported configuration value",
+  '全局配置（在此只读）': "Global configuration (read-only here)",
+  '项目配置 .dsh/mcp.json（当前面板只读）': "Project .dsh/mcp.json (read-only in this panel)",
+  '当前 Web profile（当前面板只读）': "Current Web profile (read-only in this panel)",
+  '请选择新的布尔值': "Choose the new boolean value",
+  '请为字段 {field} 提供新值，或恢复保留原值': "Provide a new value for {field}, or preserve the original value again",
+  '数字字段必须填写有效数字': "Numeric fields require valid numbers",
+  '表达式（原值已隐藏）': "Expression (original value hidden)",
+  '表达式配置（未求值）': "Expression configuration (not evaluated)",
+  '此配置只读，不能在这里保存': "This configuration is read-only and cannot be saved here",
+  '无法识别传输类型，不能安全编辑': "The transport type is not recognized; editing is unsafe",
+  '部分配置值不受当前面板支持，请在源配置中修正': "Some values are unsupported by this panel; correct them in the source configuration",
+  '配置值缺少可编辑的类型信息，请刷新后重试': "Configuration values lack editable type information; refresh and try again",
+  '字段 {field} 使用表达式，展示时不求值；保留时不改原文': "Field {field} uses an expression; displaying does not evaluate it, and preserving keeps its source unchanged",
+  '字段 {field} 的值不受当前面板支持': "The value of field {field} is unsupported by this panel",
+  '保留现有表达式：{field}': "Preserve the existing expression: {field}",
+  '此字段保留原值；取消保留后按下方新值替换': "This field preserves its original value; uncheck to replace it with the new value below",
+  '否': "No",
   // —— ToolSearch 延迟加载 ——
   // 主按钮（过滤器行那一颗）：ToolSearch 上线时只加了中文——英文界面下**主按钮显示中文**，
   // 而当时 parity 只覆盖表驱动标签，调用点上的字面量没人核对。新增词条必须同时过
@@ -1320,6 +2449,7 @@ const EN_DICT = {
   '搜索设置': "Search settings",
   '搜索设置是全局配置；切到「全局」作用域里改。': "Search settings are global; switch to the Global scope to change them.",
   '作用域': "Scope",
+  '更多作用域（{count}）': 'More scopes ({count})',
   // —— 工具页的分区/分类（内置按用途分组）——
   '类型': "Type",
   '按类型筛选': "Filter by type",
@@ -1749,6 +2879,8 @@ const EN_DICT = {
   '明细': "Details",
   '按分类筛选': "Filter by category",
   '每轮用掉多少': "How much each turn used",
+  // 趋势标题行的两个绝对量：只说"峰值"与"最新"，不放"约"字——它们就是宿主报的原值。
+  '峰值 {peak} · 最新 {latest}': "Peak {peak} · latest {latest}",
   '按名': "By name",
   '（空）': "(empty)",
   '这是上一轮的读数，本轮还在生成': "Numbers from the previous turn; this one is still generating",
@@ -1799,14 +2931,17 @@ let localeT = null;
  *  BCP 47 用连字符、部分宿主/老配置用下划线（en_US），两种分隔符都切。 */
 let localeActive = null;
 const localeIsEnglish = () => typeof localeActive === 'string' && localeActive.toLowerCase().split(/[-_]/)[0] === 'en';
+// Note: the Host owns language selection; content's two-variant fallback is separate — see .agents/notes/implemented/2026-12-13-russian-localization-content-fallback.md
+// Content has a two-variant contract (zh + English/original): an absent/unresolved active locale keeps the existing Chinese default.
+const localeIsChinese = () => typeof localeActive !== 'string' || localeActive.toLowerCase().split(/[-_]/)[0] === 'zh';
 /**
- * 送给**宿主**的语言标记（市场条目的文案用）。英文界面给 'en'，其余一律给 undefined。
+ * 送给**宿主**的语言标记（市场条目的文案用）。中文或语言服务未就绪时不传；
+ * 其余已选语言都请求英文字段，作为中文目录条目的 source-language 版本。
  *
- * 为什么给 undefined 而不是 'zh'：宿主那边 `pickLocalized` 的默认分支就是中文优先，
- * 不传字段 = 走默认 = 与改前逐字节一致。少传一个字段，老宿主、老面板、新面板三者
- * 的任何组合都不会改变中文用户看到的东西。
+ * 为什么中文仍给 undefined 而不是 'zh'：宿主 `pickLocalized` 的默认分支就是中文优先，
+ * 不传字段 = 走默认 = 与改前逐字节一致；无 locale 服务也继续保留这条默认语义。
  */
-const contentLocale = () => (localeIsEnglish() ? 'en' : undefined);
+const contentLocale = () => (localeIsChinese() ? undefined : 'en');
 
 /**
  * 从目录条目里取一条**随语言变**的文案（label / summary / access / vendor）。
@@ -1815,8 +2950,8 @@ const contentLocale = () => (localeIsEnglish() ? 'en' : undefined);
  * （由 scripts/build-catalog.mjs 从英文副本生成）。所以这里不是 t() 那种「查词典」，
  * 而是「同一份数据里挑一种写法」。
  *
- * ⚠️ 中文（默认）返回**原字段**，与改前逐字节一致——英文副本缺席时也是这条路。
- * 英文侧缺字段就回落中文，绝不返回空串（宁可显示中文，也不要一张空卡片）。
+ * ⚠️ 中文（含 locale 服务缺席时的默认）返回**原字段**，与改前逐字节一致。
+ * 非中文侧缺少英文副本就回落中文，绝不返回空串（宁可显示中文，也不要一张空卡片）。
  *
  * @param {object} item - MCP_CATALOG 的一项。
  * @param {string} field - 字段基名（label / summary / access / vendor）。
@@ -1824,7 +2959,7 @@ const contentLocale = () => (localeIsEnglish() ? 'en' : undefined);
  */
 function pickCatalogText(item, field) {
   const zh = item?.[field]
-  if (!localeIsEnglish()) return zh ?? '';
+  if (localeIsChinese()) return zh ?? '';
   const en = item?.[`${field}En`]
   return (typeof en === 'string' && en.trim() !== '') ? en : (zh ?? '');
 }
@@ -1849,17 +2984,17 @@ function t(zh, vars) {
 /**
  * 取一条**本地化内容值**的当前语言文本。DSH 的 LocalizedText 形状：
  * `string | { en, ...locale }`（见宿主 `@deepseek-ai/dsh-package-manifest`，
- * 它配 resolveText 的回落链解析包文案）。这里中文是基准：显式英文才出英文，
- * 英文缺席回落中文——与 t() 同一把尺（没有语言服务 = 原文）。
+ * 它配 resolveText 的回落链解析包文案）。内容只有中文与英文/发布方原文两种：中文或
+ * 未解析的 active locale 取 zh，其余已选择语言取 en；没有语言服务仍保持原文。UI 词典走 t()，规则独立。
  *
- * 使用者是**数据**（whats-new 的条目），不是界面文案：那些走 t() + EN_DICT。
+ * 使用者是**数据**（whats-new 的条目），不是界面文案：那些走 t() + namespace 字典。
  * @param {string|{zh?:string,en?:string}|undefined} value - 本地化内容值。
  * @returns {string}
  */
 function localized(value) {
   if (typeof value === 'string') return value;
   if (!value || typeof value !== 'object') return '';
-  return localeIsEnglish() ? (value.en ?? value.zh ?? '') : (value.zh ?? value.en ?? '');
+  return localeIsChinese() ? (value.zh ?? value.en ?? '') : (value.en ?? value.zh ?? '');
 }
 
 // ── 当前语言版本：让 effect 依赖能感知语言切换 ──────────────────────────────
@@ -1890,27 +3025,40 @@ const useLocaleVersion = () => {
   return version;
 };
 
-/** apply 时没探到 locale 服务时留下的 ctx，供面板首次挂载时重探（桌面壳的异步 provide）。 */
-let localeProbeCtx = null;
 /** 文案层是否已接上线（探到服务且 register/bind 成功）。 */
 let localeWired = false;
 
 /**
  * 把面板的词典接到宿主的 locale 服务上。探不到服务就原样返回 false（调用方决定
- * 是否留下 ctx 稍后重探）。任何异常都按「没接上」处理——翻译层接不上不得挡住
- * 面板（fail-open），退化成中文原文。
+ * 是否挂等待）。任何异常都按「没接上」处理——翻译层接不上不得挡住面板（fail-open），
+ * 退化成中文原文。
  *
- * 注册**中英两份**词典（见 ZH_DICT 的注释：只注册 en 会让中文模式整片变英文，
+ * 注册**中、英、俄三份**词典（见 ZH_DICT 的注释：只注册 en 会让中文模式整片变英文，
  * 因为宿主把英文设为每条回落链的终点）。
- * @param {object} ctx - 插件 apply 的 cordis 上下文。
+ * @param {object} ctx - 插件 apply 的 cordis 上下文（或 `ctx.inject` 给出的作用域）。
  * @returns {boolean} 是否接上了。
  */
 function wireLocale(ctx) {
   try {
     const locale = typeof ctx?.get === 'function' ? ctx.get('locale') : null;
     if (!locale || typeof locale.register !== 'function' || typeof locale.bind !== 'function') return false;
+    // Host 已拥有 ru 语言定义（fallback=en）；本插件只注册 namespace 字典，不能重复 addLanguage。
     // ctx.effect 保证插件卸载时词典随之注销（否则 HMR 重载会因 (ns, locale) 重复占用而抛错）。
-    ctx.effect(() => locale.register(LOCALE_NS, { zh: ZH_DICT, en: EN_DICT }), 'dsh-toolbox-ui: dictionaries');
+    // 清理回调同时复位模块级接线状态：localeWired 不复位时，同页 HMR 重载后
+    // `wireLocaleWhenAvailable` 会误以为已接线而不再重新绑定；localeT / localeActive 不复位
+    // 则残留旧词典绑定与旧语言快照（模块级变量跨 reload 存活）。
+    ctx.effect(() => {
+      const disposeDictionary = locale.register(LOCALE_NS, { zh: ZH_DICT, en: EN_DICT, ru: RU_DICT });
+      return () => {
+        try {
+          if (typeof disposeDictionary === 'function') disposeDictionary();
+        } finally {
+          localeWired = false;
+          localeT = null;
+          localeActive = null;
+        }
+      };
+    }, 'dsh-toolbox-ui: dictionaries');
     // bind 的返回值必须验一次：宿主若返回非函数，下面每次渲染调 localeT(zh) 都会抛，
     // 而整段接线在 try 里——异常会被 catch 吞掉、面板无声退化。这里挡在接线处，
     // 坏 bind 按「没有语言包」处理（退回自带表/中文原文），不留定时炸弹。
@@ -1941,11 +3089,31 @@ function wireLocale(ctx) {
   }
 }
 
-/** 面板首次挂载时调用：apply 没接上 locale 服务（桌面壳的异步 provide）就在这里补接。 */
-function ensureLocaleWired() {
-  if (localeWired || !localeProbeCtx) return;
-  if (wireLocale(localeProbeCtx)) localeProbeCtx = null;
+/**
+ * apply 时 locale 服务还没 provide（桌面壳给它挂了原生桥，它的 apply 要先 await）时的**唯一**
+ * 补接路径：用 cordis 自己的 `ctx.inject` 等那个服务，绝不在 React 里重试。
+ *
+ * 为什么不能在组件挂载时补接（2026-12-14 实测教训）：`locale.register` 会 publish 一次
+ * 语言快照 → 宿主 `ShortcutRegistry.refreshLabels` → 快捷键目录 store 置值 → 每个 outlet 的
+ * `useLocaleRevision` 订阅者 `forceStoreRerender`。在**提交阶段**（被动 effect 挂载）里做这件事，
+ * 就是往 React 的嵌套更新计数器上记一笔；0.3 的启动期本来就有上百次语言注册（每个插件的
+ * namespace 各一次），再叠上几笔就可能越过 50 次上限，报出一个与现场毫无关系的
+ * `[client-store] subscriber failed: React error #185`。宿主的 fanout 我们改不了，
+ * 但我们**不能**在提交阶段往里加笔——补接必须走生命周期。
+ * @param {object} ctx - 插件 apply 的 cordis 上下文。
+ * @returns {boolean} 是否挂上了等待（已接上或宿主不支持 inject 时返回 false）。
+ */
+function wireLocaleWhenAvailable(ctx) {
+  if (localeWired) return false;
+  if (typeof ctx?.inject !== 'function') return false;
+  ctx.inject(['locale'], (scope) => {
+    if (localeWired) return;
+    wireLocale(scope);
+  });
+  return true;
 }
+
+
 
 // ── 技能面板的纯逻辑 ────────────────────────────────────────────────────
 // 单独放一组、且都是纯函数：面板组件本身在 jsdom 里测不出多少真东西（渲染得出来 ≠ 对），
@@ -2345,7 +3513,11 @@ const preservedView = () => t(PRESERVED_VALUE_LABEL);
  */
 const isPreservedValue = (value) => value === PRESERVED_VALUE_LABEL || value === preservedView();
 const MASKED_VALUE = '••••••';
-const toFormValue = (value) => value === REDACTED_VALUE ? PRESERVED_VALUE_LABEL : String(value || '');
+// Text presentation is not serialization: unknown objects are a diagnostic, never a JSON command.
+const textValue = (value) => value === null || value === undefined ? ''
+  : ['string', 'number', 'boolean', 'bigint'].includes(typeof value) ? String(value)
+    : t('不支持的配置值');
+const toFormValue = (value) => value === REDACTED_VALUE ? PRESERVED_VALUE_LABEL : textValue(value);
 /**
  * 表单值 → 送往宿主的取值：哨兵还原成 REDACTED_VALUE（表示「沿用原值」）。
  *
@@ -2355,7 +3527,31 @@ const toFormValue = (value) => value === REDACTED_VALUE ? PRESERVED_VALUE_LABEL 
  * 这里两种都还原成 REDACTED_VALUE（用户没改内容、只是碰了一下字段时，语义仍是"保留原值"）。
  */
 const fromFormValue = (value) => (isPreservedValue(value) ? REDACTED_VALUE : value);
-const displayValue = (value) => value === REDACTED_VALUE ? MASKED_VALUE : value;
+const displayValue = (value) => value === REDACTED_VALUE ? MASKED_VALUE : textValue(value);
+const configEntries = (server) => Object.entries(server?.configValues ?? {});
+const configSourceText = (server, field, literal) => {
+  const state = server?.configValues?.[field];
+  if (!state) return literal;
+  if (state.kind === 'expression') return state.hidden ? t('表达式（原值已隐藏）') : state.text ? displayValue(state.text) : t('表达式配置（未求值）');
+  return t('不支持的配置值');
+};
+const configEditingProblem = (server) => {
+  if (!server) return '';
+  if (server.managed === false || server.foreign === 'global') return t('此配置只读，不能在这里保存');
+  if (!['stdio', 'http'].includes(server.transport)) return t('无法识别传输类型，不能安全编辑');
+  if (configEntries(server).some(([, state]) => !state || state.kind !== 'expression')) return t('部分配置值不受当前面板支持，请在源配置中修正');
+  // An old Host response has no expression provenance. Never turn its object into editable placeholder text.
+  if (['command', 'cwd', 'url'].some((field) => server[field] !== null && typeof server[field] === 'object')) return t('配置值缺少可编辑的类型信息，请刷新后重试');
+  return '';
+};
+const ConfigValueNotes = ({ server }) => {
+  const entries = configEntries(server);
+  if (!entries.length) return null;
+  return h('div', { className: 'dsh-mcp-log warn', role: 'status' }, entries.map(([field, state]) =>
+    h('div', { key: field }, state?.kind === 'expression'
+      ? t('字段 {field} 使用表达式，展示时不求值；保留时不改原文', { field })
+      : t('字段 {field} 的值不受当前面板支持', { field }))));
+};
 function setOwn(target, key, value) {
   Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
 }
@@ -2374,6 +3570,12 @@ const Toggle = ({ on, disabled, onChange, title, label }) =>
     'aria-label': label,
     onClick: (e) => { e.stopPropagation(); if (onChange) onChange(!on); },
   });
+
+// 选中条目与同行设置是不同动作，不能把开关嵌进选中按钮的语义树。
+const rowSelectButton = (label, selected, onSelect) => h('button', {
+  type: 'button', className: 'dsh-mcp-item-name', title: label, 'aria-pressed': !!selected,
+  onClick: (event) => { event.stopPropagation(); onSelect(); },
+}, label);
 
 const Dot = ({ phase }) => {
   const cls = phase === 'connected' ? 'connected' : phase === 'failed' ? 'failed' : phase === 'loading' || phase === 'waiting' ? 'loading' : '';
@@ -2585,28 +3787,34 @@ const ScopeTabs = ({ tabs, active, onSelect }) => {
   }, [tabs, barWidth]);
   const hidden = visibleCount < tabs.length ? tabs.slice(visibleCount) : [];
   const visible = visibleCount < tabs.length ? tabs.slice(0, visibleCount) : tabs;
-  // 弹层必须挂在滚动容器之外：.dsh-mcp-tabs 是 overflow-x:auto 的裁剪盒，
-  // 放在里面（哪怕 position:absolute）会被整块裁掉，标签一多就再也点不到隐藏项目。
-  // `right` 由 moreRight 给到「…N」按钮的右边缘，弹层因此贴住触发它的按钮。
+  const closeMore = () => { setMoreOpen(false); moreRef.current?.focus(); };
+  const scopeButton = (tab, inOverflow) => h('button', {
+    key: tab.key, type: 'button', 'aria-pressed': active === tab.key,
+    className: 'dsh-mcp-tab' + (active === tab.key ? ' sel' : ''), title: tab.title || tab.label,
+    onClick: () => { if (inOverflow) closeMore(); else setMoreOpen(false); onSelect(tab.key); },
+  }, tab.label, tab.count !== undefined ? h('span', { className: 'dsh-mcp-tab-count' }, tab.count) : null);
+
+  // 弹层在 overflow-x:auto 的滚动容器之外，避免被条带裁掉。原生按钮按视觉顺序参与 Tab。
   const popover = moreOpen && hidden.length
-    ? h('div', { className: 'dsh-mcp-tab-pop', style: { right: moreRight + 'px' }, onClick: (e) => e.stopPropagation() },
-        hidden.map((tab) =>
-          h('div', { key: tab.key, role: 'tab', 'aria-selected': active === tab.key, className: 'dsh-mcp-tab' + (active === tab.key ? ' sel' : ''), onClick: () => { setMoreOpen(false); onSelect(tab.key); }, title: tab.title || tab.label },
-            tab.label,
-            tab.count !== undefined ? h('span', { className: 'dsh-mcp-tab-count' }, tab.count) : null,
-          ),
-        ),
-      )
+    ? h('div', { className: 'dsh-mcp-tab-pop', style: { right: moreRight + 'px' } }, hidden.map((tab) => scopeButton(tab, true)))
     : null;
-  return h('div', { className: 'dsh-mcp-tabs-wrap', ref: rootRef },
+  return h('div', {
+    className: 'dsh-mcp-tabs-wrap', ref: rootRef, role: 'group', 'aria-label': t('作用域'),
+    onBlur: (event) => {
+      if (moreOpen && !event.currentTarget.contains(event.relatedTarget)) setMoreOpen(false);
+    },
+    onKeyDown: (event) => {
+      if (event.key === 'Escape' && moreOpen) { event.stopPropagation(); closeMore(); }
+    },
+  },
     h('div', { className: 'dsh-mcp-tabs', ref: barRef },
-      visible.map((tab) =>
-        h('div', { key: tab.key, role: 'tab', 'aria-selected': active === tab.key, className: 'dsh-mcp-tab' + (active === tab.key ? ' sel' : ''), onClick: () => onSelect(tab.key), title: tab.title || tab.label },
-          tab.label,
-          tab.count !== undefined ? h('span', { className: 'dsh-mcp-tab-count' }, tab.count) : null,
-        ),
-      ),
-      hidden.length ? h('div', { key: '__more__', ref: moreRef, role: 'tab', 'aria-expanded': moreOpen, className: 'dsh-mcp-tab more' + (moreOpen ? ' open' : ''), onClick: (e) => { e.stopPropagation(); syncMoreAnchor(); setMoreOpen((value) => !value); } }, h('b', null, '…'), hidden.length) : null,
+      visible.map((tab) => scopeButton(tab, false)),
+      hidden.length ? h('button', {
+        key: '__more__', ref: moreRef, type: 'button', 'aria-expanded': moreOpen,
+        'aria-label': t('更多作用域（{count}）', { count: hidden.length }),
+        className: 'dsh-mcp-tab more' + (moreOpen ? ' open' : ''),
+        onClick: () => { syncMoreAnchor(); setMoreOpen((value) => !value); },
+      }, h('b', null, '…'), hidden.length) : null,
     ),
     popover,
   );
@@ -3044,6 +4252,55 @@ function countRows(rows, predicate) {
   return n;
 }
 
+// 宿主侧结构化 code → 词典中文源文。宿主不再下发中文默认文案（B5）：
+//   · hostMcpServers 的 host.error.code / row.lastErrorCode
+//   · index.js status() 的 toolListReasonCode
+// 表是**数据**（键是 code，值是词典键），t() 只在渲染时求值；这些表驱动的 t(值)
+// 在 client-i18n 的源码扫描里看不见，已显式登记进可达集（HOST_MCP_CODE_LABELS）。
+const HOST_MCP_CODE_LABELS = {
+  HOST_MCP_LIST_FAILED: '读取宿主管辖的 MCP 清单失败',
+  HOST_MCP_LIST_INVALID: '宿主 mcpManager.list() 返回了无效结果',
+  HOST_MCP_TOOL_LIST_UNAVAILABLE: '该服务器由宿主的 MCP 管理器管辖，本面板只读，不读取它的工具定义',
+  HOST_MCP_CREDENTIALS_MISSING: '缺少凭据',
+  HOST_RECONNECT_GAVE_UP: 'MCP 重连次数用尽，连接已放弃',
+  HOST_RECONNECT_DISABLED: '连接已断开（未启用自动重连）',
+  HOST_UNCLOSED_GENERATION: '上一代连接未确认关闭，已阻止替换',
+  HOST_LOAD_FAILED: '插件激活失败',
+  HOST_CLEANUP_FAILED: '关闭未确认或本地清理失败',
+};
+const hostCodeLabel = (code) => (typeof code === 'string' && Object.prototype.hasOwnProperty.call(HOST_MCP_CODE_LABELS, code) ? t(HOST_MCP_CODE_LABELS[code]) : null);
+const withCodeDetail = (label, detail) => {
+  if (typeof detail !== 'string' || detail.trim() === '') return label;
+  return label + t('：') + detail;
+};
+/** 把宿主结构化错误（{code, detail}）或旧字符串文案渲染成当前语言的诊断文本。 */
+const hostCodeText = (code, detail) => {
+  const label = hostCodeLabel(code);
+  if (label) return withCodeDetail(label, detail);
+  if (typeof detail === 'string' && detail.trim() !== '') return detail;
+  return t('宿主 MCP 读取失败');
+};
+/** 宿主行的硬错误：有 code 时按词条翻译并拼接原始 detail；没有 code 时原样显示宿主原文。 */
+const hostRowErrorText = (server) => {
+  const label = hostCodeLabel(server?.lastErrorCode);
+  if (label) return withCodeDetail(label, server.lastError);
+  return typeof server?.lastError === 'string' && server.lastError !== '' ? server.lastError : null;
+};
+/** 传输徽标：宿主管辖（transport:'?'）与未知传输不冒充 stdio（B4）。 */
+const transportBadge = (server) => {
+  if (server?.origin === 'host' || server?.transport === '?') return null;
+  return h(Badge, { cls: server?.transport === 'http' ? 't-http' : 't-stdio' }, server?.transport === 'http' ? 'HTTP' : 'stdio');
+};
+const hostConfiguredBadge = (server) => (server?.origin === 'host' && server.configured === false
+  ? h(Badge, { cls: 's-err', title: t('此服务器已从宿主配置中移除，但宿主未能确认清理完成；它只是残留记录，会在宿主完成清理或重启后消失。') }, t('已移除但释放失败'))
+  : null);
+const hostShadowedBadge = (server) => (server?.hostShadowed === true
+  ? h(Badge, { cls: 's-err', title: t('另有一个同名的宿主管辖 MCP 服务器，由 DSH 的 MCP 管理器挂载。本面板这一行可正常编辑；要改宿主管辖的那条，请到宿主侧（profile / 其它插件 / 设置页）。') }, t('同名宿主管辖'))
+  : null);
+const hostDiagnosticBar = (host) => (host && host.error
+  ? h('div', { className: 'dsh-mcp-log warn', role: 'status' }, hostCodeText(host.error.code, host.error.detail))
+  : null);
+
 /**
  * 一行的状态档位，只用于排序：有问题的排前面。
  *
@@ -3119,7 +4376,7 @@ function sortSkills(rows, key) {
   return Array.isArray(rows) ? rows : [];
 }
 
-const ServerList = ({ servers, total, selected, query, onQuery, onSelect, onToggle, onToggleDefer, busy, transportFilter, statusFilter, onTransportFilter, onStatusFilter, embedded, workspace, emptyHint, footer, toolbarAction }) => {
+const ServerList = ({ servers, total, selected, query, onQuery, onSelect, onToggle, onToggleDefer, busy, transportFilter, statusFilter, onTransportFilter, onStatusFilter, embedded, workspace, emptyHint, footer, toolbarAction, host }) => {
   const count = total === undefined ? servers.length : total;
   // 门分两道。控件本身（搜索 + 两个过滤 select）在条目少时藏起来，把高度让给列表——
   // 但**一键动作不跟着藏**：项目作用域是 embedded，而它恰恰是延迟开关的第二个写入口
@@ -3158,18 +4415,23 @@ const ServerList = ({ servers, total, selected, query, onQuery, onSelect, onTogg
         onClick: toolbarAction.onClick,
       }, h(Icon, { d: ICONS.zap }), toolbarAction.label) : null,
     ) : null,
+    hostDiagnosticBar(host),
     h('div', { className: 'dsh-mcp-list' },
       servers.length === 0
         ? h('div', { className: 'dsh-mcp-empty-list' }, count === 0 && emptyHint ? emptyHint : t('没有匹配的 MCP'))
         : servers.map((s) =>
-            h('div', { key: s.serverName, role: 'button', tabIndex: 0, 'aria-selected': selected === s.serverName, className: 'dsh-mcp-item' + (selected === s.serverName ? ' sel' : ''), onClick: () => onSelect(s.serverName), onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(s.serverName); } } },
+            h('div', { key: s.serverName, className: 'dsh-mcp-item' + (selected === s.serverName ? ' sel' : ''), onClick: () => onSelect(s.serverName) },
               h('div', { className: 'dsh-mcp-item-main' },
                 h('div', { className: 'dsh-mcp-item-name-row' },
                   h(Dot, { phase: dotPhase(s) }),
-                  h('div', { className: 'dsh-mcp-item-name' }, s.serverName),
+                  rowSelectButton(s.serverName, selected === s.serverName, () => onSelect(s.serverName)),
                 ),
                 h('div', { className: 'dsh-mcp-item-sub' },
-                  h(Badge, { cls: s.transport === 'http' ? 't-http' : 't-stdio' }, s.transport === 'http' ? 'HTTP' : 'stdio'),
+                  transportBadge(s),
+                  // 宿主管辖的服务器：列出来、标只读，绝不假装是我们自己的。
+                  s.origin === 'host' ? h(Badge, { title: t('由 DSH 的 MCP 管理器管辖，本面板只读') }, t('宿主管辖')) : null,
+                  hostConfiguredBadge(s),
+                  hostShadowedBadge(s),
                   h('span', { className: 'dsh-mcp-item-meta' }, s.scope === 'workspace' ? wsSub(s) : t('{count} 工具', { count: s.toolCount })),
                   // 延迟开关：**两种状态都渲染**，点一下只改“整台默认”（组级），不必进「编辑」框。
                   // 逐工具覆盖比它高，所以另有「N 覆盖」徽标把例外摆出来——否则用户会以为
@@ -3178,7 +4440,8 @@ const ServerList = ({ servers, total, selected, query, onQuery, onSelect, onTogg
                     on: s.deferLocked ? false : ((s.deferConfigured ?? (s.defer === true ? 'deferred' : 'resident')) === 'deferred'),
                     overrides: s.deferOverrides ?? 0,
                     locked: s.deferLocked ?? null,
-                    interactive: s.managed === true && !busy,
+                    // 只读行（宿主管辖）没有任何我们可写的配置：开关置灰而不是"点了没反应"。
+                    interactive: s.managed === true && s.readOnly !== true && !busy,
                     onClick: () => onToggleDefer(s),
                   }),
                   (s.deferOverrides ?? 0) > 0 ? h(Badge, { title: t('{count} 个工具在「工具」页被单独设置，仍按那里生效', { count: s.deferOverrides }) }, t('{count} 单独设置', { count: s.deferOverrides })) : null,
@@ -3186,7 +4449,7 @@ const ServerList = ({ servers, total, selected, query, onQuery, onSelect, onTogg
                   scopeFailed(s) ? h(Badge, { cls: 's-err' }, t('作用域故障')) : null,
                 ),
               ),
-              h(Toggle, { on: s.enabled, disabled: toggleLocked(s), label: s.serverName + (s.enabled ? t('：已启用') : t('：已禁用')), title: s.managed ? (s.enabled ? t('禁用') : t('启用')) : t('来自其他配置层，只读'), onChange: () => onToggle(s) }),
+              h(Toggle, { on: s.enabled, disabled: toggleLocked(s) || s.readOnly === true, label: s.serverName + (s.enabled ? t('：已启用') : t('：已禁用')), title: s.readOnly === true ? t('宿主管辖，只读') : s.managed ? (s.enabled ? t('禁用') : t('启用')) : t('来自其他配置层，只读'), onChange: () => onToggle(s) }),
             ),
           ),
     ),
@@ -3241,21 +4504,21 @@ const DeferChip = ({ on, overrides = 0, locked = null, interactive, onClick }) =
     'aria-pressed': on,
     'aria-label': title,
     title,
-    // 阻止冒泡：否则点芯片会顺带选中这一行（行本身是 role=button）。
+    // 芯片只设置加载方式，不同时选择父行。
     onClick: (e) => { e.stopPropagation(); onClick(); },
-    onKeyDown: (e) => { e.stopPropagation(); },
   }, icon, label);
 };
 
 // 项目 tab 中的「全局 MCP（可屏蔽）」列表：配置只读，可点选查看详情，可切换本项目可见性。
 // 搜索框置于滚动列表之外，避免随列表滚走。
-const GlobalServerList = ({ servers, exclude, onToggleExclude, onSelect, selected, busy }) => {
+const GlobalServerList = ({ servers, exclude, onToggleExclude, onSelect, selected, busy, host }) => {
   const [q, setQ] = useState('');
   const hidden = new Set(exclude || []);
   const query = (q || '').toLowerCase();
   const list = query ? servers.filter((s) => s.serverName.toLowerCase().includes(query)) : servers;
   return h(React2.Fragment, null,
     servers.length > CONTROLS_THRESHOLD ? h('div', { className: 'dsh-mcp-global-search' }, h(Icon, { d: ICONS.search }), h('input', { placeholder: t('搜索全局 MCP…'), value: q, onChange: (e) => setQ(e.target.value) })) : null,
+    hostDiagnosticBar(host),
     h('div', { className: 'dsh-mcp-global-list' },
       servers.length === 0
         ? h('div', { className: 'dsh-mcp-empty-list' }, t('没有全局 MCP'))
@@ -3265,20 +4528,19 @@ const GlobalServerList = ({ servers, exclude, onToggleExclude, onSelect, selecte
               const isHidden = hidden.has(s.serverName);
               return h('div', {
                 key: s.serverName,
-                role: 'button',
-                tabIndex: 0,
-                'aria-selected': selected === s.serverName,
                 className: 'dsh-mcp-item' + (selected === s.serverName ? ' sel' : '') + (isHidden ? ' muted' : ''),
                 onClick: () => onSelect(s.serverName),
-                onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(s.serverName); } },
               },
                 h('div', { className: 'dsh-mcp-item-main' },
                   h('div', { className: 'dsh-mcp-item-name-row' },
                     h(Dot, { phase: s.status || s.phase }),
-                    h('div', { className: 'dsh-mcp-item-name' }, s.serverName),
+                    rowSelectButton(s.serverName, selected === s.serverName, () => onSelect(s.serverName)),
                   ),
                   h('div', { className: 'dsh-mcp-item-sub' },
-                    h(Badge, { cls: s.transport === 'http' ? 't-http' : 't-stdio' }, s.transport === 'http' ? 'HTTP' : 'stdio'),
+                    transportBadge(s),
+                    s.origin === 'host' ? h(Badge, { title: t('由 DSH 的 MCP 管理器管辖，本面板只读') }, t('宿主管辖')) : null,
+                    hostConfiguredBadge(s),
+                    hostShadowedBadge(s),
                     h('span', { className: 'dsh-mcp-item-meta' }, t('{count} 工具', { count: s.toolCount })),
                     isHidden ? h(Badge, { cls: 's-off' }, t('已屏蔽')) : null,
                   ),
@@ -3354,8 +4616,15 @@ const ServerDetail = ({ server, tools, onToggle, onReconnect, onEdit, onRemove, 
   //   scopeFailed  = 工具注册到了全局层而不是共享作用域层（dsh-scope 两份模块实例）
   const mountFailed = isWorkspace && server.mountFailed === true;
   const scopeFailed = isWorkspace && server.scopeFailed === true;
+  // 宿主管辖的服务器：由 DSH 的 MCP 管理器挂载，本面板只有读的能力。
+  const isHost = server.origin === 'host';
   // 在项目 tab 里查看的全局 MCP：配置属于全局作用域，此处只读，仅能切换本项目可见性。
   const isForeign = server.foreign === 'global';
+  const editRestriction = configEditingProblem(server);
+  const sourceLabel = isHost ? t('宿主的 MCP 管理器（只读）')
+    : isForeign ? t('全局配置（在此只读）')
+    : isWorkspace ? editRestriction ? t('项目配置 .dsh/mcp.json（当前面板只读）') : t('项目配置 .dsh/mcp.json（可编辑，本项目会话共享一份连接）')
+      : server.managed ? editRestriction ? t('当前 Web profile（当前面板只读）') : t('当前 Web profile（可编辑）') : t('其他 bundle / Agent（只读）');
   const status = mountFailed ? 'failed' : server.status || server.phase || 'stopped';
   const statusCls = server.enabled ? (status === 'connected' ? 's-on' : status === 'failed' ? 's-err' : '') : 's-off';
   const statusText = !server.enabled
@@ -3399,6 +4668,10 @@ const ServerDetail = ({ server, tools, onToggle, onReconnect, onEdit, onRemove, 
   // 硬错误（server.lastError）刻意不进页签：它是「为什么这行是红的」的直接答案，
   // 藏到一次点击后面等于把诊断成本转嫁给最需要它的人。
   const diagBlocks = [
+    configEntries(server).length ? h(ConfigValueNotes, { key: 'config-values', server }) : null,
+    server.hostShadowed === true ? h('div', { className: 'dsh-mcp-log warn' }, t('另有一个同名的宿主管辖 MCP 服务器，由 DSH 的 MCP 管理器挂载。本面板这一行可正常编辑；要改宿主管辖的那条，请到宿主侧（profile / 其它插件 / 设置页）。')) : null,
+    isHost && server.configured === false ? h('div', { className: 'dsh-mcp-log warn' }, t('此服务器已从宿主配置中移除，但宿主未能确认清理完成；它只是残留记录，会在宿主完成清理或重启后消失。')) : null,
+    isHost ? h('div', { className: 'dsh-mcp-log warn' }, t('此 MCP 由 DSH 的 MCP 管理器管辖（profile / 其它插件 / 设置页）。本面板只读：连接、启停与配置请在宿主侧修改；这里只显示它的状态与工具数。')) : null,
     isForeign ? h('div', { className: 'dsh-mcp-log warn' }, t('此 MCP 由全局配置提供。要改它的连接配置，请切到「全局」标签页；在这里只能决定它对本项目是否可见。')) : null,
     // 同名在 DSH 0.1.5 起是合法配置（官方按注册作用域隔离），所以只有这份连接真的失败时才
     // 把它摆成原因；成功时不刷屏，更不把一条好连接说成冲突。
@@ -3424,8 +4697,12 @@ const ServerDetail = ({ server, tools, onToggle, onReconnect, onEdit, onRemove, 
         h('div', { className: 'dsh-mcp-d-meta' },
           h(Dot, { phase: status }),
           h(Badge, { cls: statusCls + ' dot' }, statusText),
-          h(Badge, { cls: server.transport === 'http' ? 't-http' : 't-stdio' }, server.transport === 'http' ? 'HTTP' : 'stdio'),
-          h(Badge, { cls: isWorkspace ? 'scope-ws' : '' }, isWorkspace ? t('项目配置') : t('全局配置')),
+          isHost
+            ? h(Badge, { title: t('由 DSH 的 MCP 管理器管辖') }, t('宿主管辖'))
+            : transportBadge(server),
+          h(Badge, { cls: isWorkspace ? 'scope-ws' : '' }, isHost ? t('宿主配置') : isWorkspace ? t('项目配置') : t('全局配置')),
+          hostConfiguredBadge(server),
+          hostShadowedBadge(server),
           isWorkspace ? null : h(Badge, null, t('{count} 个工具', { count: server.toolCount })),
           isWorkspace && server.refs > 0 ? h(Badge, null, t('{count} 个会话共用', { count: server.refs })) : null,
           isWorkspace && server.duplicateOwners?.length && status === 'failed' ? h(Badge, { cls: 's-err' }, t('serverName 同名冲突')) : null,
@@ -3435,7 +4712,9 @@ const ServerDetail = ({ server, tools, onToggle, onReconnect, onEdit, onRemove, 
       // 主行为 = 启停（最高频、也是唯一会改状态的动作）；「重连」与「移除」收进 ⋯，
       // 于是以后再加动作有确定去处，头部不会因此换行（真机窄屏下 6 个按钮要两行起步）。
       actionBar({
-        primary: isForeign
+        primary: isHost
+          ? h('span', { className: 'dsh-mcp-d-scope-hint' }, t('宿主管辖 · 只读'))
+          : isForeign
           ? h(React2.Fragment, null,
               h('span', { className: 'dsh-mcp-d-scope-hint' }, excluded ? t('已在此项目屏蔽') : t('在此项目可见')),
               h(EyeToggle, { hidden: excluded, disabled: busy, label: server.serverName, onChange: (next) => onToggleExclude(server.serverName, next) }),
@@ -3448,8 +4727,8 @@ const ServerDetail = ({ server, tools, onToggle, onReconnect, onEdit, onRemove, 
             title: server.managed ? (server.enabled ? t('禁用') : t('启用')) : t('来自其他配置层，只读'),
             children: server.enabled ? t('停用') : t('启用'),
           }),
-        secondary: isForeign ? null : h(Btn, { icon: 'edit', onClick: () => onEdit(server), disabled: busy || !server.managed, children: t('编辑') }),
-        more: isForeign ? [] : [
+        secondary: isHost || isForeign ? null : h(Btn, { icon: 'edit', onClick: () => onEdit(server), disabled: busy || !server.managed || !!configEditingProblem(server), title: configEditingProblem(server) || t('编辑'), children: t('编辑') }),
+        more: isHost || isForeign ? [] : [
           {
             key: 'reconnect',
             icon: 'refresh',
@@ -3463,7 +4742,7 @@ const ServerDetail = ({ server, tools, onToggle, onReconnect, onEdit, onRemove, 
         ],
       }),
     ),
-    server.lastError ? h('div', { className: 'dsh-mcp-log', title: t('来自 mcp-client 最近日志') }, server.lastError) : null,
+    hostRowErrorText(server) ? h('div', { className: 'dsh-mcp-log', title: t('来自 mcp-client 最近日志') }, hostRowErrorText(server)) : null,
     h('div', { className: 'dsh-mcp-tabs', role: 'tablist', 'aria-label': t('详情分区') },
       tabBtn('overview', t('概览')),
       tabBtn('tools', t('工具'), tools.length),
@@ -3472,41 +4751,46 @@ const ServerDetail = ({ server, tools, onToggle, onReconnect, onEdit, onRemove, 
     h('div', { className: 'dsh-mcp-d-body' },
     h('div', { className: 'dsh-mcp-card' + paneOff('overview') },
       h('h4', null, t('连接信息')),
+      server.managed && !isForeign && editRestriction ? h('div', { className: 'dsh-mcp-log warn', role: 'status' }, editRestriction) : null,
       h('div', { className: 'dsh-mcp-kv' },
-        h('b', null, t('传输')), h('span', null, server.transport === 'http' ? 'Streamable HTTP' : 'stdio'),
+        h('b', null, t('传输')), h('span', null, isHost || server.configKnown === false ? t('宿主侧配置（本面板不可见）') : server.transport === 'http' ? 'Streamable HTTP' : 'stdio'),
         server.url ? h('b', null, 'URL') : null, server.url ? h(RevealBtn, { field: 'url', label: 'URL', fallback: server.url }) : null,
         server.command ? h('b', null, t('命令')) : null, server.command ? h('span', null, mut(server.command)) : null,
         server.args && server.args.length ? h('b', null, t('参数')) : null, server.args && server.args.length ? h(RevealBtn, { field: 'args', label: t('参数'), fallback: server.args.map(mut).join(' ') }) : null,
         server.cwd ? h('b', null, t('工作目录')) : null, server.cwd ? h('span', null, mut(server.cwd)) : null,
-        h('b', null, t('启用')), h('span', null, server.enabled ? t('是') : t('否（补丁中 disabled: true）')),
+        h('b', null, t('启用')), h('span', null, server.enabled ? t('是') : t('否')),
         // 「可不可编辑」只看 managed（= 本 profile 有没有这一条），同名与否只是附加事实。
         // 原来 conflict 优先并写成「冲突，只读」，等于把"别人也有一条"读成"你的这条也锁了"。
         h('b', null, t('配置来源')), h('span', null,
           server.conflict
             ? t('{base}，另有 {count} 条同名条目由其他配置层提供（{ids}）', {
-              base: isForeign ? t('全局配置（在「全局」标签页可编辑）') : isWorkspace ? t('项目配置 .dsh/mcp.json（可编辑，本项目会话共享一份连接）') : server.managed ? t('当前 Web profile（可编辑）') : t('其他 bundle / Agent（只读）'),
+              base: sourceLabel,
               count: Math.max(1, server.duplicates?.length ?? 0),
               ids: (server.duplicates ?? []).map((other) => other.id).join(t('、')) || t('未知'),
             })
-            : isForeign ? t('全局配置（在「全局」标签页可编辑）') : isWorkspace ? t('项目配置 .dsh/mcp.json（可编辑，本项目会话共享一份连接）') : server.managed ? t('当前 Web profile（可编辑）') : t('其他 bundle / Agent（只读）')),
-        server.toolCallTimeoutMs ? h('b', null, t('调用超时')) : null, server.toolCallTimeoutMs ? h('span', null, server.toolCallTimeoutMs + ' ms') : null,
-        h('b', null, t('启动失败策略')), h('span', null, server.failOnStartupError ? t('阻止插件启动') : t('记录错误并继续')),
-        h('b', null, t('加载方式')), h('span', null, deferSummaryText(server)),
-        server.reconnect ? h('b', null, t('自动重连')) : null, server.reconnect ? h('span', null, server.reconnect.enabled === false ? t('关闭') : t('{min}–{max} ms，最多 {attempts} 次', { min: server.reconnect.initialDelayMs || 500, max: server.reconnect.maxDelayMs || 30000, attempts: server.reconnect.maxAttempts || 10 })) : null,
-        headerKeys.length ? h('b', null, 'Headers') : null, headerKeys.length ? h('div', { className: 'dsh-mcp-secret-list' }, headerKeys.map((k) => h(RevealRow, { key: k, field: 'headers', keyName: k, label: 'Header ' + k }))) : null,
-        envKeys.length ? h('b', null, t('环境变量')) : null, envKeys.length ? h('div', { className: 'dsh-mcp-secret-list' }, envKeys.map((k) => h(RevealRow, { key: k, field: 'env', keyName: k, label: t('环境变量 {name}', { name: k }) }))) : null,
+            : sourceLabel),
+        server.toolCallTimeoutMs !== undefined || server.configValues?.toolCallTimeoutMs ? h('b', null, t('调用超时')) : null,
+        server.toolCallTimeoutMs !== undefined || server.configValues?.toolCallTimeoutMs ? h('span', null, configSourceText(server, 'toolCallTimeoutMs', server.toolCallTimeoutMs + ' ms')) : null,
+        h('b', null, t('启动失败策略')), h('span', null, isHost ? t('宿主侧决定') : configSourceText(server, 'failOnStartupError', server.failOnStartupError ? t('阻止插件启动') : t('记录错误并继续'))),
+        h('b', null, t('加载方式')), h('span', null, isHost ? t('宿主侧决定') : deferSummaryText(server)),
+        server.reconnect || server.configValues?.reconnect ? h('b', null, t('自动重连')) : null,
+        server.reconnect || server.configValues?.reconnect ? h('span', null, configSourceText(server, 'reconnect', server.reconnect?.enabled === false ? t('关闭') : t('{min}–{max} ms，最多 {attempts} 次', { min: server.reconnect?.initialDelayMs ?? 500, max: server.reconnect?.maxDelayMs ?? 30000, attempts: server.reconnect?.maxAttempts ?? 10 }))) : null,
+        headerKeys.length || server.configValues?.headers ? h('b', null, 'Headers') : null,
+        headerKeys.length ? h('div', { className: 'dsh-mcp-secret-list' }, headerKeys.map((k) => h(RevealRow, { key: k, field: 'headers', keyName: k, label: 'Header ' + k }))) : server.configValues?.headers ? h('span', null, configSourceText(server, 'headers', '')) : null,
+        envKeys.length || server.configValues?.env ? h('b', null, t('环境变量')) : null,
+        envKeys.length ? h('div', { className: 'dsh-mcp-secret-list' }, envKeys.map((k) => h(RevealRow, { key: k, field: 'env', keyName: k, label: t('环境变量 {name}', { name: k }) }))) : server.configValues?.env ? h('span', null, configSourceText(server, 'env', '')) : null,
       ),
     ),
     h('div', { className: 'dsh-mcp-card' + paneOff('tools') },
       h('div', { className: 'dsh-mcp-tools-head' },
         h('h4', null, t('工具（{count}）', { count: tools.length })),
-        onOpenToolLoading ? h(Btn, { cls: 'sm', onClick: () => onOpenToolLoading(server), children: t('在工具页管理') }) : null,
+        !isHost && onOpenToolLoading ? h(Btn, { cls: 'sm', onClick: () => onOpenToolLoading(server), children: t('在工具页管理') }) : null,
       ),
       // 加载方式不在这张卡片里重复：全局面板按服务器分组管它，那里同时能看到逐工具例外。
       h('div', { className: 'dsh-mcp-d-note' }, t('加载方式（整台默认与逐工具）在「工具」页按服务器分组管理；这里显示已注册的工具与参数。')),
       h('div', { className: 'dsh-mcp-tools' },
         tools.length === 0
-          ? h('div', { className: 'dsh-mcp-empty-list' }, server.toolCountAmbiguous ? t('工具归属存在命名歧义') : server.scope === 'workspace' ? t('尚无会话持有该项目连接，或连接尚未就绪') : t('暂无工具'))
+          ? h('div', { className: 'dsh-mcp-empty-list' }, server.toolListUnavailable ? hostCodeText(server.toolListReasonCode, server.toolListReason) : server.toolCountAmbiguous ? t('工具归属存在命名歧义') : server.scope === 'workspace' ? t('尚无会话持有该项目连接，或连接尚未就绪') : t('暂无工具'))
           : tools.map((t) => h(ToolRow, { key: t.name, tool: t })),
       ),
     ),
@@ -3588,6 +4872,27 @@ const AddEditModal = ({ open, onClose, onSubmit, busy, initial, onRevealValue, r
   const [editRevealed, setEditRevealed] = useState({});
   const editRevealGeneration = useRef(0);
   const editing = !!initial;
+  const [preservedFields, setPreservedFields] = useState([]);
+  const [dirtyFields, setDirtyFields] = useState([]);
+  const markDirty = (field) => setDirtyFields((previous) => previous.includes(field) ? previous : [...previous, field]);
+  const changeValue = (field, setter) => (event) => { markDirty(field); setter(event.target.value); };
+  const changeChecked = (field, setter) => (event) => { markDirty(field); setter(event.target.checked); };
+  const editingProblem = configEditingProblem(initial);
+  const isKept = (field) => preservedFields.includes(field)
+    && (!initial?.configValues?.[field]?.transports || initial.configValues[field].transports.includes(transport));
+  const preserveControl = (field) => initial?.configValues?.[field]?.kind === 'expression' && initial.configValues[field].preservable
+    ? h('label', { className: 'dsh-mcp-check' }, h('input', {
+        type: 'checkbox', name: 'preserve:' + field, checked: isKept(field), 'aria-label': t('保留现有表达式：{field}', { field }),
+        onChange: (event) => setPreservedFields((previous) => event.target.checked ? [...new Set([...previous, field])] : previous.filter((name) => name !== field)),
+      }), t('保留现有表达式：{field}', { field })) : null;
+  const keptNotice = (field) => isKept(field) ? h('div', { className: 'dsh-mcp-d-note' }, t('此字段保留原值；取消保留后按下方新值替换')) : null;
+  const preserveOrEdit = (field, content) => h(React.Fragment, null, preserveControl(field), isKept(field) ? keptNotice(field) : content);
+  const booleanEditor = (field, value, setter, label) => initial?.configValues?.[field]?.kind === 'expression'
+    ? h('div', { className: 'dsh-mcp-field' }, h('label', null, label), h('select', { name: field, value: value === undefined ? '' : String(value), onChange: (event) => {
+        if (!['true', 'false'].includes(event.target.value)) { setError(t('请选择新的布尔值')); return; }
+        markDirty(field); setter(event.target.value === 'true');
+      } }, h('option', { value: '', disabled: true }, t('请选择新的布尔值')), h('option', { value: 'true' }, 'true'), h('option', { value: 'false' }, 'false')))
+    : h('label', { className: 'dsh-mcp-check' }, h('input', { name: field, type: 'checkbox', checked: value, onChange: changeChecked(field, setter) }), label);
   const applyPreset = (id) => {
     const preset = MCP_PRESETS.find((p) => p.id === id);
     if (!preset) return;
@@ -3607,19 +4912,22 @@ const AddEditModal = ({ open, onClose, onSubmit, busy, initial, onRevealValue, r
   useEffect(() => {
     editRevealGeneration.current += 1;
     if (!open) return;
+    setDirtyFields([]);
+    setPreservedFields(initial ? configEntries(initial).filter(([, state]) => state?.kind === 'expression' && state.preservable).map(([field]) => field) : []);
     if (initial) {
       setName(initial.serverName);
       setTransport(initial.transport === 'http' ? 'http' : 'stdio');
       setUrl(toFormValue(initial.url || ''));
-      setCommand(initial.command || '');
+      setCommand(toFormValue(initial.command ?? ''));
       setArgs(Array.isArray(initial.args) ? initial.args.map(toFormValue).join('\n') : '');
-      setCwd(initial.cwd || '');
-      setToolCallTimeoutMs(String(initial.toolCallTimeoutMs || 60000));
-      setFailOnStartupError(initial.failOnStartupError === true);
-        setReconnectEnabled(initial.reconnect?.enabled !== false);
-      setInitialDelayMs(String(initial.reconnect?.initialDelayMs || 500));
-      setMaxDelayMs(String(initial.reconnect?.maxDelayMs || 30000));
-      setMaxAttempts(String(initial.reconnect?.maxAttempts || 10));
+      setCwd(toFormValue(initial.cwd ?? ''));
+      setToolCallTimeoutMs(initial.configValues?.toolCallTimeoutMs?.kind === 'expression' ? '' : String(initial.toolCallTimeoutMs ?? 60000));
+      setFailOnStartupError(initial.configValues?.failOnStartupError?.kind === 'expression' ? undefined : initial.failOnStartupError === true);
+      const reconnectExpression = initial.configValues?.reconnect?.kind === 'expression';
+      setReconnectEnabled(reconnectExpression ? undefined : initial.reconnect?.enabled !== false);
+      setInitialDelayMs(reconnectExpression ? '' : String(initial.reconnect?.initialDelayMs ?? 500));
+      setMaxDelayMs(reconnectExpression ? '' : String(initial.reconnect?.maxDelayMs ?? 30000));
+      setMaxAttempts(reconnectExpression ? '' : String(initial.reconnect?.maxAttempts ?? 10));
       const hd = Object.keys(initial.headers || {}).map((k) => ({ k, originalKey: k, v: toFormValue(initial.headers[k]) }));
       setHeaders(hd.length ? hd : [{ k: '', v: '' }]);
       const ev = Object.keys(initial.env || {}).map((k) => ({ k, originalKey: k, v: toFormValue(initial.env[k]) }));
@@ -3636,6 +4944,7 @@ const AddEditModal = ({ open, onClose, onSubmit, busy, initial, onRevealValue, r
   }, [open, initial]);
   if (!open) return null;
   const kv = (rows, setRows, i, field, v) => {
+    markDirty(transport === 'http' ? 'headers' : 'env');
     const next = rows.slice();
     const row = { ...next[i], [field]: v };
     if (field === 'k' && isPreservedValue(row.v) && v !== row.originalKey) row.v = '';
@@ -3643,7 +4952,7 @@ const AddEditModal = ({ open, onClose, onSubmit, busy, initial, onRevealValue, r
     setRows(next);
   };
   const addRow = (rows, setRows) => setRows([...rows, { k: '', v: '' }]);
-  const delRow = (rows, setRows, i) => setRows(rows.filter((_, x) => x !== i));
+  const delRow = (rows, setRows, i) => { if (rows[i]?.k || rows[i]?.v) markDirty(transport === 'http' ? 'headers' : 'env'); setRows(rows.filter((_, x) => x !== i)); };
   const editRevealId = (field, key) => (initial?.serverName || 'new') + ':' + field + (key !== undefined ? ':' + key : '');
   const formatRevealedValue = (value) => Array.isArray(value)
     ? value.join('\n')
@@ -3679,42 +4988,61 @@ const AddEditModal = ({ open, onClose, onSubmit, busy, initial, onRevealValue, r
     }
   };
   const submit = () => {
+    if (editingProblem) { setError(editingProblem); return; }
+    const unconfirmed = configEntries(initial).find(([field, state]) => state?.kind === 'expression' && state.preservable
+      && (!state.transports || state.transports.includes(transport)) && !isKept(field) && !dirtyFields.includes(field));
+    if (unconfirmed) return setError(t('请为字段 {field} 提供新值，或恢复保留原值', { field: unconfirmed[0] }));
     const n = (name || '').trim();
     if (!n) return setError(t('请填写 MCP 名称'));
     const spec = { name: n, transport };
+    const preserved = new Set();
+    const shouldWrite = (field) => {
+      const sourcePresent = initial && (Object.hasOwn(initial, field) && initial[field] !== undefined || initial.configValues?.[field]?.kind === 'expression');
+      if (isKept(field) || sourcePresent && !dirtyFields.includes(field)) { preserved.add(field); return false; }
+      return !initial || dirtyFields.includes(field);
+    };
     if (transport === 'http') {
-      spec.url = fromFormValue(url.trim());
-      const hd = {};
-      headers.forEach((r) => { if (r.k.trim()) setOwn(hd, r.k.trim(), fromFormValue(r.v)); });
-      if (Object.keys(hd).length) spec.headers = hd;
+      if (shouldWrite('url')) spec.url = fromFormValue(url.trim());
+      if (shouldWrite('headers')) {
+        const hd = {};
+        headers.forEach((row) => { if (row.k.trim()) setOwn(hd, row.k.trim(), fromFormValue(row.v)); });
+        if (Object.keys(hd).length) spec.headers = hd;
+      }
     } else {
-      spec.command = command.trim();
-      const parts = args.split(/\r?\n/).map((s) => fromFormValue(s.trim())).filter(Boolean);
-      if (parts.length) spec.args = parts;
-      if (cwd.trim()) spec.cwd = cwd.trim();
-      const ev = {};
-      envs.forEach((r) => { if (r.k.trim()) setOwn(ev, r.k.trim(), fromFormValue(r.v)); });
-      if (Object.keys(ev).length) spec.env = ev;
+      if (shouldWrite('command')) spec.command = command.trim();
+      if (shouldWrite('args')) {
+        const parts = args.split(/\r?\n/).map((value) => fromFormValue(value.trim())).filter(Boolean);
+        if (parts.length) spec.args = parts;
+      }
+      if (shouldWrite('cwd') && cwd.trim()) spec.cwd = cwd.trim();
+      if (shouldWrite('env')) {
+        const ev = {};
+        envs.forEach((row) => { if (row.k.trim()) setOwn(ev, row.k.trim(), fromFormValue(row.v)); });
+        if (Object.keys(ev).length) spec.env = ev;
+      }
     }
-    const timeout = Number(toolCallTimeoutMs);
-    const initialDelay = Number(initialDelayMs);
-    const maxDelay = Number(maxDelayMs);
-    const attempts = Number(maxAttempts);
-    if (!Number.isSafeInteger(timeout) || timeout <= 0 || !Number.isSafeInteger(attempts) || attempts <= 0) return setError(t('工具超时和最大尝试次数必须是正整数'));
-    if (!Number.isFinite(initialDelay) || initialDelay <= 0 || initialDelay > MAX_TIMER_DELAY_MS || !Number.isFinite(maxDelay) || maxDelay <= 0 || maxDelay > MAX_TIMER_DELAY_MS) return setError(t('重连延迟必须是有效正数且不超过 2147483647 ms'));
-    if (initialDelay > maxDelay) return setError(t('首次延迟不能大于最大延迟'));
-    spec.toolCallTimeoutMs = timeout;
-    spec.failOnStartupError = failOnStartupError;
-    // 加载方式（延迟/全量）不在这张表单里：它写在 `toolLoading` 的组级/逐工具策略上，
-    // 由 MCP 列表的芯片与「工具」页管理。表单不拥有它，就不会在编辑时抹掉它。
-    spec.reconnect = { enabled: reconnectEnabled, initialDelayMs: initialDelay, maxDelayMs: maxDelay, maxAttempts: attempts };
-    // 表单只拥有它显式渲染的字段，而提交是**重建** spec 而不是增量修改 —— 所以其余字段必须原样
-    // 带回去，否则"编辑一次"就把它们抹掉：`disabled`（会让一个被禁用的 server 被悄悄启用）以及
-    // 项目级的两个预算旋钮（表单不渲染它们，但配置文件里可能有）。
+    // Only convert the draft to lossless JSON numbers here. Field/range rules remain in Host admission.
+    const numericDraft = (value) => value.trim() === '' ? undefined : Number(value);
+    const numeric = {};
+    if (shouldWrite('toolCallTimeoutMs')) numeric.toolCallTimeoutMs = numericDraft(toolCallTimeoutMs);
+    if (shouldWrite('reconnect')) {
+      numeric.initialDelayMs = numericDraft(initialDelayMs);
+      numeric.maxDelayMs = numericDraft(maxDelayMs);
+      numeric.maxAttempts = numericDraft(maxAttempts);
+    }
+    if (Object.values(numeric).some((value) => !Number.isFinite(value))) return setError(t('数字字段必须填写有效数字'));
+    if (shouldWrite('toolCallTimeoutMs')) spec.toolCallTimeoutMs = numeric.toolCallTimeoutMs;
+    if (shouldWrite('failOnStartupError')) {
+      if (typeof failOnStartupError !== 'boolean') return setError(t('请选择新的布尔值'));
+      spec.failOnStartupError = failOnStartupError;
+    }
+    if (shouldWrite('reconnect') && typeof reconnectEnabled !== 'boolean') return setError(t('请选择新的布尔值'));
+    if (shouldWrite('reconnect')) spec.reconnect = { enabled: reconnectEnabled, initialDelayMs: numeric.initialDelayMs, maxDelayMs: numeric.maxDelayMs, maxAttempts: numeric.maxAttempts };
+    // Lifecycle state is not a configuration source value. Host preserves unprovided disabled/defer.
     if (initial) {
-      if (initial.enabled === false) spec.disabled = true;
-      for (const key of ['idleTimeoutMs', 'readyTimeoutMs']) if (initial[key] !== undefined) spec[key] = initial[key];
+      for (const key of ['idleTimeoutMs', 'readyTimeoutMs']) if (initial[key] !== undefined && shouldWrite(key)) spec[key] = initial[key];
     }
+    if (preserved.size) spec.preserveFields = [...preserved];
     onSubmit(spec, setError);
   };
   const kvRows = transport === 'http' ? headers : envs;
@@ -3746,26 +5074,27 @@ const AddEditModal = ({ open, onClose, onSubmit, busy, initial, onRevealValue, r
       ),
       transport === 'http'
         ? h('div', { className: 'dsh-mcp-field' },
-            h('label', null, 'URL'),
+            h('label', null, 'URL'), preserveControl('url'), keptNotice('url'),
             h('div', { className: 'dsh-mcp-input-action' },
-              h('input', { value: visibleEditValue('url', undefined, url), onChange: (e) => { hideEditReveal('url'); setUrl(e.target.value); }, placeholder: 'https://example.com/mcp' }),
+              h('input', { name: 'url', disabled: isKept('url'), value: visibleEditValue('url', undefined, url), onChange: (e) => { hideEditReveal('url'); markDirty('url'); setUrl(e.target.value); }, placeholder: 'https://example.com/mcp' }),
               editing && isPreservedValue(url) ? revealIcon('url', 'URL', () => toggleEditReveal('url')) : null,
             ),
           )
         : h('div', null,
-            h('div', { className: 'dsh-mcp-field' }, h('label', null, t('命令')), h('input', { value: command, onChange: (e) => setCommand(e.target.value), placeholder: t('npx 或 C:\\path\\to\\bin.exe') })),
+            h('div', { className: 'dsh-mcp-field' }, h('label', null, t('命令')), preserveControl('command'), keptNotice('command'), h('input', { name: 'command', disabled: isKept('command'), value: command, onChange: changeValue('command', setCommand), placeholder: t('npx 或 C:\\path\\to\\bin.exe') })),
             h('div', { className: 'dsh-mcp-field' },
-              h('label', null, t('参数（每行一个，原样传给进程）')),
+              h('label', null, t('参数（每行一个，原样传给进程）')), preserveControl('args'), keptNotice('args'),
               h('div', { className: 'dsh-mcp-input-action' },
-                h('textarea', { rows: 4, value: visibleEditValue('args', undefined, args), onChange: (e) => { hideEditReveal('args'); setArgs(e.target.value); }, placeholder: '-y\nmcp-server@latest' }),
+                h('textarea', { name: 'args', disabled: isKept('args'), rows: 4, value: visibleEditValue('args', undefined, args), onChange: (e) => { hideEditReveal('args'); markDirty('args'); setArgs(e.target.value); }, placeholder: '-y\nmcp-server@latest' }),
                 editing && isPreservedValue(args) ? revealIcon('args', t('参数'), () => toggleEditReveal('args')) : null,
               ),
             ),
-            h('div', { className: 'dsh-mcp-field' }, h('label', null, t('工作目录 cwd（可选）')), h('input', { value: cwd, onChange: (e) => setCwd(e.target.value), placeholder: 'C:\\path\\to\\workspace' })),
+            h('div', { className: 'dsh-mcp-field' }, h('label', null, t('工作目录 cwd（可选）')), preserveControl('cwd'), keptNotice('cwd'), h('input', { name: 'cwd', disabled: isKept('cwd'), value: cwd, onChange: changeValue('cwd', setCwd), placeholder: 'C:\\path\\to\\workspace' })),
           ),
       h('div', { className: 'dsh-mcp-field' },
         h('label', null, transport === 'http' ? t('Headers（可选）') : t('环境变量（可选，值写 !!js process.env.KEY 引用密钥）')),
-        kvRows.map((row, i) => {
+        preserveControl(transport === 'http' ? 'headers' : 'env'), keptNotice(transport === 'http' ? 'headers' : 'env'),
+        isKept(transport === 'http' ? 'headers' : 'env') ? null : kvRows.map((row, i) => {
           const field = transport === 'http' ? 'headers' : 'env';
           const originalKey = row.originalKey || row.k;
           const id = editRevealId(field, originalKey);
@@ -3778,26 +5107,27 @@ const AddEditModal = ({ open, onClose, onSubmit, busy, initial, onRevealValue, r
             ),
           );
         }),
-        h('div', { className: 'dsh-mcp-kv-add' }, h(Btn, { onClick: () => addRow(kvRows, setKvRows), children: t('+ 添加') })),
+        isKept(transport === 'http' ? 'headers' : 'env') ? null : h('div', { className: 'dsh-mcp-kv-add' }, h(Btn, { onClick: () => addRow(kvRows, setKvRows), children: t('+ 添加') })),
       ),
       h('div', { className: 'dsh-mcp-card dsh-mcp-advanced' },
         h('h4', null, t('运行策略')),
-        h('div', { className: 'dsh-mcp-field' }, h('label', null, t('工具调用超时（毫秒）')), h('input', { type: 'number', min: 1, value: toolCallTimeoutMs, onChange: (e) => setToolCallTimeoutMs(e.target.value) })),
-        h('label', { className: 'dsh-mcp-check' }, h('input', { type: 'checkbox', checked: failOnStartupError, onChange: (e) => setFailOnStartupError(e.target.checked) }), t('首次连接失败时阻止插件启动')),
+        h('div', { className: 'dsh-mcp-field' }, h('label', null, t('工具调用超时（毫秒）')), preserveOrEdit('toolCallTimeoutMs', h('input', { name: 'toolCallTimeoutMs', type: 'number', min: 1, value: toolCallTimeoutMs, onChange: changeValue('toolCallTimeoutMs', setToolCallTimeoutMs) }))),
+        preserveOrEdit('failOnStartupError', booleanEditor('failOnStartupError', failOnStartupError, setFailOnStartupError, t('首次连接失败时阻止插件启动'))),
         // 加载方式不在这里重复：服务器列表的芯片改“整台默认”，「工具」页改逐工具。
         // 同一件事只留一个写入口，编辑框里只说明去哪儿改。
         h('div', { className: 'dsh-mcp-d-note' }, t('加载方式（延迟 / 全量）在服务器列表的芯片与「工具」页里改；这里只管连接与超时。')),
-        h('label', { className: 'dsh-mcp-check' }, h('input', { type: 'checkbox', checked: reconnectEnabled, onChange: (e) => setReconnectEnabled(e.target.checked) }), t('断开后自动重连')),
-        h('div', { className: 'dsh-mcp-number-grid' },
-          h('div', { className: 'dsh-mcp-field' }, h('label', null, t('首次延迟 ms')), h('input', { type: 'number', min: 1, step: 'any', value: initialDelayMs, onChange: (e) => setInitialDelayMs(e.target.value) })),
-          h('div', { className: 'dsh-mcp-field' }, h('label', null, t('最大延迟 ms')), h('input', { type: 'number', min: 1, step: 'any', value: maxDelayMs, onChange: (e) => setMaxDelayMs(e.target.value) })),
-          h('div', { className: 'dsh-mcp-field' }, h('label', null, t('最大尝试次数')), h('input', { type: 'number', min: 1, value: maxAttempts, onChange: (e) => setMaxAttempts(e.target.value) })),
+        preserveControl('reconnect'), keptNotice('reconnect'),
+        isKept('reconnect') ? null : booleanEditor('reconnect', reconnectEnabled, setReconnectEnabled, t('断开后自动重连')),
+        isKept('reconnect') ? null : h('div', { className: 'dsh-mcp-number-grid' },
+          h('div', { className: 'dsh-mcp-field' }, h('label', null, t('首次延迟 ms')), h('input', { name: 'reconnect.initialDelayMs', type: 'number', min: 1, step: 'any', value: initialDelayMs, onChange: changeValue('reconnect', setInitialDelayMs) })),
+          h('div', { className: 'dsh-mcp-field' }, h('label', null, t('最大延迟 ms')), h('input', { name: 'reconnect.maxDelayMs', type: 'number', min: 1, step: 'any', value: maxDelayMs, onChange: changeValue('reconnect', setMaxDelayMs) })),
+          h('div', { className: 'dsh-mcp-field' }, h('label', null, t('最大尝试次数')), h('input', { name: 'reconnect.maxAttempts', type: 'number', min: 1, value: maxAttempts, onChange: changeValue('reconnect', setMaxAttempts) })),
         ),
       ),
-      error ? h('div', { className: 'dsh-mcp-d-err' }, error) : null,
+      error || editingProblem ? h('div', { className: 'dsh-mcp-d-err' }, error || editingProblem) : null,
       h('div', { className: 'dsh-mcp-modal-actions' },
         h(Btn, { onClick: onClose, children: t('取消') }),
-        h(Btn, { cls: 'primary', onClick: submit, disabled: busy, children: busy ? t('保存中…') : (editing ? t('保存') : t('添加')) }),
+        h(Btn, { cls: 'primary', onClick: submit, disabled: busy || !!editingProblem, children: busy ? t('保存中…') : (editing ? t('保存') : t('添加')) }),
       ),
     ),
   );
@@ -3919,6 +5249,9 @@ function classifyHubError(message) {
   return /transport failure|HTTP 404/i.test(text) ? 'missing' : 'upstream';
 }
 
+// These are the exact tokens written to args, not translated descriptions.
+const itemPlaceholders = (item) => item.placeholders || [];
+
 const McpMarketView = ({ call, busy, setBusy, onInstalled, scope, scopeName, scopeOptions, onScope, knownNames }) => {
   const isWorkspace = scope !== 'global' && scope !== undefined;
   const loadGeneration = useRef(0);
@@ -3986,10 +5319,9 @@ const McpMarketView = ({ call, busy, setBusy, onInstalled, scope, scopeName, sco
   // 所以「只要免密钥」这个筛选项把它们也排除掉——否则 Redis 会被当成装上就能用。
   const needsConfig = (item) => Array.isArray(item.configKeys) && item.configKeys.length > 0;
   // 参数里含 <占位符>：装完要去编辑里替换，否则拿占位符当真实路径启动。
-  // 占位符提示按语言挑：英文副本译了 args 里的占位符（生成器派生 placeholdersEn），
-  // 没译就回落中文——宁可显示中文，也不要指着 `<仓库路径>` 让英文用户猜。
+  // Show the exact token installed in args, never the translated display-only
+  // placeholder: otherwise the user is instructed to replace a token that is absent.
   const needsArgs = (item) => Array.isArray(item.placeholders) && item.placeholders.length > 0;
-  const itemPlaceholders = (item) => (localeIsEnglish() && Array.isArray(item.placeholdersEn) && item.placeholdersEn.length ? item.placeholdersEn : item.placeholders) || [];
   const readyToRun = (item) => !needsKey(item) && !needsConfig(item) && !needsArgs(item);
 
   const filtered = catalog.filter((item) => {
@@ -4450,7 +5782,7 @@ const WorkspaceExportModal = ({ open, onClose, call, scope, scopeName }) => {  c
           // （toMcpClientConfig 用 evaluateEnvExpression），所以面板添加过的 env/header 在这里
           // 已经是明文，导出只能如实给出；而手写的 `!!js process.env.X` 仍会被转回 `${X}`。
           // 两条路混在同一份文件里，所以文案必须把这两种情况都说出来。
-          ? t('这是全局层的完整配置。⚠️ 通过面板添加的条目在 profile 里已是**求值后的实际值**，因此 URL 里的 token、header / env 的字面值会原样出现在这里，请按密钥对待。手写的 ${VAR} 模板（!!js 表达式）会保留引用写法。')
+          ? t('这是全局层的完整配置。⚠️ 字面写入的凭据会原样出现在这里，请按密钥对待。!!js 表达式保留源码；展示和导出不会把它求值为实际值。')
           : t('这是完整配置：字面写死的凭据（URL 里的 token、字面 header / env 值）会原样出现在这里，请按密钥对待。用 ${VAR} 引用的位置保持引用写法，不会被解析成明文。')),
         h('div', { className: 'dsh-mcp-source-detail' }, scope === 'global'
           ? t('格式与 .dsh/mcp.json 一致：可以放进目标工作区的 .dsh/mcp.json，或用「导入 MCP」粘贴回来（粘贴到全局层就是同名更新）。全局层没有 exclude（那是项目屏蔽全局 MCP 的字段）。')
@@ -4465,6 +5797,7 @@ const WorkspaceExportModal = ({ open, onClose, call, scope, scopeName }) => {  c
     ),
   );
 };
+
 
 // ── 工具加载页 ───────────────────────────────────────────────────────────
 //
@@ -4546,12 +5879,12 @@ const followSourceOf = (row, groupName, groups) => {
  * （`navigate_page` / `take_screenshot` …）和宿主里不存在的 `task`、`schedule_update`，
  * 后果是名字相同的第三方工具会被贴上“内置”标签、分进内置分类——比不分类更糟。
  *
- * **覆盖范围是整个支持窗口，不是最新一代宿主**（`peerDependencies` 的 `>=0.2.1-rc.5 <0.3.0`）：
+ * **覆盖范围是整个支持窗口，不是最新一代宿主**（`peerDependencies` 的 `>=0.2.2-rc.4 <0.4.0`）：
  * 同一个名字在不同代宿主上可能"有→没有→改叫别的"（例：`cordis_inspect_list` / `cordis_inspect_query`
- * 在 0.2.2-rc.5 仍是两个工具，rc.5 之后的宿主才并成一个 `cordis_inspect`），而本插件同时服务
- * 0.2.1 与 0.2.2 两代、三条已验证腿。所以这里**只增不删**：老名字留着（老宿主上仍是真工具），
- * 新名字加上，直到窗口下限抬过"该名字存在的最后一版"再删。反向做（换名字）会让老宿主上的
- * 工具掉进「其他插件与未识别」。
+ * 在 0.2.2 线上仍是两个工具，0.3 的宿主才并成一个 `cordis_inspect`），而本插件同时服务
+ * `0.2.2-rc.4` / `0.2.2-rc.5` / `0.3.0-rc.1` 三条已验证腿。所以这里**只增不删**：老名字留着
+ * （老宿主上仍是真工具），新名字加上，直到窗口下限抬过"该名字存在的最后一版"再删。反向做
+ * （换名字）会让老宿主上的工具掉进「其他插件与未识别」。
  *
  * 证据来源是宿主仓库的 `docs/tool-catalog.md`——它由 `pnpm run gen-tool-catalog` 真启动每个
  * 工具包、读 `ctx.tools.schemas()` 生成，是本仓库能拿到的最接近"宿主到底注册了哪些名字"的东西
@@ -4660,7 +5993,13 @@ const BUILTIN_LABELS = {
   ralph: '循环任务',
 }
 
-const toolLabel = (row) => (row.kind === 'builtin' && BUILTIN_LABELS[row.name]) || row.name
+const toolLabel = (row) => (row.kind === 'builtin' && Object.hasOwn(BUILTIN_LABELS, row.name))
+  ? t(BUILTIN_LABELS[row.name]) : row.name
+// Search both the active translation and the original alias; tool identifiers
+// and third-party descriptions are always searched without modification.
+const toolMatchesText = (row, needle) => !needle || [row.name, toolLabel(row),
+  row.kind === 'builtin' && Object.hasOwn(BUILTIN_LABELS, row.name) ? BUILTIN_LABELS[row.name] : '',
+  row.description || ''].join(' ').toLowerCase().includes(needle)
 
 /**
  * 已知宿主内置工具的用途分类。
@@ -4782,7 +6121,7 @@ const groupInherited = (loaded, owner) => {
  * 选它会发生什么。服务器行写「跟随服务器」，内置工具写「宿主默认」，项目里的覆盖写「跟随全局」。
  */
 const toolLoadingRow = (row, draft, saved, onChange, { saving, inherited, followLabel, checked = false, onToggle = null }) => {
-  const alias = row.kind === 'builtin' ? BUILTIN_LABELS[row.name] : ''
+  const alias = row.kind === 'builtin' && Object.hasOwn(BUILTIN_LABELS, row.name) ? toolLabel(row) : ''
   const explicit = Object.hasOwn(draft, row.name)
   const policy = explicit ? draft[row.name] : (row.policy || 'resident')
   const savedExplicit = Object.hasOwn(saved || {}, row.name)
@@ -5035,7 +6374,7 @@ const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes
   const searching = needle !== ''
   // 任何筛选命中都要展开命中的组（DESIGN §14.4-3）：否则"匹配 26 个"和眼前三个组头对不上。
   const filtering = searching || toolFilter !== 'all' || toolType !== 'all'
-  const rowMatches = (row) => (!needle || [row.name, toolLabel(row), row.description || ''].join(' ').toLowerCase().includes(needle))
+  const rowMatches = (row) => toolMatchesText(row, needle)
     && (toolFilter === 'all' || (toolFilter === 'overridden' ? overrideOf(row) : policyOf(row) === toolFilter))
   // 分组草稿 → 成员索引。**一个工具只出现一处**：被分走的行从系统分组里退出显示。
   const membership = groupMembershipOf(groupDraft)
@@ -5797,80 +7136,97 @@ function buildGridCells(segments, capacity, maxCells) {
   return { cells, unit, capped }
 }
 
+// 较老的宿主可能不提供连接代次；仍按选择、call 与布局生命周期隔离。
+const NO_CONTEXT_GENERATION = { getSnapshot: () => undefined, subscribe: () => () => {} }
+
 /**
  * 「上下文」能力面。
  *
  * 轮询而不是订阅：读的是一份**派生快照**（日志 → 价格 → 汇总），宿主没有为它开事件；
  * 3s 一次、只在面板开着时跑。
  */
-const ContextFace = ({ call }) => {
-  const [report, setReport] = useState(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
+const ContextFace = ({ call, connectionGeneration = NO_CONTEXT_GENERATION }) => {
+  const [snapshot, setSnapshot] = useState(null)
+  const [failure, setFailure] = useState(null)
+  const [loadingSource, setLoadingSource] = useState(null)
   const [filter, setFilter] = useState('all')
   const [view, setView] = useState('treemap')
-  // null = 跟随（界面上正在看的会话 / 或"全部会话"列表）；有值 = 用户明确要看某个会话。
-  const [targetId, setTargetId] = useState(null)
+  // null = 总览（单会话时直接显示详情）；有值 = 用户明确选择的会话。
+  const [selection, setSelection] = useState(() => ({ targetId: null }))
+  const { targetId } = selection
+  const selected = useRef(selection)
+  const active = useRef(null)
   const [box, setBox] = useState({ w: 0, h: 288 })
   const boxRef = useRef(null)
-  // Note: 完成顺序与 loading 归属必须分开 — .agents/notes/implemented/2026-11-20-p1-commit-scope-ownership.md
-  // epoch 隔离选择/生命周期；同一 epoch 的结果按已完成序号单调提交。
-  // 新轮询尚在途时，前一份可用结果仍要展示，不能因 RPC 慢于 3s 而一直空白。
-  const requestState = useRef({ epoch: 0, issued: 0, committed: 0 })
-  const invalidateRequests = useCallback(() => { requestState.current.epoch += 1 }, [])
-  const selectTarget = useCallback((target) => {
-    invalidateRequests()
-    setTargetId(target)
-  }, [invalidateRequests])
+  const generation = useSyncExternalStore(connectionGeneration.subscribe, connectionGeneration.getSnapshot)
+  const selectTarget = useCallback((targetId) => {
+    const next = { targetId }
+    selected.current = next
+    setSelection(next)
+  }, [])
 
-  // 来源固定目标/RPC/选择 epoch；token 只由它自己的 effect setup/cleanup 持有。
-  // 旧回调只能带回旧来源，不能在执行时认领当前选择；旧 cleanup 也不会使新来源失效。
-  const source = useMemo(() => ({ epoch: requestState.current.epoch, target: targetId, call, token: null }), [call, targetId])
+  // Note: 完成顺序与 loading 归属必须分开 — .agents/notes/implemented/2026-11-20-p1-commit-scope-ownership.md
+  const source = useMemo(() => ({ selection, call, connectionGeneration, generation }), [selection, call, connectionGeneration, generation])
+  useLayoutEffect(() => {
+    // 真实 React 提交新树后，被动 cleanup 可能还在排队；卸载也在 layout 清掉归属。
+    const owner = { source, issued: 0, committed: 0 }
+    active.current = owner
+    return () => { if (active.current === owner) active.current = null }
+  }, [source])
+
   const load = useCallback(async (origin) => {
-    const state = requestState.current
-    const token = origin.token
-    if (token === null || origin.epoch !== state.epoch) return
-    const sequence = ++state.issued
-    const inScope = () => origin.token === token && origin.epoch === state.epoch
+    const owner = active.current
+    if (owner?.source !== origin) return
+    const inScope = () => active.current === owner && selected.current === origin.selection
+      && Object.is(origin.generation, origin.connectionGeneration.getSnapshot())
+    if (!inScope()) return
+    const sequence = ++owner.issued
     const commitResult = () => {
-      if (!inScope() || sequence < state.committed) return false
-      state.committed = sequence
+      // 同源结果按已完成序号推进，不让慢于轮询间隔的 RPC 一直饿死。
+      if (!inScope() || sequence < owner.committed) return false
+      owner.committed = sequence
       return true
     }
-    setLoading(true)
-    // 唯一的来源是"用户在总览里点选了哪个会话"。不再猜测"界面上正在看哪个"：
-    // 这个面板是全局的，猜错只会让人以为数字错了。
-    const wanted = origin.target
+    setLoadingSource(origin)
+    const wanted = origin.selection.targetId
     try {
-      const result = await origin.call('contextReport', wanted ? { sessionId: wanted } : {})
+      const result = await origin.call('contextReport', wanted ? { sessionId: wanted } : { view: 'auto' })
       if (!commitResult()) return
       if (!result || result.ok === false) {
-        setError((result && result.error) || t('上下文读取失败'))
+        setFailure({ source: origin, message: (result && result.error) || t('上下文读取失败') })
         return
       }
-      setError('')
-      setReport(result)
-      // 宿主给回来的**不是用户点的那个**：说明它已经不在了（会话结束 / 工作区关闭）。
-      // 静默换成别的会话是最坏的一种：标题说 A、数字是 B，而用户没有理由怀疑。
-      // 退回总览，让"现在有哪些会话"自己说话，不需要额外一句解释。
-      if (wanted && result.session && result.session.id !== wanted) selectTarget(null)
+      setFailure(null)
+      // 宿主找不到已选会话时会回退到最近活跃会话；该报告只可用来恢复总览。
+      const overviewOnly = wanted && result.session && result.session.id !== wanted
+      setSnapshot({ source: origin, value: result, overviewOnly })
+      if (overviewOnly) selectTarget(null)
     } catch (error) {
-      // RPC 层拒绝（宿主重启、连接断开）不是 `{ok:false}`，会抛。不接住就是两件事：
-      // 转圈永远停不下 + 一个没人处理的 rejection。
-      if (commitResult()) setError((error && error.message) || t('上下文读取失败'))
+      if (commitResult()) setFailure({ source: origin, message: (error && error.message) || t('上下文读取失败') })
     } finally {
-      // 结果可推进并不代表后续请求已结束；loading 只归最近发出的那一次。
-      if (inScope() && sequence === state.issued) setLoading(false)
+      if (inScope() && sequence === owner.issued) setLoadingSource(null)
     }
   }, [selectTarget])
 
   useEffect(() => {
     let alive = true
-    source.token = {}
     load(source)
     const interval = setInterval(() => { if (alive) load(source) }, 3000)
-    return () => { alive = false; source.token = null; clearInterval(interval) }
+    return () => { alive = false; clearInterval(interval) }
   }, [load, source])
+
+  const report = snapshot?.source === source && !snapshot.overviewOnly ? snapshot.value : null
+  const error = failure?.source === source ? failure.message : ''
+  const loading = loadingSource === source
+  // 返回多会话总览时只保留同一连接的列表摘要，绝不把上一选择的详情当成当前报告。
+  const previous = snapshot?.source
+  const sameConnection = previous?.call === call && previous?.connectionGeneration === connectionGeneration && Object.is(previous?.generation, generation)
+  const overviewSessions = targetId === null && sameConnection && Array.isArray(snapshot.value.sessions) ? snapshot.value.sessions : []
+  const showAllSessions = overviewSessions.length > 1
+  const back = targetId !== null
+    ? h('button', { type: 'button', className: 'dsh-mcp-ctx-back', onClick: () => selectTarget(null) }, t('← 全部会话'))
+    : null
+  const pendingBar = back ? h('div', { className: 'dsh-mcp-ctx-sessions' }, back) : null
 
   // 宽度量容器（treemap / 网格都按真实像素排布），量不到就按面板宽度估。
   useEffect(() => {
@@ -5887,44 +7243,20 @@ const ContextFace = ({ call }) => {
     return () => observer.disconnect()
   }, [report, view])
 
-  if (error && report === null) {
-    return h('div', { className: 'dsh-mcp-ctx' },
-      h('div', { className: 'dsh-mcp-d-err', role: 'alert' }, error),
-      h('button', { type: 'button', className: 'dsh-mcp-btn sm', onClick: () => load(source) }, t('重试')),
-    )
-  }
-  if (report === null) {
-    return h('div', { className: 'dsh-mcp-ctx' }, h('div', { className: 'dsh-mcp-ctx-empty' }, t('正在读取上下文…')))
-  }
-  // 没有会话在跑：这是正常状态（不是错误）。面板每 3 秒轮询，用户跑起来之后这里会自己变成
-  // 有内容的视图，所以**不需要**任何"点这里重试"的动作。
-  const items = Array.isArray(report.items) ? report.items : []
-  const budget = report.budget || {}
-  const cache = report.cache || {}
-  const billed = report.billed || { prompt: 0, requests: 0 }
-  const toolInfo = report.tools || {}
-  const search = toolInfo.search || { calls: 0, byName: 0, byKeyword: 0, recent: [] }
-  const session = report.session || {}
-  const route = report.route || {}
-  const sessions = Array.isArray(report.sessions) ? report.sessions : []
-  const used = budget.used
-  const windowTokens = budget.window
-
   // ── 多会话：先给"全部会话"总览 ────────────────────────────────────────────
   //
   // 同时跑多个工作区是常态（用户原话："我使用的时候都是好几个工作区，好几个会话同时的"），
   // 所以多会话时不该把人锁在一个会话的详情里、再让他去顶部找芯片切换。先给一屏总览：
   // 每个会话一行，带用量条，谁快满了、谁正在生成一眼看出。点进去才看详情。
   // 单会话用户的路径不变——直接进详情，不经过这一屏。
-  const showAllSessions = sessions.length > 1 && targetId === null
   if (showAllSessions) {
     return h('div', { className: 'dsh-mcp-ctx' },
       h('div', { className: 'dsh-mcp-ctx-all-head' },
-        h('div', { className: 'dsh-mcp-ctx-all-title' }, t('{count} 个会话正在运行', { count: sessions.length })),
-        loading ? h('span', { className: 'dsh-mcp-ctx-foot-live' }, t('更新中')) : null,
+        h('div', { className: 'dsh-mcp-ctx-all-title' }, t('{count} 个会话正在运行', { count: overviewSessions.length })),
+        loading ? h('span', { className: 'dsh-mcp-ctx-top-live' }, t('更新中')) : null,
       ),
       h('div', { className: 'dsh-mcp-ctx-all' },
-        ...sessions.map((entry) => {
+        ...overviewSessions.map((entry) => {
           const percent = typeof entry.ratio === 'number' ? Math.min(100, Math.max(0.5, entry.ratio * 100)) : 0
           const tone = typeof entry.ratio !== 'number' ? '' : entry.ratio >= 0.8 ? ' err' : entry.ratio >= 0.5 ? ' warn' : ' ok'
           return h('button', {
@@ -5941,10 +7273,15 @@ const ContextFace = ({ call }) => {
             ),
             h('div', { className: 'dsh-mcp-ctx-meter thin' },
               h('span', { className: 'dsh-mcp-ctx-meter-fill' + tone, style: { width: percent + '%' } })),
+            // 用量按"绝对值 | 分隔符 | 占比"拆成三段：占比是**给人一眼比较**的那个数，
+            // 所以单独一段才能加粗/上色。三段文本用空格连起来仍是
+            // 「472K / 1.0M · 47%」——同一行文字，只是权重有了层级（不是两处说同一件事）。
             h('div', { className: 'dsh-mcp-ctx-allrow-meta' },
-              // 纯数字拼装，没有中文可翻——不走 t()（给同形译文建词条会被死键检查判掉）。
               typeof entry.used === 'number'
-                ? `${formatTokens(entry.used)} / ${formatTokens(entry.window)} · ${formatPercent(entry.ratio)}`
+                ? h(React2.Fragment, null,
+                  h('span', { className: 'dsh-mcp-ctx-allrow-usage' }, `${formatTokens(entry.used)} / ${formatTokens(entry.window)}`),
+                  h('span', { className: 'dsh-mcp-ctx-allrow-sep' }, '·'),
+                  h('span', { className: 'dsh-mcp-ctx-allrow-pct' + tone }, formatPercent(entry.ratio)))
                 : t('还没有数据'),
               typeof entry.requests === 'number' && entry.requests > 0 ? t(' · {count} 次请求', { count: entry.requests }) : null,
             ),
@@ -5954,13 +7291,36 @@ const ContextFace = ({ call }) => {
     )
   }
 
-  if (report.empty === true || !session) {
+  if (error && report === null) {
+    return h('div', { className: 'dsh-mcp-ctx' },
+      pendingBar,
+      h('div', { className: 'dsh-mcp-d-err', role: 'alert' }, error),
+      h('button', { type: 'button', className: 'dsh-mcp-btn sm', onClick: () => load(source) }, t('重试')),
+    )
+  }
+  if (report === null) {
+    return h('div', { className: 'dsh-mcp-ctx' }, pendingBar, h('div', { className: 'dsh-mcp-ctx-empty' }, t('正在读取上下文…')))
+  }
+  const items = Array.isArray(report.items) ? report.items : []
+  const budget = report.budget || {}
+  const cache = report.cache || {}
+  const billed = report.billed || { prompt: 0, requests: 0 }
+  const toolInfo = report.tools || {}
+  const search = toolInfo.search || { calls: 0, byName: 0, byKeyword: 0, recent: [] }
+  const session = report.session || {}
+  const route = report.route || {}
+  const sessions = Array.isArray(report.sessions) ? report.sessions : []
+  const used = budget.used
+  const windowTokens = budget.window
+
+  if (report.empty === true || !report.session) {
     // 空状态就是空的：**通用**提示，不指向任何会话。
     //
     // 这个面板是全局的——一个入口覆盖所有工作区与所有会话，所以"现在没有会话在运行"
     // 本身就是完整的事实。早先这里写"这个会话没在运行"并跟一串会话 id，是在暗示
     // "面板属于某个会话"，与它的定位相反；用户的原话是"我那么多会话你为啥显示这个"。
     return h('div', { className: 'dsh-mcp-ctx' },
+      pendingBar,
       h('div', { className: 'dsh-mcp-ctx-blank' },
         h('div', { className: 'dsh-mcp-ctx-blank-title' }, t('现在没有会话在运行')),
         h('div', { className: 'dsh-mcp-ctx-blank-note' }, t('跑起来之后，这里会显示每个会话占用了多少上下文。')),
@@ -5976,6 +7336,7 @@ const ContextFace = ({ call }) => {
     // 保持**通用说法**（"还没有会话发出过请求"），不点名具体会话：这个面板是全局的，一个入口
     // 覆盖所有工作区；早先这里跟一串会话 id，用户的原话是"我那么多会话你为啥显示这个？"。
     return h('div', { className: 'dsh-mcp-ctx' },
+      pendingBar,
       h('div', { className: 'dsh-mcp-ctx-blank' },
         h('div', { className: 'dsh-mcp-ctx-blank-title' }, t('还没有会话发出过请求')),
         h('div', { className: 'dsh-mcp-ctx-blank-note' }, t('跑起来之后，这里会显示每个会话占用了多少上下文。')),
@@ -6117,17 +7478,51 @@ const ContextFace = ({ call }) => {
     420,
   )
 
+  /**
+   * 图例项。**可点**：点一下把明细筛到这一类，再点一下回「全部」。
+   *
+   * 为什么让图例承载这个动作，而不是再发明一个筛选器：块图与明细本来就是同一件事的
+   * 两种视图（谁占着 / 具体是谁），而图例已经写着每类的名字与数值；把"只看这一类"挂在
+   * 它身上，读者不需要先在图里点中小色块（窄列点不到）再去别处找筛选。
+   *
+   * ⚠️ **图例只给绝对量，不给百分比**。曾经每项后面跟一个占比，而那个占比的分母是
+   * 「各分类之和」（不含剩余空间），与工具卡里「占已用」的百分比（分母是已用）**不是同一件事**。
+   * 同一屏出现两个都写成 77% 的数、含义却不同，正是最容易被当成算错的那种"假一致"。
+   * 比例只留一处（工具卡，且把分母写出来）；图例用绝对 token + 比例条 + 块图表达轻重。
+   */
+  const legendItem = (segment) => h('button', {
+    key: 'legend:' + segment.kind,
+    type: 'button',
+    'aria-pressed': filter === segment.kind,
+    className: 'dsh-mcp-ctx-legend-item pick' + (filter === segment.kind ? ' sel' : ''),
+    title: exactTitle(Math.round(segment.value), unit),
+    onClick: () => setFilter((current) => (current === segment.kind ? 'all' : segment.kind)),
+  },
+    h('span', { className: 'dsh-mcp-ctx-dot kind-' + segment.kind }),
+    h('span', { className: 'dsh-mcp-ctx-legend-label' }, t(segment.label)),
+    h('span', { className: 'dsh-mcp-ctx-legend-size' }, formatTokens(segment.value) + ' ' + unit),
+  )
   const legend = segments.length === 0 && remainingDisplay === null ? null : h('div', { className: 'dsh-mcp-ctx-legend' },
-    ...segments.map((segment) => h('span', { key: 'legend:' + segment.kind, className: 'dsh-mcp-ctx-legend-item', title: exactTitle(Math.round(segment.value), unit) },
-      h('span', { className: 'dsh-mcp-ctx-dot kind-' + segment.kind }),
-      h('span', { className: 'dsh-mcp-ctx-legend-label' }, t(segment.label)),
-      h('span', { className: 'dsh-mcp-ctx-legend-size' }, formatTokens(segment.value) + ' ' + unit),
-    )),
+    ...segments.map(legendItem),
+    // 剩余空间不是"可筛的一类"：它没有明细行，点了也筛不出东西，所以保持不可点。
     remainingDisplay !== null ? h('span', { className: 'dsh-mcp-ctx-legend-item free', title: exactTitle(remaining, 'token') },
       h('span', { className: 'dsh-mcp-ctx-dot kind-free' }),
       h('span', { className: 'dsh-mcp-ctx-legend-label' }, t('剩余空间')),
       h('span', { className: 'dsh-mcp-ctx-legend-size' }, formatTokens(remainingDisplay) + ' ' + unit),
     ) : null,
+  )
+
+  // 比例总览条：一条 10px 高的堆叠条，把"谁占着"在一行里说完。
+  // 它补的是块图在窄列里看不清的那一半：块图给"大小关系"，这一条给"精确比例"，
+  // 具体数字在图例里（同一尺度、同一份 segments，不另算一遍）。
+  // aria-hidden：它是同一份数据的第三种画法，读屏读图例与明细就够了。
+  const strip = segments.length === 0 ? null : h('div', { className: 'dsh-mcp-ctx-strip', 'aria-hidden': 'true' },
+    ...segments.map((segment) => h('span', {
+      key: 'strip:' + segment.kind,
+      className: 'dsh-mcp-ctx-strip-seg kind-' + segment.kind,
+      // flex-grow 就是值本身：一条里每一段的宽度严格按值分配，不需要再算百分比。
+      style: { flex: Math.max(1, Math.round(segment.value)) + ' 1 0' },
+    })),
   )
 
   // ── 顶部：总览 + 缓存 ────────────────────────────────────────────────────
@@ -6221,7 +7616,7 @@ const ContextFace = ({ call }) => {
     })),
   )
 
-  const composition = h('section', { className: 'dsh-mcp-ctx-section' },
+  const composition = h('section', { className: 'dsh-mcp-ctx-section dsh-mcp-ctx-composition' },
     h('div', { className: 'dsh-mcp-ctx-section-head' },
       h('h4', { className: 'dsh-mcp-ctx-section-title' }, t('上下文被谁占着')),
       h('div', { className: 'dsh-mcp-ctx-section-tools' },
@@ -6232,6 +7627,8 @@ const ContextFace = ({ call }) => {
         viewSwitch,
       ),
     ),
+    // 先给"比例"，再给"图"：读者第一眼要的是"谁最大占几成"，不是先看一张要辨认的图。
+    strip,
     view === 'treemap' ? treemap : gridView,
     legend,
   )
@@ -6289,7 +7686,11 @@ const ContextFace = ({ call }) => {
       statTile(
         t('占上下文'),
         formatPercent(toolShare),
-        Number.isFinite(toolTokens) ? formatTokens(toolTokens) + ' ' + unit : '—',
+        // 把**分母**写出来：只写"8K token"时，旁边那个 77% 会被读成"占 1.0M 窗口的 77%"，
+        // 而它其实是"占**已用**上下文的比例"。一个比例配一个可见的分母，歧义就没了。
+        Number.isFinite(toolTokens)
+          ? formatTokens(toolTokens) + ' / ' + (typeof used === 'number' ? formatTokens(used) : '—') + ' ' + unit
+          : '—',
       ),
       statTile(t('搜索次数'), String(search.calls ?? 0), t('按名 {byName} · 关键词 {byKeyword}', { byName: search.byName ?? 0, byKeyword: search.byKeyword ?? 0 })),
     ),
@@ -6328,7 +7729,7 @@ const ContextFace = ({ call }) => {
     : foldedOf(filter)
   const restRows = filteredItems.length - shownItems.length + foldedInView
   const maxSize = shownItems.reduce((max, item) => Math.max(max, sizeOf(item)), 0) || 1
-  const list = h('section', { className: 'dsh-mcp-ctx-section' },
+  const list = h('section', { className: 'dsh-mcp-ctx-section dsh-mcp-ctx-ranking' },
     h('div', { className: 'dsh-mcp-ctx-section-head' },
       h('h4', { className: 'dsh-mcp-ctx-section-title' }, t('明细')),
       h('div', { className: 'dsh-mcp-ctx-filter', role: 'group', 'aria-label': t('按分类筛选') },
@@ -6360,16 +7761,44 @@ const ContextFace = ({ call }) => {
   // ── 各轮规模 ─────────────────────────────────────────────────────────────
   const turns = Array.isArray(report.turns) ? report.turns : []
   const maxTurn = turns.reduce((max, turn) => Math.max(max, turn.prompt || 0), 0) || 1
-  const turnsBlock = turns.length === 0 ? null : h('section', { className: 'dsh-mcp-ctx-section' },
+  const latestTurn = turns.length > 0 ? turns[turns.length - 1] : null
+  /**
+   * 柱状图每根柱分两层：**底部是缓存读到的**、顶部是新付的。
+   *
+   * 为什么值得分（原来只有一根单色柱）：这一面要回答"上下文为什么长得这么快"，
+   * 而"这一轮的增量有多少是新的、多少是缓存"直接决定它贵不贵。两层柱把这件事
+   * 画在同一个高度刻度上，不用再去别处找命中率。
+   * 颜色不是唯一线索：每根柱的 title 里同时写着总量与命中率（读屏与悬停都能拿到）。
+   */
+  const turnsBlock = turns.length === 0 ? null : h('section', { className: 'dsh-mcp-ctx-section dsh-mcp-ctx-trend' },
     h('div', { className: 'dsh-mcp-ctx-section-head' },
       h('h4', { className: 'dsh-mcp-ctx-section-title' }, t('每轮用掉多少')),
+      // 峰值与最新值放在标题行：读者先知道"最高多少、现在多少"，再看形状。
+      // 少了这两个数，一排柱子只能比出相对高低，说不出绝对量级。
+      latestTurn === null
+        ? null
+        : h('span', { className: 'dsh-mcp-ctx-section-hint' },
+          t('峰值 {peak} · 最新 {latest}', { peak: formatTokens(maxTurn), latest: formatTokens(latestTurn.prompt || 0) })),
     ),
     h('div', { className: 'dsh-mcp-ctx-turn-bars' },
       ...turns.slice(-60).map((turn) => h('span', {
         key: 'turn:' + turn.turn,
         className: 'dsh-mcp-ctx-turn-bar',
         title: t('第 {turn} 轮：{size} token（缓存命中 {cache}）', { turn: turn.turn, size: turn.prompt, cache: formatPercent(turn.prompt > 0 ? turn.cacheRead / turn.prompt : null) }),
-      }, h('span', { className: 'dsh-mcp-ctx-turn-fill', style: { height: Math.max(4, Math.round((turn.prompt / maxTurn) * 100)) + '%' } }))),
+      }, h('span', { className: 'dsh-mcp-ctx-turn-fill', style: { height: Math.max(4, Math.round((turn.prompt / maxTurn) * 100)) + '%' } },
+        // 新增（未命中缓存）那一截，占本轮的 (prompt − cacheRead) / prompt。
+        turn.prompt > 0 && typeof turn.cacheRead === 'number' && turn.cacheRead < turn.prompt
+          ? h('span', {
+            className: 'dsh-mcp-ctx-turn-fresh',
+            style: { height: Math.max(2, Math.round(((turn.prompt - turn.cacheRead) / turn.prompt) * 100)) + '%' },
+          })
+          : null,
+      ))),
+    ),
+    // 首尾刻度：一屏柱子横跨几十轮时，"第 1 根是哪一轮"不写出来就得靠数。
+    h('div', { className: 'dsh-mcp-ctx-turn-axis' },
+      h('span', null, t('第 {turn} 轮', { turn: turns[0].turn })),
+      h('span', null, t('第 {turn} 轮', { turn: turns[turns.length - 1].turn })),
     ),
   )
 
@@ -6396,26 +7825,13 @@ const ContextFace = ({ call }) => {
   const freshness = session.running
     ? t('这是上一轮的读数，本轮还在生成')
     : t('这是最近一轮的读数')
-  // 脚注只说"这一份数字是什么"，不再重复顶部的会话名——同一个名字一行里出现两次，
-  // 读者会以为下面那行是另一个东西。左边留给**模型**：上限是跟模型走的，换了模型就换了尺子。
-  const footer = h('div', { className: 'dsh-mcp-ctx-foot' },
-    route.model
-      ? h('span', { className: 'dsh-mcp-ctx-foot-model', title: [route.provider, route.model].filter(Boolean).join(' · ') }, route.model)
-      : null,
-    h('span', { className: 'dsh-mcp-ctx-foot-meta' },
-      // 轮询失败时这份数字是**旧的**，而这恰恰是最容易被当成"现在的"的时候：说一句，不做成弹窗。
-      error ? h('span', { className: 'dsh-mcp-ctx-foot-err', role: 'status' }, t('读取失败，正在重试')) : null,
-      error ? null : h('span', { className: 'dsh-mcp-ctx-foot-fresh' + (session.running ? ' busy' : '') }, freshness),
-      t('{turns} 轮', { turns: Number.isFinite(report.turnTotal) ? report.turnTotal : turns.length }),
-      loading && !error ? h('span', { className: 'dsh-mcp-ctx-foot-live' }, t('更新中')) : null,
-    ),
-  )
 
-  // 详情页顶部：多会话时给一条"← 全部会话"的返回；单会话时只显示"你在看哪个"（不可点）。
+  // 详情页顶部：一条**合并**的信息条——左边"你在看哪个会话"（多会话时带返回），
+  // 右边"这份数字由什么模型、多少轮、什么时候读出来的"。
   //
-  // 早先是把会话画成一排芯片（点一下切换）。那是"列表 → 详情"的拙劣替代：芯片里只有名字，
-  // 看不出谁快满了、谁在生成，而且会话一多就挤成两行。现在多会话先给总览列表（见上面），
-  // 进来之后再从这里回去。
+  // 为什么合并（原来是"会话条 + 底部脚注"两处）：这两件事回答的是同一个问题——
+  // "我看到的这组数字是谁的、什么时候的"。分在页面首尾，读的时候要在屏幕上跳一次；
+  // 而原来那条脚注还兼职承载"读取失败/更新中"这些状态，落在最底部等于藏起来。
   //
   // 工作区名取宿主给的 `sessions[].workspace`，**不在这里切 cwd**：Windows 路径有 `\` 与 `/`
   // 两种分隔符，宿主切一次、这里再切一次就是两个真相源（同一个路径可能显示成两个名字）。
@@ -6426,25 +7842,40 @@ const ContextFace = ({ call }) => {
     workspace ? h('span', { className: 'dsh-mcp-ctx-session-ws', title: session.cwd || '' }, workspace) : null,
     h('span', { className: 'dsh-mcp-ctx-session-title' }, session.title || (session.id ? String(session.id).slice(0, 20) : t('未知会话'))),
   )
-  const sessionBar = sessions.length > 1
-    ? h('div', { className: 'dsh-mcp-ctx-sessions' },
-      h('button', { type: 'button', className: 'dsh-mcp-ctx-back', onClick: () => selectTarget(null) }, t('← 全部会话')),
+  const topBar = h('div', { className: 'dsh-mcp-ctx-top' },
+    h('div', { className: 'dsh-mcp-ctx-top-left' },
+      // 单会话不给"全部会话"（点了也没地方去），但仍要一个"会话"标签说明这行是什么。
+      sessions.length > 1 ? back : h('span', { className: 'dsh-mcp-ctx-sessions-label' }, t('会话')),
       sessionChip,
-    )
-    : h('div', { className: 'dsh-mcp-ctx-sessions' },
-      h('span', { className: 'dsh-mcp-ctx-sessions-label' }, t('会话')),
-      sessionChip,
-    )
+    ),
+    h('div', { className: 'dsh-mcp-ctx-top-meta' },
+      // 模型是"尺子"：上限跟着模型走，换了模型就换了量程，所以它在，且在最左。
+      route.model
+        ? h('span', { className: 'dsh-mcp-ctx-top-model', title: [route.provider, route.model].filter(Boolean).join(' · ') }, route.model)
+        : null,
+      // 轮询失败时这份数字是**旧的**，而这恰恰是最容易被当成"现在的"的时候：
+      // 说一句，不做成弹窗，也不抢占上面的主数字。
+      error ? h('span', { className: 'dsh-mcp-ctx-top-err', role: 'status' }, t('读取失败，正在重试')) : null,
+      error ? null : h('span', { className: 'dsh-mcp-ctx-top-fresh' + (session.running ? ' busy' : '') }, freshness),
+      h('span', { className: 'dsh-mcp-ctx-top-meta-num' }, t('{turns} 轮', { turns: Number.isFinite(report.turnTotal) ? report.turnTotal : turns.length })),
+      loading && !error ? h('span', { className: 'dsh-mcp-ctx-top-live' }, t('更新中')) : null,
+    ),
+  )
 
+  // 三层结构，回答三个问题（顺序即阅读顺序，也是"重点"的所在）：
+  //   ① 有多大 / 还剩多少 / 值不值 → hero（总量、缓存、工具三条 KPI 并排）
+  //   ② 被谁占着，具体是谁 → duo（左图 + 右表，同一件事的两种视图，图例互相联动）
+  //   ③ 过程与趋势 → insights（每轮规模 + 搜索记录；任一为空时整行不占位）
+  //
+  // 之前是七张等权卡片竖排：总量与工具被 288px 的块图隔开、图与表被工具卡插了一刀，
+  // 于是"最大的那块占了快一半"这件事要滚两屏才能拼起来——这正是"太散、没重点"的来源。
   return h('div', { className: 'dsh-mcp-ctx' },
-    sessionBar,
-    overview,
-    composition,
-    toolsSection,
-    list,
-    turnsBlock,
-    searchBlock,
-    footer,
+    topBar,
+    h('div', { className: 'dsh-mcp-ctx-hero' }, overview, toolsSection),
+    h('div', { className: 'dsh-mcp-ctx-duo' }, composition, list),
+    turnsBlock === null && searchBlock === null
+      ? null
+      : h('div', { className: 'dsh-mcp-ctx-insights' }, turnsBlock, searchBlock),
   )
 }
 // ── 复制到另一个工作区 ───────────────────────────────────────────────────
@@ -6710,11 +8141,21 @@ function useReveal({ call, scope, resetOn, flash }) {
  * 三者只要有一处单独改动，症状都是"界面停在旧数据"或"转圈不停"，而它们在 973 行里
  * 相隔几百行、各改各的。收进一个 hook 之后，这套协议只有一个地方能改。
  */
-function useMcpServers({ call, scope, timer, flash, revealRevisionRef, clearRevealed, diagEnabled }) {
+function useMcpServers({ call, scope, enabled, timer, flash, revealRevisionRef, clearRevealed, diagEnabled }) {
   const [servers, setServers] = useState([]);
   const [error, setError] = useState('');
-  const [refreshing, setRefreshing] = useState(false);
-  const [workspaces, setWorkspaces] = useState([]);
+  // 宿主侧摘要（{ available, absent, error }）：list / getWorkspaceView 都带；error 非空时
+  // 列表上方显示诊断条。缺席（旧宿主/精简组合）是正常态，不显示任何东西。
+  const [host, setHost] = useState(null);
+  const [refreshingSource, setRefreshingSource] = useState(null);
+  const [workspaceView, setWorkspaceView] = useState(() => ({ records: [], paths: [], revision: null }));
+  const source = useMemo(() => ({ call, scope, enabled }), [call, scope, enabled]);
+  const activeSource = useRef(null);
+  // Note: 延时回调也归发起时的视图 —— .agents/notes/implemented/2026-11-23-toolbox-async-view-ownership.md
+  useLayoutEffect(() => {
+    activeSource.current = source;
+    return () => { activeSource.current = null; };
+  }, [source]);
   const [globalServers, setGlobalServers] = useState([]);
   const [exclude, setExclude] = useState([]);
   const [mountErrors, setMountErrors] = useState([]);
@@ -6730,17 +8171,31 @@ function useMcpServers({ call, scope, timer, flash, revealRevisionRef, clearReve
   const [diagError, setDiagError] = useState('');
 
   const load = useCallback(async (notify = false) => {
+    const ownsSource = () => activeSource.current === source;
+    if (!ownsSource()) return;
     const seq = ++loadSeq.current;
-    // switchScope 在切换那一刻递增同一个序列号；过期响应不能写回新作用域。
-    const requestScope = scope;
+    const { call, scope: requestScope, enabled } = source;
     const isWorkspace = requestScope !== 'global';
-    if (notify) { manualRefreshSeq.current = seq; setRefreshing(true); }
+    // 显式重试可以从共享横幅发起，不受后台轮询开关限制。
+    const readView = enabled || notify;
+    if (notify) { manualRefreshSeq.current = seq; setRefreshingSource(source); }
     try {
-      const viewPromise = isWorkspace ? call('getWorkspaceView', { wsPath: requestScope }) : call('list');
+      const viewPromise = !readView ? null : (isWorkspace ? call('getWorkspaceView', { wsPath: requestScope }) : call('list'));
       const [res, wsRes] = await Promise.all([viewPromise, call('listWorkspaces')]);
-      if (seq !== loadSeq.current) return;
-      if (wsRes && wsRes.ok) setWorkspaces(wsRes.workspaces || []);
+      if (!ownsSource() || seq !== loadSeq.current) return;
+      if (wsRes?.ok) {
+        const records = wsRes.workspaces || [];
+        const revision = wsRes.revision ?? JSON.stringify(records);
+        setWorkspaceView((current) => {
+          if (revision === current.revision) return current;
+          const paths = records.map((record) => record.path).filter((path) => typeof path === 'string' && path !== '');
+          const samePaths = current.paths.length === paths.length && paths.every((path, index) => path === current.paths[index]);
+          return { records, paths: samePaths ? current.paths : paths, revision };
+        });
+      }
+      if (!readView) return;
       if (res && res.ok) {
+        setHost(res.host ?? null);
         if (isWorkspace) {
           const next = res.servers || [];
           setGlobalServers(res.global || []);
@@ -6769,25 +8224,29 @@ function useMcpServers({ call, scope, timer, flash, revealRevisionRef, clearReve
       } else {
         const message = (res && res.error) || t('加载失败');
         setError(message);
+        setHost(null);
         if (notify) flash(message, 'err');
       }
     } catch (e) {
-      if (seq !== loadSeq.current) return;
+      if (!ownsSource() || seq !== loadSeq.current) return;
       const message = String((e && e.message) || e);
       setError(message);
+      setHost(null);
       if (notify) flash(message, 'err');
     } finally {
-      if (notify && manualRefreshSeq.current === seq) setRefreshing(false);
+      if (notify && ownsSource() && manualRefreshSeq.current === seq) setRefreshingSource(null);
     }
-  }, [call, clearRevealed, flash, scope]);
+  }, [source, clearRevealed, flash, revealRevisionRef]);
 
   useEffect(() => {
     load(false);
-    return startVisibilityAwarePolling(typeof document === 'undefined' ? null : document, timer, POLL_INTERVAL_MS, () => load(false));
-  }, [load, timer]);
+    const doc = typeof document === 'undefined' ? null : document;
+    const reload = () => load(false);
+    return enabled ? startVisibilityAwarePolling(doc, timer, POLL_INTERVAL_MS, reload) : onDocumentVisible(doc, reload);
+  }, [load, timer, enabled]);
 
   useEffect(() => {
-    if (!diagEnabled || scope === 'global') return undefined;
+    if (!enabled || !diagEnabled || scope === 'global') return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -6799,7 +8258,7 @@ function useMcpServers({ call, scope, timer, flash, revealRevisionRef, clearReve
       }
     })();
     return () => { cancelled = true; };
-  }, [diagEnabled, scope, call]);
+  }, [enabled, diagEnabled, scope, call]);
   /** 乐观更新之后必须调用：下一次 load 一定写回（否则 revision 没变，界面会停在本地猜测上）。 */
   const invalidate = useCallback(() => { revisionRef.current = ''; }, []);
   /**
@@ -6808,8 +8267,10 @@ function useMcpServers({ call, scope, timer, flash, revealRevisionRef, clearReve
    * 下一次刷新又消失（完整理由见调用点 switchScope）。
    */
   const resetScope = useCallback(() => {
-    loadSeq.current += 1;
+    // 作为切换事件的一部分失效，而不是等 React 提交/清理 effect。
+    activeSource.current = null;
     revisionRef.current = '';
+    setRefreshingSource(null);
     setServers([]);
     setGlobalServers([]);
     setExclude([]);
@@ -6818,31 +8279,32 @@ function useMcpServers({ call, scope, timer, flash, revealRevisionRef, clearReve
     setRestrictError(null);
     setLiveAgents(0);
     setError('');
+    setHost(null);
   }, []);
   return {
-    servers, error, refreshing, workspaces, globalServers, exclude,
-    mountErrors, scopeErrors, restrictError, liveAgents,
+    servers, error, host, refreshing: refreshingSource === source, workspaces: workspaceView.records, workspacePaths: workspaceView.paths,
+    globalServers, exclude, mountErrors, scopeErrors, restrictError, liveAgents,
     load, invalidate, resetScope, diagRows, diagError,
     setServers, setGlobalServers, setExclude,
   };
 }
 
-// 面板靠轮询反映 MCP 连接状态。标签页不可见时没人看这份数据，却照样每 5s 打两个 RPC，
-// 因此隐藏期间跳过拉取，并在重新可见时立刻补一次，避免用户回来先看到一屏陈旧状态。
-function startVisibilityAwarePolling(doc, timer, intervalMs, run) {
-  const visible = () => !doc || doc.visibilityState !== 'hidden';
-  const disposeInterval = timer.interval(() => { if (visible()) run(); }, intervalMs);
-  if (!doc || typeof doc.addEventListener !== 'function') return disposeInterval;
-  const onVisibilityChange = () => { if (visible()) run(); };
+function onDocumentVisible(doc, run) {
+  if (!doc || typeof doc.addEventListener !== 'function') return undefined;
+  const onVisibilityChange = () => { if (doc.visibilityState !== 'hidden') run(); };
   doc.addEventListener('visibilitychange', onVisibilityChange);
-  return () => {
-    disposeInterval();
-    doc.removeEventListener('visibilitychange', onVisibilityChange);
-  };
+  return () => doc.removeEventListener('visibilitychange', onVisibilityChange);
+}
+
+// 只有 MCP 面轮询连接状态；隐藏标签时暂停所有周期读取，恢复可见时补一次。
+function startVisibilityAwarePolling(doc, timer, intervalMs, run) {
+  const disposeInterval = timer.interval(() => { if (!doc || doc.visibilityState !== 'hidden') run(); }, intervalMs);
+  const disposeVisibility = onDocumentVisible(doc, run);
+  return () => { disposeInterval(); disposeVisibility?.(); };
 }
 
 const McpTab = (props) => {
-  const { call, callSkills, onClose, floating, timer, pluginManager } = props;
+  const { call, callSkills, onClose, floating, timer, pluginManager, connectionGeneration } = props;
   const panelRef = useRef(null);
   const [selected, setSelected] = useState('');
   const [query, setQuery] = useState('');
@@ -6859,6 +8321,9 @@ const McpTab = (props) => {
   const [statusFilter, setStatusFilter] = useState('all');
   // ---- workspace 项目层 ----
   const [scope, setScope] = useState('global');
+  const [ability, setAbility] = useState('mcp');
+  const [mode, setMode] = useState('manage');
+  const mcpActive = ability === 'mcp';
   // 从 MCP 详情的「工具」页签跳到工具页时，定位到那台服务器（只消费一次）。
   const [toolFocus, setToolFocus] = useState(null);
   const [globalOpen, setGlobalOpen] = useState(false);
@@ -6888,11 +8353,11 @@ const McpTab = (props) => {
 
   // 数据面：列表、诊断、作用域工作区 + 加载/轮询/防串（见 useMcpServers 的说明）。
   const {
-    servers, error, refreshing, workspaces, globalServers, exclude,
+    servers, error, host, refreshing, workspaces, workspacePaths, globalServers, exclude,
     mountErrors, scopeErrors, restrictError, liveAgents,
     load, invalidate, resetScope, diagRows, diagError,
     setServers, setGlobalServers, setExclude,
-  } = useMcpServers({ call, scope, timer, flash, revealRevisionRef, clearRevealed, diagEnabled: diagOpen });
+  } = useMcpServers({ call, scope, enabled: mcpActive, timer, flash, revealRevisionRef, clearRevealed, diagEnabled: diagOpen });
 
 
   // 更新提示：Host 每天最多查一次 npm registry（本包的 latest 端点，见 lib/index.js 的
@@ -7166,7 +8631,7 @@ const McpTab = (props) => {
         if (statusFilter === 'disabled' && s.enabled) return false;
       }
       if (!q) return true;
-      return s.serverName.toLowerCase().includes(q) || (s.url || s.command || '').toLowerCase().includes(q);
+      return displayValue(s.serverName).toLowerCase().includes(q) || displayValue(s.url || s.command || '').toLowerCase().includes(q);
     });
   }, [servers, query, transportFilter, statusFilter]);
 
@@ -7205,28 +8670,10 @@ const McpTab = (props) => {
     setImportOpen(false);
     setEditTarget(null);
     clearRevealed();
-    // 新作用域只由 [load, timer] effect 拉取；这里的 load 仍捕获旧 scope。
+    // 新作用域只由数据 hook 的 effect 拉取；这里的 load 仍捕获旧 scope。
   }, [scope, clearRevealed, resetScope]);
 
-  // 工作区路径列表：宿主 skillsManager.list 要的是字符串数组，而 workspaces 状态里是
-  // { path, name, serverCount, … } 对象。单独抽出来是因为 SkillsPanel 也要用同一份
-  // （它不能自己问服务——那个方法在 mcpManager 上，问 skillsManager 只会静默失败）。
-  const workspacePaths = useMemo(
-    () => (Array.isArray(workspaces) ? workspaces : [])
-      .map((item) => (typeof item === 'string' ? item : item?.path))
-      .filter((value) => typeof value === 'string' && value !== ''),
-    [workspaces],
-  );
-
-  // ── 能力层（MCP / 技能）与模式层（已安装 / 发现市场）─────────────────────
-  //
-  // 两层都由**外壳**渲染，而且是同一种控件（.dsh-mcp-seg）：能力层在标题栏（管哪个能力），
-  // 模式层在第二行（看哪一面）。位置固定，所以切面时两排控件都不动。
-  //
-  // 为什么模式层也住在这里：曾经它是各能力面自己画的（MCP 面一个「市场」按钮弹窗、
-  // 技能面一条自己的 bar），于是「同一个概念、两种形态、两个渲染者」。现在只有这一个。
-  const [ability, setAbility] = useState('mcp');
-  const [mode, setMode] = useState('manage');
+  // 两层都由外壳渲染：能力层在标题栏，模式层在第二行，切面时不移动。
   // 深层链接：切到工具页并只看某一台服务器。scope 用**当前面板作用域**（不是服务器自己的）——
   // 项目作用域下看的正是“这台在本项目的覆盖”，全局页反而是另一个问题。
   const openToolPageFor = (server) => {
@@ -7508,6 +8955,7 @@ const McpTab = (props) => {
           onStatusFilter: setStatusFilter,
           footer: mcpListFooter,
           toolbarAction: deferAllAction,
+          host,
         }),
         h(ServerDetailPane, {
           call,
@@ -7546,7 +8994,7 @@ const McpTab = (props) => {
                 onClick: () => setCopyOpen(true), children: t('复制到…') }),
             ) : null,
             globalOpen ? h(React2.Fragment, null,
-              h(GlobalServerList, { servers: globalServers, exclude, onToggleExclude, onSelect: setSelected, selected, busy }),
+              h(GlobalServerList, { servers: globalServers, exclude, onToggleExclude, onSelect: setSelected, selected, busy, host }),
               h(ListFooter, { text: t('{visible}/{total} 可见', { visible: visibleGlobalCount, total: globalServers.length }),
                 onRefresh: () => load(true), refreshing }),
             ) : h(ServerList, {
@@ -7568,6 +9016,7 @@ const McpTab = (props) => {
               emptyHint: t('还没有项目 MCP。点上方「添加项目 MCP」，或去「发现市场」安装。'),
               footer: mcpListFooter,
               toolbarAction: deferAllAction,
+              host,
             }),
           ),
           // 连接诊断：放在左栏底部（.dsh-mcp-ws-body 本来就是 column，零布局改动）。
@@ -7642,7 +9091,7 @@ const McpTab = (props) => {
     ability === 'skills'
       ? skillsBody
       : ability === 'context'
-        ? h(ContextFace, { call })
+        ? h(ContextFace, { call, connectionGeneration })
         : ability === 'tool-loading'
         ? h(ToolLoadingModal, {
           open: true,
@@ -7888,9 +9337,8 @@ const EntryMenu = () => {
 const McpFooterAction = ({ wide }) => {
   const open = usePanelOpen();
   const mode = useEntryMode();
-  // 文案层补接的第二个时机：侧栏入口比面板更早挂载（页面加载就渲染），桌面壳下
-  // 在这里补接，用户还没点开面板语言就已经跟上。幂等，overlay 挂载时那次是兜底。
-  useEffect(() => { ensureLocaleWired() }, []);
+  // 文案层不在这里接线：迟到由 apply 的 `wireLocaleWhenAvailable`（cordis inject）负责，
+  // 挂载阶段 register 词典会落在 React 提交窗口里（见 20-locale.js 的注释）。
   // 「仅悬浮按钮」模式：返回 null 就够了，不需要注销注册。list 型 slot 的每个条目直接渲染
   // 进侧栏的 .footerActions（display:flex、无 gap/padding），外层 outlet 锚点又是
   // display:contents，所以空子树不占任何布局、也不留空行。
@@ -8189,17 +9637,13 @@ const SkillRow = ({ row, selected, onSelect, onToggle, busy, shadowedBy, twins }
     // 与 MCP 面同一套行容器（.dsh-mcp-item）：状态点 + 主列 + 右侧开关。
     // 切换能力层时列表的视觉与操作位置因此不再跳动。
     className: 'dsh-mcp-item' + (selected ? ' sel' : '') + (row.enabled === false ? ' muted' : ''),
-    role: 'button',
-    tabIndex: 0,
-    'aria-selected': !!selected,
     onClick: () => onSelect(row),
-    onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(row); } },
   },
   // 状态点沿用 MCP 那套语义：停用 = stopped（灰），可用 = connected（绿）。
   // 三态：读不出文件时（enabled === null）用 loading 的灰点——不假装知道它是哪一种。
   h(Dot, { phase: row.enabled === false ? 'stopped' : row.enabled === null ? 'loading' : 'connected' }),
   h('div', { className: 'dsh-mcp-item-main' },
-    h('div', { className: 'dsh-mcp-item-name', title: row.name }, row.name),
+    rowSelectButton(row.name, selected, () => onSelect(row)),
     h('div', { className: 'dsh-mcp-item-sub' },
       // 作用域由**组头**承载，行内不再重复一条会被裁断的路径（这是分组的直接收益）。
       //
@@ -8773,9 +10217,22 @@ function useSkillsManage({ call, workspaces, onSummary, flash }) {
   // 存对象会留住"上一次取数时的那个对象"：面板里刚启停一个技能后列表刷新，详情却还在渲染
   // 旧对象（真机实测：磁盘上已经是 .disabled，详情仍写「已启用」，点「刷新」也不变，只有重新
   // 选中那一行才对）。派生之后这个状态无法存在——没有旧对象可留。
-  const [selectedKey, setSelectedKey] = useState('');
-  // 正文是**三态**，不是字符串：字符串没法表达「失败了」，于是失败只能长得像加载中。
+  const [selectedKey, setSelectedKeyState] = useState('');
+  const selectionRef = useRef('');
+  const bodyRequest = useRef(null);
+  const activeCall = useRef(null);
+  // 销毁或更换调用源时，不再接收旧详情。切换条目在事件中同步撤销，不等 effect。
+  useLayoutEffect(() => {
+    activeCall.current = call;
+    return () => { activeCall.current = null; bodyRequest.current = null; };
+  }, [call]);
   const [body, setBody] = useState({ status: 'idle' });
+  const setSelectedKey = useCallback((key) => {
+    bodyRequest.current = null;
+    selectionRef.current = key;
+    setSelectedKeyState(key);
+    if (!key) setBody({ status: 'idle' });
+  }, []);
   const [busy, setBusy] = useState(false);
   const [entry, setEntry] = useState(null);
   const [scope, setScope] = useState('');
@@ -8840,21 +10297,25 @@ function useSkillsManage({ call, workspaces, onSummary, flash }) {
   }, [call, workspaces]);
 
   const loadBody = useCallback(async (row) => {
-    if (!row) return;
-    setBody({ status: 'loading' });
-    const result = await call('detail', skillDetailRequest(row));
-    setBody(result.ok
-      // R14：hub 是宿主从 <技能>/.hub.json 读出来的来源（slug/version/pageUrl）。
-      // 原来这里只取 content，把来源直接丢了——于是界面永远看不到'从哪装的、哪个版本'。
-      ? { status: 'ok', text: result.skill?.content || '', hub: result.skill?.hub ?? null, hubError: result.skill?.hubError || '' }
-      // 错误原文给出去：用户要靠它判断下一步，只留一句「加载失败」等于没给信息。
-      : { status: 'error', text: result.error || t('宿主未返回原因') });
+    if (!row || activeCall.current !== call || selectionRef.current !== row.key) return;
+    const request = { key: row.key, call };
+    bodyRequest.current = request;
+    setBody({ ...request, status: 'loading' });
+    try {
+      const result = await call('detail', skillDetailRequest(row));
+      if (bodyRequest.current !== request) return;
+      setBody(result?.ok
+        ? { ...request, status: 'ok', text: result.skill?.content || '', hub: result.skill?.hub ?? null, hubError: result.skill?.hubError || '' }
+        : { ...request, status: 'error', text: result?.error || t('宿主未返回原因') });
+    } catch (error) {
+      if (bodyRequest.current === request) setBody({ ...request, status: 'error', text: String(error?.message || error) });
+    }
   }, [call]);
 
   const selectRow = useCallback((row) => {
     setSelectedKey(row?.key ?? '');
     void loadBody(row);
-  }, [loadBody]);
+  }, [loadBody, setSelectedKey]);
 
   // 行动作的统一出口——与 MCP 面的 act 同一条纪律：**失败必须说出来**。宿主拒绝时给的是具体
   // 原因（「这个字段的值跨了多行，请手工修改这一行」这类），吞掉它就只剩「点了没反应」；而技能面
@@ -8903,12 +10364,12 @@ function useSkillsManage({ call, workspaces, onSummary, flash }) {
     // 之前这个菜单项接的是 toggleRow —— 点删除只会把技能停用，还报成功。
     if (!confirm(t('确认删除技能「{name}」？{target}会从磁盘移除，不可撤销。', { name: row.name, target: row.kind === 'bundle' ? t('整个目录（含 scripts/references）') : t('该文件') }))) return;
     // 删成功才清选中：失败时那一行还在，清掉选中只会让用户面对一个空详情、还不知道为什么。
-    if (await act('removeSkill', skillDetailRequest(row))) setSelectedKey('');
-  }, [act]);
+    if (await act('removeSkill', skillDetailRequest(row)) && selectionRef.current === row.key) setSelectedKey('');
+  }, [act, setSelectedKey]);
 
 
   return {
-    rows, selectedKey, setSelectedKey, body, setBody, busy, entry, setEntry,
+    rows, selectedKey, body, busy, entry, setEntry,
     scope, setScope, targets,
     load, loadBody, selectRow, act,
     toggleRow, toggleModelInvocable, toggleUserInvocable, removeRow,
@@ -8969,7 +10430,7 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
   // 管理面（本地技能列表 + 技能文件读写）：数据、加载、写动作。confirmInstall 也在这里，
   // 但它的收尾要同时影响市场面的披露弹窗——那一处由 onInstalled 通知，不把两个面的 state 缠在一起。
   const {
-    rows, selectedKey, setSelectedKey, body, setBody, busy, entry, setEntry,
+    rows, selectedKey, body, busy, entry, setEntry,
     scope, setScope, targets,
     load, loadBody, selectRow, act,
     toggleRow, toggleModelInvocable, toggleUserInvocable, removeRow,
@@ -9045,10 +10506,13 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
   // ⚠️ 这个 effect 必须留在组件：它读的是**视图派生值**（selected / visibleRows），
   // 而那两样依赖 query / statusFilter / sortKey / localeV —— 都是视图状态，不属于管理面的数据。
   useEffect(() => {
-    if (selected) return;
+    if (selected) {
+      if (body.call !== call) void loadBody(selected);
+      return;
+    }
     if (visibleRows.length) selectRow(visibleRows[0]);
-    else if (selectedKey) { setSelectedKey(''); setBody({ status: 'idle' }); }
-  }, [selected, visibleRows, selectedKey, selectRow]);
+    else if (selectedKey) selectRow(null);
+  }, [selected, visibleRows, selectedKey, selectRow, body.call, call, loadBody]);
 
   // 加载某一行的正文。三态必须都落到 UI 上：失败没有终态，就会长得像「一直在加载」。
 
@@ -9089,20 +10553,18 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
               h('option', { value: 'enabled' }, t('已启用')),
               h('option', { value: 'disabled' }, t('已停用')),
             ),
-            // 本机导入：一个包裹式 <input type=file>（原生控件样式不可控，所以把图片藏着）。
-            // 它传的是**内容**而不是路径：浏览器拿不到宿主路径，宿主收到后先落 system tmp
-            // 再走与 skilhub 同一套导入路径（zip-slip / 符号链接 / 锁 / 原子提交）。
-            h('label', { className: 'dsh-mcp-btn sm', title: t('从本机选择技能文件（.md 或压缩包）导入到当前落点') },
+            // 本机导入：原生文件控件保留焦点和键盘激活；标签只负责外观。
+            // 它传的是内容而不是路径，服务端继续走与 SkillHub 同一条落盘路径。
+            h('label', { className: 'dsh-mcp-btn sm dsh-skills-local-import', title: t('从本机选择技能文件（.md 或压缩包）导入到当前落点') },
               t('导入本机技能'),
               h('input', {
                 type: 'file',
                 'aria-label': t('选择要导入的技能文件'),
-                style: { display: 'none' },
                 onChange: (event) => {
                   const file = event?.target?.files && event.target.files[0];
                   // 先清空再读：同一个文件连选两次时必须都能触发 change（不清会静默无反应）。
                   if (event?.target) event.target.value = '';
-                  if (file) void importLocalSkill(file);
+                  if (file) onImportFile(file);
                 },
               }),
             ),
@@ -9144,7 +10606,7 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
         h(SkillDetailPane, {
           row: selected,
           shadowedBy: shadowed.find((item) => item.key === selectedKey)?.shadowedBy,
-          body,
+          body: body.key === selected?.key && body.call === call ? body : { status: selected ? 'loading' : 'idle' },
           busy,
           onRetry: () => void loadBody(selected),
           onToggle: toggleRow,
@@ -9280,7 +10742,7 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
   );
 };
 
-const McpOverlay = ({ call, callSkills, timer, pluginManager }) => {
+const McpOverlay = ({ call, callSkills, timer, pluginManager, connectionGeneration }) => {
   const open = usePanelOpen();
   const mode = useEntryMode();
   const seats = overlaySeats(mode, open);
@@ -9289,10 +10751,9 @@ const McpOverlay = ({ call, callSkills, timer, pluginManager }) => {
   const dragRef = useRef(null);
   const suppressClickRef = useRef(false);
 
-  // 文案层补接：apply 时 locale 服务可能还没 provide（桌面壳的原生桥让它的 apply
-  // 变成异步的）。面板挂载是第一个「宿主肯定已启动完」的时刻，在这里补接——
-  // 词典注册会 bump revision，已挂载的 outlet 自动重渲染，语言当即跟上。
-  useEffect(() => { ensureLocaleWired() }, []);
+  // 文案层**不在**这里接线：locale 迟到时由 apply 里的 `wireLocaleWhenAvailable`（cordis
+  // inject）补接。挂载路径属于 React 提交阶段，那里 register 一次词典 = 往宿主的嵌套更新
+  // 计数器上记一笔（见 20-locale.js / 90-contribution.js apply 的注释）。
 
   // 窗口尺寸变化时把按钮拉回可视区，避免记忆的位置因分辨率变化而出界。
   // 悬浮按钮被偏好关掉时不订阅：给一个看不见的按钮算位置只是白渲染。
@@ -9356,7 +10817,7 @@ const McpOverlay = ({ call, callSkills, timer, pluginManager }) => {
   return h(
     React2.Fragment,
     null,
-    seats.panel ? h(McpTab, { call, callSkills, timer, pluginManager, onClose: () => panelVisibility.set(false), floating: true }) : null,
+    seats.panel ? h(McpTab, { call, callSkills, timer, pluginManager, connectionGeneration, onClose: () => panelVisibility.set(false), floating: true }) : null,
     seats.fab ? h(
       'button',
       {
@@ -9504,11 +10965,13 @@ const MCP_CONTRIBUTION = {
   ].map((descriptor) => ({ ...descriptor, sourceLocation: { file: 'dsh-toolbox-ui/lib/typert.js', line: 7, column: 1 } }))
 };
 async function apply(ctx) {
-  const disposeMount = await ctx.remote.$mount(MCP_CONTRIBUTION);
-  let disposeCss;
-  let timer;
-  // 文案层接线。**必须早于任何组件注册**：槽位一旦注册就会渲染，渲染时 t() 已经在用
-  // localeT 了——晚接线会让首帧显示中文、切换后才变英文（闪一下）。
+  // 文案层接线**排在整个 apply 最前面**（早于 await，也早于任何组件注册）：
+  //   · 早于组件注册：槽位一注册就渲染，渲染时 t() 已经在用 localeT 了——晚接线会让
+  //     首帧显示中文、切换后才变英文（闪一下）；
+  //   · 早于 await：`ctx.remote.$mount` 是一次 RPC，等它回来时宿主早已提交过若干次渲染。
+  //     在那一刻才 register 词典，等于往 React 的提交窗口里塞一次语言 publish
+  //     （→ 宿主的快捷键目录 store → 每个 outlet 的 revision 订阅者 forceStoreRerender）。
+  //     启动期本来就有上百次语言注册，这笔额外的账我们不该在提交阶段付。
   // locale 服务不在时（没挂 dsh-client-locale）整段跳过，t() 退化成恒等，面板照常。
   //
   // ⚠️ 但「不在」可能只是**迟到**：桌面壳给 locale 插件的 apply 挂了原生桥
@@ -9517,9 +10980,12 @@ async function apply(ctx) {
   // 切语言也不跟随（web 没有这座桥、同步 provide，所以 web 一直是好的）。
   // 不能改用 inject 声明依赖：宿主没有 locale 插件时 inject 会让 fiber 保持
   // inactive——整个面板直接不出现（见 docs/design.en.md 对 inject 的说明）。
-  // 所以：apply 探一次；没探到就把 ctx 留下，面板首次挂载时重探——那一刻桌面壳的
-  // 异步 provide 早已完成，而词典注册会 bump revision，已挂载的 outlet 自动重渲染。
-  if (!wireLocale(ctx)) localeProbeCtx = ctx;
+  // 所以：apply 探一次；没探到就让 cordis 等那个服务（`wireLocaleWhenAvailable`）——
+  // **绝不在组件挂载时补接**，那条路径发生在 React 提交阶段（见 20-locale.js 的注释）。
+  if (!wireLocale(ctx)) wireLocaleWhenAvailable(ctx);
+  const disposeMount = await ctx.remote.$mount(MCP_CONTRIBUTION);
+  let disposeCss;
+  let timer;
   let cleanupPromise;
   const cleanup = () => {
     cleanupPromise ??= (async () => {
@@ -9592,8 +11058,12 @@ async function apply(ctx) {
     const pluginManager = (typeof ctx.get === 'function' ? ctx.get('remote.' + UPGRADE_NAMESPACE) : null)
       || (ctx.remote && ctx.remote[UPGRADE_NAMESPACE])
       || null;
+    // 同一个 Remote 和 call 可以跨物理重连；ContextFace 直接订阅公开的连接代次。
+    const generation = typeof ctx.get === 'function' ? ctx.get('connection')?.generation : undefined;
+    const connectionGeneration = typeof generation?.getSnapshot === 'function' && typeof generation.subscribe === 'function'
+      ? generation : undefined;
     ctx.slots.inject('shell.overlay', () =>
-      ctx.slots.register({ name: 'shell.overlay', id: 'mcp-fab', order: 1000, label: () => t('工具箱'), inject: () => ({ call, callSkills, timer, pluginManager }) }, McpOverlay),
+      ctx.slots.register({ name: 'shell.overlay', id: 'mcp-fab', order: 1000, label: () => t('工具箱'), inject: () => ({ call, callSkills, timer, pluginManager, connectionGeneration }) }, McpOverlay),
     );
     // 官方标准侧栏入口（sidebar.footer.action，0.1.5 起声明）：与悬浮按钮共享同一个
       // 面板和开关状态。用 inject 而不是直接 register：它声明感知，会等侧边栏把 slot 声明出来
@@ -9614,9 +11084,12 @@ async function apply(ctx) {
     throw error;
   }
 }
-const inject = ['slots', 'remote', 'typert', 'remote.pluginManager'];
+// 插件声明式依赖。局部名特意不叫 `inject`：所有分片拼进**同一个工厂作用域**，
+// 顶层 `const inject` 会让 `ctx.inject(...)`（20-locale.js 的迟到 locale 补接）在
+// 「分片依赖方向」扫描里被当成对后置分片的引用——那是属性名，不是这个模块的符号。
+const pluginInject = ['slots', 'remote', 'typert', 'remote.pluginManager'];
 exports.apply = apply;
-exports.inject = inject;
+exports.inject = pluginInject;
 
 		return module.exports;
 	}

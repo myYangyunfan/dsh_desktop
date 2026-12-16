@@ -35,12 +35,17 @@ const ASSEMBLY_RESILIENCE_MARKER = 'dsh-desktop compat: recover swallowed conver
 // 方法体压成一行、无空白变体。锚点改为压缩态逐字节原文（`BoundConversation` 内唯一：
 // 先 `accept(window){if(window.revision===this.revision)return;`，收尾
 // `case`settle-assistant`:…return}}`）。注入体同写单行，块注释代替 `//`。
-const ACCEPT_OLD = 'accept(window){if(window.revision===this.revision)return;if(window.revision!==this.revision+1||window.change.kind===`replace`){this.replace(window);return}this.revision=window.revision;switch(window.change.kind){case`prepend`:this.publish(this.assembler.prepend(window.change.entries,window.hasMore));return;case`append`:{let publication=`none`;for(const event of window.change.entries){const next=this.assembler.append(event);if(next===`immediate`||publication===`none`)publication=next}this.publish(publication);return}case`settle-assistant`:this.publish(this.assembler.settleAssistant(window.change.attemptId,window.change.entry));return}}';
+// 0.3.0-rc.2 重锚：accept 开头多了一句 `if(!this.folded){this.foldWindow();return}`
+// （foldWindow/cut/replace 三个新方法），replace 路径改走 this.replace(window)；
+// 锚点按新字节逐字录。
+const ACCEPT_OLD = 'accept(window){if(!this.folded){this.foldWindow();return}if(window.revision===this.revision)return;if(window.revision!==this.revision+1||window.change.kind===`replace`){this.replace(window);return}this.revision=window.revision;switch(window.change.kind){case`prepend`:this.publish(this.assembler.prepend(window.change.entries,window.hasMore));return;case`append`:{let publication=`none`;for(const event of window.change.entries){const next=this.assembler.append(event);if(next===`immediate`||publication===`none`)publication=next}this.publish(publication);return}case`settle-assistant`:this.publish(this.assembler.settleAssistant(window.change.attemptId,window.change.entry));return}}';
 
 // 加固版：非连续/replace 分支走 dshSafeRebuild；增量分支包 try/catch（含新
-// settle-assistant 分支）；新增自愈重建方法。
+// settle-assistant 分支）；新增自愈重建方法（重建经 this.cut 取可见窗口，与
+// 上游 replace 同源）。
 const ACCEPT_NEW = [
   'accept(window){',
+  'if(!this.folded){this.foldWindow();return}',
   'if(window.revision===this.revision)return;',
   'if(window.revision!==this.revision+1||window.change.kind===`replace`){this.dshSafeRebuild(window);return}',
   'this.revision=window.revision;',
@@ -55,7 +60,7 @@ const ACCEPT_NEW = [
   'dshSafeRebuild(window,cause){',
   '/* ' + ASSEMBLY_RESILIENCE_MARKER + ': recover the fault by rebuilding from the authoritative contiguous window; surface a single deduped tagged error if even that cannot assemble, and keep the feed alive (no recursion, no wedged subscription). */',
   'this.revision=window.revision;',
-  'try{this.publish(this.assembler.replaceWindow(window.entries,window.hasMore));this.dshAssemblyFault=void 0}',
+  'try{const dshVisible=this.cut(window);this.publish(this.assembler.replaceWindow(dshVisible.entries,dshVisible.hasMore));this.dshAssemblyFault=void 0}',
   'catch(error){',
   'const detail="[dsh-assembly-resilience] 会话历史装配自愈失败，已跳过本次重建："+(error&&error.message);',
   'if(this.dshAssemblyFault!==detail){this.dshAssemblyFault=detail;console.error(detail,{revision:window.revision,change:window.change&&window.change.kind,cause:cause&&cause.message})}',

@@ -63,11 +63,11 @@ const MARKER = 'dsh-desktop patch (open project dir)';
 //     0.2.2-rc.2 重锚：`lib/client.js` 已是压缩产物（整包 5 行、对象字面量无空格、
 //     键仍是双引号），旧的多行 + 制表符锚点失效。现锚原生图标表最后一条
 //     `"workspace.copy":…IconCopyOutlineRegular`（全文件唯一，值与 `}))` 紧邻）。
-const UI_ICON_ANCHOR = '"workspace.copy":_deepseek_ai_dsh_client_ui_primitives.IconCopyOutlineRegular';
+const UI_ICON_ANCHOR = '"workspace.copy":_deepseek_ai_dsh_client_ui_primitives_client.IconCopyOutlineRegular';
 const UI_ICON_INSERT = [
-	'"workspace.copy":_deepseek_ai_dsh_client_ui_primitives.IconCopyOutlineRegular,',
+	'"workspace.copy":_deepseek_ai_dsh_client_ui_primitives_client.IconCopyOutlineRegular,',
 	'// dsh-desktop patch (open project dir): 「打开项目目录」的文件夹图标。',
-	'"workspace.openDir":_deepseek_ai_dsh_client_ui_primitives.IconFolderOpenRegular',
+	'"workspace.openDir":_deepseek_ai_dsh_client_ui_primitives_client.IconFolderOpenRegular',
 ].join('\n');
 
 // 1b. 项目行菜单：工作区目标（workspace）的数据项，排在 rename(100) 之后、
@@ -84,7 +84,7 @@ const UI_PROJECT_MENU_INSERT = [
 // 1c. 会话行菜单：会话目标（session）的数据项，order 500。cwd 由 sessions 快照
 //     反查（summary.cwd）；孤儿 / 未分组会话查不到、或宿主桥缺失（纯浏览器）时
 //     resolve 返回空数组 = 整行不渲染。
-const UI_SESSION_MENU_ANCHOR = 'register(`id`,450,[],target=>[{id:`copy`,label:t(`menu.sessionId`),icon:{key:`workspace.copy`},separatorBefore:true,run:()=>actions.copySessionId(target.sessionId)}]);';
+const UI_SESSION_MENU_ANCHOR = 'register(`id`,450,[],target=>[copyId(target.sessionId,true)]);';
 const UI_SESSION_MENU_INSERT = [
 	UI_SESSION_MENU_ANCHOR,
 	'// dsh-desktop patch (open project dir): 会话行菜单「打开项目目录」（order 500）。',

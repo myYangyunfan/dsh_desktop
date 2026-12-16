@@ -52,10 +52,13 @@ export function getActiveBlockedDomains() {
 }
 
 function normalizeHost(host) {
-  return String(host ?? "").toLowerCase().trim().replace(/^www\./, "");
+  // #171: a host can arrive with a terminal DNS dot ("example.com." is the FQDN
+  // form and resolves the same). Without stripping it, a blocklist entry for
+  // example.com misses example.com. and its subdomains.
+  return String(host ?? "").toLowerCase().trim().replace(/^www\./, "").replace(/\.+$/, "");
 }
 function normalizeRule(domain) {
-  return String(domain ?? "").toLowerCase().trim().replace(/^www\./, "").replace(/\/+$/, "");
+  return normalizeHost(String(domain ?? "").trim().replace(/\/+$/, ""));
 }
 
 /** 单个 URL 是否命中黑名单；URL 无法解析时返回 false（不误伤）。 */

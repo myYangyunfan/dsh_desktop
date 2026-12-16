@@ -11,6 +11,60 @@
 //      结果并附提示，绝不丢弃有效证据、绝不因此让整次搜索失败。
 // 另有兼容硬约束：默认值必须让现有行为完全不变，升级对用户透明。
 
+/**
+ * #69 第二步（第一小块）：搜索强度档位。
+ *
+ * 这一层只决定「走单引擎还是多引擎」，不改变 multi 内部的执行细节 —— 并发上限
+ * 和目标成功数仍由 multiMaxEngines / multiMinSources 控制。
+ *
+ *   off       跟随现有 provider 设置（默认，升级行为完全不变）
+ *   fast      单引擎（走 auto 路径，带顺序回退）
+ *   balanced  单引擎（暂与 fast 相同；升级到多引擎是下一小块）
+ *   deep      多引擎（multi 路径）
+ *
+ * 档位只在 provider 是 auto / multi / 空时生效：用户点名了某个引擎，就不该被
+ * 档位改掉。
+ */
+export const SEARCH_PROFILES = ["off", "fast", "balanced", "deep"];
+
+/** 非法的档位值一律归 off —— 配置被手改坏时退回今天的默认行为。 */
+export function normalizeSearchProfile(value) {
+  const key = String(value ?? "").trim().toLowerCase();
+  return SEARCH_PROFILES.includes(key) ? key : "off";
+}
+
+/**
+ * 档位要不要接管路由。
+ *
+ * 显式指定引擎（request.engine 或 provider 是具体引擎名）时一律不接管：
+ * 那是比档位更具体的选择。
+ */
+export function profileAppliesTo(profile, configuredProvider) {
+  const mode = normalizeSearchProfile(profile);
+  if (mode === "off") return false;
+  const provider = String(configuredProvider ?? "").trim();
+  return provider === "" || provider === "auto" || provider === "multi";
+}
+
+/** deep = 多引擎；fast / balanced = 单引擎。off 交给调用方原来的分支。 */
+export function profileWantsMulti(profile) {
+  return normalizeSearchProfile(profile) === "deep";
+}
+
+/**
+ * multi 的并发上限：显式配置优先，没配才用档位的默认值。
+ *
+ * 这样「Deep」在默认池上跑 6 个，而用户自己填过 3 的仍然是 3 —— 数字是更具体
+ * 的意图，档位不该覆盖它。
+ */
+export const PROFILE_CEILINGS = { fast: 1, balanced: 3, deep: 6 };
+
+export function effectiveMaxEngines(configuredMax, profile) {
+  const configured = Number(configuredMax);
+  if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
+  return PROFILE_CEILINGS[normalizeSearchProfile(profile)] ?? 0;
+}
+
 /** 0 / 非数字 / 负数 一律视为「不限制」，保证未配置时行为与今天一致。 */
 export function resolveMaxEngines(value, poolSize) {
   const n = Number(value);
@@ -222,19 +276,15 @@ export const REQUIRED_CREDENTIALS = {
   ],
   serpbase: [{ env: "SERPBASE_API_KEY", settings: "serpbaseApiKey" }],
   serply: [{ env: "SERPLY_API_KEY", settings: "serplyApiKey" }],
-  outcrawl: [{ env: "OUTCRAWL_API_KEY", settings: "outcrawlApiKey" }],
-  brave: [{ env: "BRAVE_API_KEY", settings: "braveApiKey" }],
   zhipu: [{ env: "ZHIPU_API_KEY", settings: "zhipuApiKey" }],
   google: [{ env: "GOOGLE_CSE_API_KEY", settings: "googleCseApiKey" }],
   metaso: [{ env: "METASO_API_KEY", settings: "metasoApiKey" }],
   yandex: [{ env: "YANDEX_API_KEY", settings: "yandexApiKey" }],
   yuanbao: [{ env: "TENCENTCLOUD_WSA_APIKEY", settings: "yuanbaoApiKey" }],
   specstream: [{ env: "SPECSTREAM_API_KEY", settings: "specstreamApiKey" }],
-  tinyfish: [{ env: "TINYFISH_API_KEY", settings: "tinyfishApiKey" }],
-  jina: [{ env: "JINA_API_KEY", settings: "jinaApiKey" }],
-  baidu: [{ env: "BAIDU_API_KEY", settings: "baiduApiKey" }],
-  kimi: [{ env: "MOONSHOT_API_KEY", settings: "kimiApiKey" }],
-  aliyun: [{ env: "DASHSCOPE_API_KEY", settings: "aliyunApiKey" }],
+  tapline: [{ env: "TAPLINE_API_KEY", settings: "taplineApiKey" }],
+  searchapi: [{ env: "SEARCHAPI_API_KEY", settings: "searchapiApiKey" }],
+  serpapi: [{ env: "SERPAPI_API_KEY", settings: "serpapiApiKey" }],
   doubao: [
     { env: "DOUBAO_SEARCH_API_KEY", settings: "doubaoApiKey" },
     { env: "WEB_SEARCH_API_KEY", settings: null },

@@ -1,157 +1,431 @@
-// SDK 手册（`tools:sdk` 段）的裁剪：**纯决策**，不碰任何宿主服务。
+// `tools:sdk` 手册（PTC 绑定段）的渲染器：**按宿主代次懒解析**，不静态导入任何代次专有包。
 //
-// 为什么能裁：宿主把 `tools:sdk` 用导出的渲染器从"可见工具的全量 schema"渲染出来
-// （`renderToolsSdk` / `renderToolsSdkPy`，F3），而它是 `assembly.sections` 里普通的一段——
-// 本插件本来就在改那个数组。所以"把延迟中的工具从手册里拿掉"= 重渲染一个子集，
-// 不需要解析生成物（第九轮那套 `renderKey` 形态假设 / 数花括号 / 两个 map 同步删全部作废）。
+// 为什么不能静态导入：0.3 的渲染器在 `@deepseek-ai/dsh-tool-registry-ptc`，而 DSH 0.2 **没有这个包**
+// （对应的是 `dsh-tool-executor-ptc`）。静态 `import` 会让同一个插件在 0.2 上模块解析失败、
+// 整个入口起不来——这正是"单包双代"必须先修的那类阻断。
 //
-// 不变量（B2/B3）：
-// - 先自检**前提**：`render(全集) === 宿主原文`。相等才说明"我算出的输入 = 宿主渲染用的输入"。
-// - 任何一步不成立都**返回失败**，调用方用宿主原文。最坏 = 今天（PTC 仍净亏，但不更坏）。
-// - 自检**不是**版本漂移探测器：我们 import 的是同一个包，官方升级时两边一起变。
-//   它检测的是输入/后处理不一致（别的插件改写了 section、scope 取错、宿主加了后处理）。
+// 两条纪律：
+//   1. 渲染器必须用**宿主那一份**（语言/格式/转义规则与宿主手册一致），经 `ctx.loader.import`
+//      解析；loader 缺席的单测里，0.3 形状才退回本包依赖，0.2 形状明确 unsupported（不猜）。
+//   2. 裁剪前先自检 `render(全集) === 宿主原文`：不等就不裁（沿用宿主原文）并记诊断。
+//      它检测的是"输入/后处理不一致"（别的插件改写了段、我们的定义集不全），不是版本漂移。
+//
+// 语言差异（0.2 保留旧行为，不静默删）：0.2 同时有 TypeScript 与 Python 渲染器
+// （`renderToolsSdk`/`renderToolsSdkPy`、`jsonSchemaToTs`/`jsonSchemaToPy`）；0.3.0-rc.1 只有 TS。
+// 所以渲染入口显式收 `language`，由调用方传宿主 PTC 运行时的真实语言，而不是在这里假设 TS。
 
-import * as dshTools from '@deepseek-ai/dsh-tools'
-import { RUN_CODE_TOOL } from './tool-search-host.js'
+import { TOOLS_SHAPE, detectToolsShape, ptcRendererModules, toolsServiceOf } from './host-generation.js'
+import { SDK_DISCOVERED_PREFIX } from './tool-search-state.js'
 
-/** 宿主 PTC 传输工具的规范名（`dsh-tools` 的 `RUN_CODE_NAME`；测试钉住它没写错）。 */
-const RUN_CODE = RUN_CODE_TOOL
-const renderersByHost = new WeakMap()
+export { SDK_DISCOVERED_PREFIX }
 
-function rendererModuleFor(host, loader) {
-  if (typeof host?.definitions === 'function') {
-    let pending = renderersByHost.get(host)
-    if (pending === undefined) {
-      pending = Promise.resolve().then(() => loader())
-      renderersByHost.set(host, pending)
-      pending.catch(() => renderersByHost.delete(host))
+/**
+ * 建立 SDK 渲染器（异步解析宿主模块，调用方 await `ready` 或读 `status()`）。
+ *
+ * @param {object} ctx 插件 context（需要 `ctx.loader.import` 与 tools 服务）
+ * @param {{shape?: string}} [options] 已判定的 tools 形状；省略则按 ctx 现判（只判一次）
+ * @returns {{ready: Promise<void>, render: Function|undefined, typeOf: Function|undefined, status: Function}}
+ */
+export function createSdkRenderer(ctx, options = {}) {
+  const shape = options.shape ?? detectToolsShape(toolsServiceOf(ctx)).shape
+  const candidates = ptcRendererModules(shape)
+  const state = { module: undefined, shape, source: 'pending', reason: undefined }
+  const ready = (async () => {
+    if (candidates.length === 0) {
+      state.source = 'unsupported-shape'
+      state.reason = `unknown host tools shape: ${shape}`
+      return
     }
-    return pending
-  }
-  return Promise.resolve(dshTools)
-}
-
-/**
- * 从当前宿主 Loader 取 renderer 模块。新旧解析树不能跨用：即使版本相同，Cordis identity
- * 仍由宿主 loader 包的模块实例决定。新版入口只在 `definitions()` 契约存在时才加载。
- * @param {{host?: object, loadNewRenderer?: () => Promise<object>}} [options]
- * @returns {Promise<object>}
- */
-export function loadRenderers(options = {}) {
-  return rendererModuleFor(options.host, options.loadNewRenderer ?? (() => import('@deepseek-ai/dsh-tool-executor-ptc')))
-}
-
-/**
- * 同步选择一个已加载模块的 renderer。旧宿主继续使用同一份 dsh-tools 出口。
- * @param {string|undefined} language
- * @param {object} [module]
- * @returns {Function|undefined}
- */
-export function rendererFor(language, module = dshTools) {
-  return language === 'python' ? module.renderToolsSdkPy : module.renderToolsSdk
-}
-
-/**
- * 同步选择语言对应的 schema->type renderer。
- * @param {string|undefined} language
- * @param {object} [module]
- * @returns {Function|undefined}
- */
-export function schemaTypeRendererFor(language, module = dshTools) {
-  return language === 'python' ? module.jsonSchemaToPy : module.jsonSchemaToTs
-}
-
-/**
- * 取宿主渲染 `tools:sdk` 用的**原输入**。
- *
- * 两条路（B2，F22 实测两条产物逐字节相同）：
- * - 快路径：`tools.sdkSchemas(scope)` 一次给全（≈15ms / 701 工具）。private，feature-detect。
- * - 主路：公开 `tools.schemas(scope)`（name/description/parameters/`deferLoading`）+
- *   逐工具 `tools.get(name, scope)` 补 `output.schema`（≈278ms / 701 工具）。
- *   代价是 O(n²)，所以调用方按 revision 缓存，一个 revision 只付一次。
- *
- * 两条路都排除 `run_code`（宿主的 `sdkSchemas` 同样排除它）。
- * 任一工具缺 `output.schema` → 放弃（`via: 'incomplete'`）：少一条签名的手册是**错的**，
- * 而"裁错"比"不裁"坏。
- *
- * @param {object} tools - 宿主 tools 服务。
- * @param {object|undefined} scope - 与宿主 `sdkSection` 同参（`context.scope`）。
- * @param {{sdkSchemas?: boolean}} caps - 探测结果。
- * @returns {{schemas: object[]|undefined, via: 'sdkSchemas'|'public'|'incomplete'|'none'}}
- */
-export function readSdkSchemas(tools, scope, caps, toolSet) {
-  if (caps?.definitions === true && typeof tools?.definitions === 'function' && toolSet !== undefined) {
-    try {
-      const definitions = tools.definitions(scope, toolSet)
-      if (!Array.isArray(definitions)) return { schemas: undefined, via: 'incomplete' }
-      const admitted = typeof toolSet.view === 'function' ? toolSet.view(scope) : undefined
-      const schemas = []
-      for (const definition of definitions) {
-        if (admitted !== undefined && !admitted.has(definition?.name)) continue
-        if (definition?.name === RUN_CODE) continue
-        const output = definition?.output?.schema
-        if (output === undefined) return { schemas: undefined, via: 'incomplete' }
-        schemas.push({
-          name: definition.name,
-          description: definition.description,
-          parameters: definition.parameters,
-          output,
-        })
+    const loader = ctx?.loader
+    const failures = []
+    if (typeof loader?.import === 'function') {
+      for (const name of candidates) {
+        try {
+          const module = await loader.import(name)
+          // 宿主给了模块就用它——即使里面没有渲染器（那是宿主缺陷，如实报 unsupported，
+          // 不拿本包另一份实现顶替：渲染规则必须与宿主手册同源）。
+          if (module !== null && typeof module === 'object') {
+            state.module = module
+            state.source = 'host-loader'
+            return
+          }
+          failures.push(`${name}: empty module`)
+        } catch (error) {
+          failures.push(`${name}: ${error?.message ?? String(error)}`)
+        }
       }
-      return { schemas, via: 'definitions' }
-    } catch {
-      return { schemas: undefined, via: 'incomplete' }
     }
-  }
-  if (caps?.sdkSchemas === true && typeof tools?.sdkSchemas === 'function') {
-    const fast = tools.sdkSchemas(scope)
-    if (Array.isArray(fast)) {
-      return { schemas: fast.filter((entry) => entry?.name !== RUN_CODE), via: 'sdkSchemas' }
+    // 只有 0.3 形状允许退回本包依赖：那正是本包的 devDependency；0.2 的渲染器包不在本包依赖里，
+    // 凭 cargo-cult 去 import 只会在运行时变成一次假成功。
+    if (shape === TOOLS_SHAPE.REGISTRY) {
+      try {
+        state.module = await import('@deepseek-ai/dsh-tool-registry-ptc')
+        state.source = 'plugin-dependency'
+        state.reason = failures.join('; ') || 'host loader did not resolve the PTC registry package'
+        return
+      } catch (error) {
+        failures.push(`plugin dependency: ${error?.message ?? String(error)}`)
+      }
     }
+    state.source = 'unresolved'
+    state.reason = failures.join('; ')
+  })()
+
+  const render = (schemas, programFormat, language) => {
+    const module = state.module
+    const fn = language === 'python' && typeof module?.renderToolsSdkPy === 'function'
+      ? module.renderToolsSdkPy
+      : module?.renderToolsSdk
+    if (typeof fn !== 'function') return undefined
+    return programFormat === undefined ? fn(schemas) : fn(schemas, programFormat)
   }
-  if (typeof tools?.schemas !== 'function' || typeof tools?.get !== 'function') {
-    return { schemas: undefined, via: 'none' }
+  const typeOf = (schema, language) => {
+    const module = state.module
+    const fn = language === 'python' && typeof module?.jsonSchemaToPy === 'function'
+      ? module.jsonSchemaToPy
+      : module?.jsonSchemaToTs
+    return typeof fn === 'function' ? fn(schema) : undefined
   }
-  const listed = tools.schemas(scope)
-  if (!Array.isArray(listed)) return { schemas: undefined, via: 'none' }
-  const schemas = []
-  for (const entry of listed) {
-    if (entry?.name === RUN_CODE) continue
-    const definition = tools.get(entry.name, scope)
-    const output = definition?.output?.schema
-    if (output === undefined) return { schemas: undefined, via: 'incomplete' }
-    schemas.push({ ...entry, output })
+  return {
+    ready,
+    render,
+    typeOf,
+    status: () => ({
+      state: typeof state.module?.renderToolsSdk === 'function' ? 'ready' : 'unsupported',
+      shape: state.shape,
+      source: state.source,
+      languages: typeof state.module?.renderToolsSdkPy === 'function' ? ['typescript', 'python'] : ['typescript'],
+      ...state.reason === undefined ? {} : { reason: state.reason },
+    }),
   }
-  return { schemas, via: 'public' }
 }
 
 /**
- * 裁剪判定。**纯函数**：同样输入同样输出，不发任何请求、不做缓存。
+ * 裁剪判定。**纯函数**：同样输入同样输出，不发请求、不做缓存。
  *
- * 唯一正确的顺序（顺序本身就是正确性的一部分）：
+ * 顺序即正确性：
  * 1. 没有 schema → 放弃（`no-schemas`）；
- * 2. `render(全集, programFormat?)` → 与宿主原文逐字节比，不等 → `premise-mismatch`；
- * 3. 过滤掉 `drop` 里的名字；一个都没少 → `no-drop`（不做无谓替换）；
+ * 2. `render(全集, format?)` 与宿主原文逐字节比，不等 → `premise-mismatch`；
+ * 3. 过滤掉 `drop` 里的名字；一个都没少 → `no-drop`；
  * 4. 重渲染子集 → 成功。
  *
- * `programFormat` **有值才传**（G3）：0.2.1 起 TS 渲染器多这个参数，宿主 `sdkSection` 传的是
- * `runtime.programFormat`；不转发就会在自检这一步失败、静默退化成不裁。0.2.0 的渲染器只接
- * 一个参数，多传一个实参会被忽略——两侧默认值相同，所以"有值才传"在两种版本上都对。
- *
- * @param {{hostText: string, schemas: object[]|undefined, drop: Set<string>, render: Function, programFormat?: string}} options
+ * @param {{hostText: string, schemas: object[]|undefined, drop: Set<string>, render: Function, programFormat?: string, cachedFullText?: string}} options
  * @returns {{ok: true, text: string, dropped: number}
  *         | {ok: false, reason: 'no-schemas'|'premise-mismatch'|'no-drop'|'render-threw'}}
  */
-export function trimSdkText({ hostText, schemas, drop, render, programFormat }) {
+export function trimSdkText({ hostText, schemas, drop, render, programFormat, cachedFullText }) {
   if (!Array.isArray(schemas) || schemas.length === 0) return { ok: false, reason: 'no-schemas' }
   const renderWith = (list) => (programFormat === undefined ? render(list) : render(list, programFormat))
-  let full
-  try { full = renderWith(schemas) } catch { return { ok: false, reason: 'render-threw' } }
-  if (typeof full !== 'string' || full !== hostText) return { ok: false, reason: 'premise-mismatch' }
+  if (typeof cachedFullText === 'string') {
+    if (cachedFullText !== hostText) return { ok: false, reason: 'premise-mismatch' }
+  } else {
+    let full
+    try { full = renderWith(schemas) } catch { return { ok: false, reason: 'render-threw' } }
+    if (typeof full !== 'string' || full !== hostText) return { ok: false, reason: 'premise-mismatch' }
+  }
   const kept = schemas.filter((entry) => !drop.has(entry?.name))
   if (kept.length === schemas.length) return { ok: false, reason: 'no-drop' }
   let text
   try { text = renderWith(kept) } catch { return { ok: false, reason: 'render-threw' } }
   if (typeof text !== 'string') return { ok: false, reason: 'render-threw' }
   return { ok: true, text, dropped: schemas.length - kept.length }
+}
+
+// 0.3 的 section 级 append-only 协议把基础 `tools:sdk` 与单工具增量段分开：
+// 基础段只含非受管绑定（字节锁定），每个已发现受管工具单独成段。
+// Note: Section-level append-only contract and per-tool SDK deltas — .agents/notes/implemented/2026-12-15-toolsearch-append-only-sections.md
+
+const compareCodeUnits = (left, right) => (left < right ? -1 : left > right ? 1 : 0)
+
+/** Map / Set / 数组统一成字符串名字列表。 */
+function namesOf(value) {
+  if (value instanceof Map) return [...value.keys()].filter((name) => typeof name === 'string')
+  if (value instanceof Set) return [...value].filter((name) => typeof name === 'string')
+  if (Array.isArray(value)) return value.filter((name) => typeof name === 'string')
+  if (value !== null && typeof value === 'object' && typeof value[Symbol.iterator] === 'function') {
+    return [...value].filter((name) => typeof name === 'string')
+  }
+  return []
+}
+
+/** Map / Set / 数组 / 可迭代名字集合的成员判断。 */
+function hasName(value, name) {
+  if (value instanceof Map || value instanceof Set) return value.has(name)
+  return namesOf(value).includes(name)
+}
+
+/**
+ * 单工具 SDK 段撤回时的 replacement 话术（唯一真相源）。
+ *
+ * 只依据当前快照的确定事实分流，绝不把已并回基础段或已消失的绑定说成"再调搜索入口"。
+ *
+ * @param {{name: string, reason: 'evicted'|'merged-to-base'|'removed'|'non-ptc', toolName?: string}} options
+ * @returns {string}
+ */
+export function discoveredSdkWithdrawalNotice({ name, reason, toolName } = {}) {
+  const tool = typeof toolName === 'string' && toolName !== '' ? toolName : 'tool_search'
+  const quoted = JSON.stringify(name)
+  switch (reason) {
+    case 'evicted':
+      return `The deferred SDK binding for ${quoted} is no longer loaded; call ${tool} to load it again before calling it.`
+    case 'merged-to-base':
+      return `The SDK binding for ${quoted} is now included in the base tools:sdk section; call it directly.`
+    case 'removed':
+      return `The deferred SDK binding for ${quoted} is no longer available in this session.`
+    case 'non-ptc':
+      return `The deferred PTC SDK binding for ${quoted} no longer applies outside PTC mode.`
+    default:
+      throw new Error(`unknown SDK withdrawal reason: ${String(reason)}`)
+  }
+}
+
+/**
+ * 撤回原因判定：其余函数共用这一条规则。
+ * @param {string} name
+ * @param {{mode?: string, requireDiscovery?: boolean, splitActive?: boolean, managed?: unknown, availableNames?: unknown}} context
+ * @returns {'evicted'|'merged-to-base'|'removed'|'non-ptc'}
+ */
+function withdrawalReasonFor(name, context) {
+  if (context?.mode !== 'ptc') return 'non-ptc'
+  if (!hasName(context.availableNames, name)) return 'removed'
+  if (context.requireDiscovery === true && context.splitActive === true && hasName(context.managed, name)) {
+    return 'evicted'
+  }
+  return 'merged-to-base'
+}
+
+/**
+ * 统一差集防漏撤：对会话已提交、仍 active 但当前 sections 里没有的
+ * `tools:sdk:discovered:*` 段补发空文本撤回。
+ *
+ * 无命中或差集为空时返回原数组引用（零分配，保持呈现层的引用相等不变量）。
+ *
+ * @param {object[]} sections
+ * @param {Iterable<string>} activeSections
+ * @param {{mode?: string, requireDiscovery?: boolean, splitActive?: boolean, managed?: unknown, availableNames?: unknown, toolName?: string, sdkOrder?: number}} context
+ * @returns {object[]}
+ */
+export function withdrawStaleDiscoveredSdkSections(sections, activeSections, context) {
+  const activeDiscovered = []
+  for (const name of namesOf(activeSections)) {
+    if (name.startsWith(SDK_DISCOVERED_PREFIX)) activeDiscovered.push(name)
+  }
+  if (activeDiscovered.length === 0) return sections
+  const list = Array.isArray(sections) ? sections : []
+  const presentNames = new Set()
+  for (const section of list) {
+    if (typeof section?.name === 'string') presentNames.add(section.name)
+  }
+  const stale = [...new Set(activeDiscovered)]
+    .filter((name) => !presentNames.has(name))
+    .sort(compareCodeUnits)
+  if (stale.length === 0) return sections
+  let order = 5001
+  if (Number.isFinite(context?.sdkOrder)) {
+    order = context.sdkOrder + 1
+  } else {
+    const sdkSection = list.find((section) => section?.name === 'tools:sdk')
+    if (Number.isFinite(sdkSection?.order)) order = sdkSection.order + 1
+  }
+  const withdrawals = []
+  for (const activeName of stale) {
+    const name = activeName.slice(SDK_DISCOVERED_PREFIX.length)
+    withdrawals.push({
+      name: activeName,
+      order,
+      text: '',
+      interpolate: false,
+      replacement: discoveredSdkWithdrawalNotice({
+        name,
+        reason: withdrawalReasonFor(name, context),
+        toolName: context?.toolName,
+      }),
+    })
+  }
+  return [...list, ...withdrawals]
+}
+
+/**
+ * 从宿主 `render([schema], programFormat)` 的输出里提取两个 declaration merging 块。
+ *
+ * 严格校验 0 缩进锚点与空块：格式不符返回 `undefined`，由调用方回退单段 `trimSdkText`。
+ * **纯函数**：不猜语言、不尝试修复宿主文本。
+ *
+ * @param {string} singleSdkText
+ * @returns {string|undefined}
+ */
+export function extractSdkToolFragment(singleSdkText) {
+  if (typeof singleSdkText !== 'string' || singleSdkText === '') return undefined
+  const lines = singleSdkText.split(/\r?\n/)
+  const argsStart = lines.indexOf('interface ToolArgsMap {')
+  const outputStart = lines.indexOf('interface ToolOutputMap {')
+  if (argsStart < 0 || outputStart < 0) return undefined
+  const argsEnd = lines.indexOf('}', argsStart + 1)
+  const outputEnd = lines.indexOf('}', outputStart + 1)
+  if (argsEnd < 0 || outputEnd < 0) return undefined
+  if (argsEnd <= argsStart + 1 || outputEnd <= outputStart + 1) return undefined
+  if (outputStart !== argsEnd + 2 || lines[argsEnd + 1] !== '') return undefined
+  if (lines[outputEnd + 1] !== '' || lines[outputEnd + 2] !== 'type ToolName = keyof ToolOutputMap') return undefined
+  const argsBlock = lines.slice(argsStart, argsEnd + 1).join('\n')
+  const outputBlock = lines.slice(outputStart, outputEnd + 1).join('\n')
+  return `${argsBlock}\n\n${outputBlock}`
+}
+
+/**
+ * 包装单个已发现工具段的正文。片段来自 {@link extractSdkToolFragment}。
+ * @param {string} name
+ * @param {string} fragment
+ * @returns {string}
+ */
+export function renderDiscoveredSdkSection(name, fragment) {
+  return [
+    `Loaded deferred SDK binding for \`${name}\` (extends \`ToolArgsMap\` and \`ToolOutputMap\` above):`,
+    '',
+    '```ts',
+    fragment,
+    '```',
+  ].join('\n')
+}
+
+/**
+ * 0.3 PTC 的拆段决策。**纯函数**：同样输入同样输出，不发请求、不做缓存。
+ *
+ * 顺序即正确性：
+ * 1. 无 schema / 渲染抛错 / 全集自检不符 → 交由调用方沿用宿主原文；
+ * 2. 渲染基础段（`managed.size > 0` 摘全部受管；否则摘搜索入口）；
+ * 3. 每个已发现且受管的工具产出独立段；任何提取失败整体返回 `split-unsupported`，
+ *    由调用方回退单段 `trimSdkText`；
+ * 4. 会话曾 active 但已不再有效的单工具段逐一生成为空文本撤回段。
+ *
+ * @param {{hostText: string, schemas: object[]|undefined, managed: Map<string, object>|Set<string>, discovered: Map<string, number>|Set<string>, activeSections?: Iterable<string>, render: Function, programFormat?: string, sdkOrder?: number, toolName?: string, requireDiscovery?: boolean, cachedBase?: {fullText: string, baseText: string|null}, renderDiscovered?: (name: string, schema: object) => string|null}} options
+ * @returns {{ok: true, baseText: string, sections: object[]}
+ *         | {ok: false, reason: 'no-schemas'|'premise-mismatch'|'render-threw'|'split-unsupported', fullText?: string, baseText?: string}}
+ */
+export function splitSdkSections({
+  hostText,
+  schemas,
+  managed,
+  discovered,
+  activeSections,
+  render,
+  programFormat,
+  sdkOrder,
+  toolName,
+  requireDiscovery = true,
+  cachedBase,
+  renderDiscovered,
+}) {
+  if (!Array.isArray(schemas) || schemas.length === 0) return { ok: false, reason: 'no-schemas' }
+  const renderWith = (list) => (programFormat === undefined ? render(list) : render(list, programFormat))
+
+  const managedNames = new Set(namesOf(managed))
+  const discoveredNames = new Set(namesOf(discovered))
+  const renderBase = (fullText) => {
+    try {
+      if (managedNames.size > 0) {
+        const text = renderWith(schemas.filter((schema) => !managedNames.has(schema?.name)))
+        return typeof text === 'string' ? { ok: true, text } : { ok: false }
+      }
+      if (typeof toolName === 'string' && schemas.some((schema) => schema?.name === toolName)) {
+        const text = renderWith(schemas.filter((schema) => schema?.name !== toolName))
+        return typeof text === 'string' ? { ok: true, text } : { ok: false }
+      }
+      return { ok: true, text: fullText }
+    } catch {
+      return { ok: false }
+    }
+  }
+  let baseText
+  if (cachedBase !== undefined) {
+    if (cachedBase === null || typeof cachedBase !== 'object' || cachedBase.fullText !== hostText) {
+      return { ok: false, reason: 'premise-mismatch' }
+    }
+    if (typeof cachedBase.baseText === 'string') {
+      baseText = cachedBase.baseText
+    } else {
+      const base = renderBase(cachedBase.fullText)
+      if (!base.ok) return { ok: false, reason: 'render-threw' }
+      baseText = base.text
+    }
+  } else {
+    let full
+    try { full = renderWith(schemas) } catch { return { ok: false, reason: 'render-threw' } }
+    if (typeof full !== 'string') return { ok: false, reason: 'premise-mismatch' }
+    if (full !== hostText) {
+      const base = renderBase(full)
+      return {
+        ok: false,
+        reason: 'premise-mismatch',
+        fullText: full,
+        ...(base.ok ? { baseText: base.text } : {}),
+      }
+    }
+    const base = renderBase(full)
+    if (!base.ok) return { ok: false, reason: 'render-threw' }
+    baseText = base.text
+  }
+
+  const schemaByName = new Map()
+  for (const schema of schemas) if (typeof schema?.name === 'string') schemaByName.set(schema.name, schema)
+  const validNames = [...discoveredNames]
+    .filter((name) => managedNames.has(name) && schemaByName.has(name))
+    .sort(compareCodeUnits)
+  const order = Number.isFinite(sdkOrder) ? sdkOrder + 1 : 5001
+  const sections = []
+  const unsupported = () => ({ ok: false, reason: 'split-unsupported', fullText: hostText, baseText })
+  for (const name of validNames) {
+    let sectionText
+    if (typeof renderDiscovered === 'function') {
+      try {
+        sectionText = renderDiscovered(name, schemaByName.get(name))
+      } catch {
+        return unsupported()
+      }
+      if (typeof sectionText !== 'string') return unsupported()
+    } else {
+      let single
+      try { single = renderWith([schemaByName.get(name)]) } catch { return unsupported() }
+      if (typeof single !== 'string') return unsupported()
+      const fragment = extractSdkToolFragment(single)
+      if (fragment === undefined) return unsupported()
+      sectionText = renderDiscoveredSdkSection(name, fragment)
+    }
+    sections.push({
+      name: `${SDK_DISCOVERED_PREFIX}${name}`,
+      order,
+      text: sectionText,
+      interpolate: false,
+      replacement: '',
+    })
+  }
+
+  const validSectionNames = new Set(validNames.map((name) => `${SDK_DISCOVERED_PREFIX}${name}`))
+  const availableNames = new Set(schemaByName.keys())
+  const withdrawals = new Set()
+  for (const active of namesOf(activeSections)) {
+    if (!active.startsWith(SDK_DISCOVERED_PREFIX) || validSectionNames.has(active)) continue
+    withdrawals.add(active)
+  }
+  for (const activeName of [...withdrawals].sort(compareCodeUnits)) {
+    const name = activeName.slice(SDK_DISCOVERED_PREFIX.length)
+    sections.push({
+      name: activeName,
+      order,
+      text: '',
+      interpolate: false,
+      replacement: discoveredSdkWithdrawalNotice({
+        name,
+        reason: withdrawalReasonFor(name, {
+          mode: 'ptc',
+          requireDiscovery,
+          splitActive: true,
+          managed: managedNames,
+          availableNames,
+        }),
+        toolName,
+      }),
+    })
+  }
+  sections.sort((left, right) => compareCodeUnits(left.name, right.name))
+  return { ok: true, baseText, sections }
 }

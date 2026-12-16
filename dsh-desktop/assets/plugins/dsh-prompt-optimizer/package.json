@@ -1,8 +1,7 @@
 {
   "name": "dsh-prompt-optimizer",
-  "version": "3.0.0",
-  "private": true,
-  "description": "DSH Desktop 内置提示词优化插件（vendored from Y1X1n/dsh-prompt-optimizer 0.6.1，MIT）：输入框旁一键分析并优化提示词草稿，结果流式上屏。",
+  "version": "3.1.0",
+  "description": "DSH Desktop 内置提示词优化插件（vendored from Y1X1n/dsh-prompt-optimizer 0.7.1，MIT）：输入框旁一键分析并优化提示词草稿，结果流式上屏。",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
@@ -25,23 +24,27 @@
   ],
   "engines": {
     "node": ">=18",
-    "dsh": ">=0.1.0-rc.7 <0.3.0-0"
+    "dsh": ">=0.1.0-rc.7 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
   },
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
     "lib/",
+    "locale/*.json",
+    "docs/DETAIL*.md",
     "cordis.patch.yml",
-    "README.md",
-    "src/",
-    "scripts/build.mjs",
-    "LICENSE"
+    "README.md"
   ],
   "scripts": {
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "prepare": "node scripts/build.mjs",
+    "sync:types": "node scripts/sync-types.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/smoke.mjs && node test/prompt.test.mjs && node test/controller.test.mjs && node test/slot-guard.test.mjs && node test/upstream-contract.test.mjs"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -54,21 +57,22 @@
         "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-settings-plugins"
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]
     }
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.2"
+    "@deepseek-ai/schemastery": "^3.20.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.0.4",
-    "@deepseek-ai/dsh-client-ui-slots": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-llm": "0.2.1-rc.2",
+    "@deepseek-ai/cordis": "^4.2.0",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
     "@types/node": "^20.0.0",
-    "@types/react": "^18.3.1",
+    "@types/react": "^19.0.0",
     "esbuild": "^0.24.0",
-    "react": "^18.2.0",
+    "react": "^19.3.1",
     "typescript": "^5.5.0"
-  }
+  },
+  "private": true
 }

@@ -35,7 +35,10 @@ export async function embed(texts, apiKey) {
     });
     if (r.status !== 200) return null;
     const data = JSON.parse(r.text).data || [];
-    return texts.map((_, i) => data.find((d) => d.index === i)?.embedding).filter(Boolean);
+    // 不能 filter(Boolean)：上游少给几个 index 时，后面的向量会整体左移，
+    // 位置与 texts 不再一一对应（相似度会拿错文档比）。保留定长数组，
+    // 缺失位置留 undefined，由 cosineMatrix 统一判成 null。
+    return texts.map((_, i) => data.find((d) => d.index === i)?.embedding);
   } catch { return null; }
 }
 

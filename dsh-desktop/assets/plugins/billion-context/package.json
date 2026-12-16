@@ -1,6 +1,6 @@
 {
   "name": "billion-context",
-  "version": "0.1.213",
+  "version": "0.1.219",
   "description": "A context-compression plugin — small context windows (a 100K context is enough), 5x fewer tokens, month-long single sessions (billions of tokens), and compression quality — for all agents: pi, OpenCode, Codex, Claude Code, and more. billion-context is all you need.",
   "type": "module",
   "main": "dist/index.js",
@@ -38,6 +38,7 @@
     "url": "https://github.com/ranxianglei/billion-context/issues"
   },
   "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
     "@earendil-works/pi-coding-agent": "0.83.0",
     "@earendil-works/pi-tui": "0.83.0",
     "@types/node": "^22.0.0",
@@ -87,8 +88,21 @@
     }
   },
   "scripts": {
-    "build": "npm --prefix kernel run build && npm --prefix pi-subagents run build && tsup && node scripts/write-build-info.mjs",
+    "build": "npm --prefix kernel run build && npm --prefix pi-subagents run build && tsup && node scripts/write-build-info.mjs && node scripts/check-dist-import-annotations.mjs && node scripts/check-dist-external.mjs",
+    "prepare": "node scripts/check-dist-ready.mjs",
+    "registry:snapshot": "node scripts/update-registry-snapshot.mjs",
+    "codex-models:snapshot": "node scripts/update-codex-models-snapshot.mjs",
+    "pretypecheck": "npm --prefix kernel run build && npm --prefix pi-subagents run build",
     "typecheck": "tsc --noEmit --project tsconfig.json",
-    "test": "node scripts/test-suite-lock.mjs run"
+    "check:unused-exports": "node scripts/check-unused-exports.mjs",
+    "check:test-import-graph": "node scripts/check-test-import-graph.mjs",
+    "check:dist-thin": "node scripts/check-dist-thin-install.mjs",
+    "pretest": "node scripts/test-suite-lock.mjs gate && node scripts/ci-pretest-cache.mjs",
+    "test": "node scripts/test-suite-lock.mjs run",
+    "start": "node dist/index.js",
+    "test:e2e": "node --import ./tests/preload-test-env.mjs --import tsx --test tests/e2e/e2e-codex.test.ts",
+    "test:e2e:fake": "node --import ./tests/preload-test-env.mjs --import tsx --test tests/e2e/e2e-codex-fake.test.ts",
+    "test:e2e:image": "node --import ./tests/preload-test-env.mjs --import tsx --test tests/e2e/e2e-image-billing.test.ts",
+    "gate:local": "node scripts/release-gate-local.mjs"
   }
 }

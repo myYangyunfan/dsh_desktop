@@ -1,7 +1,7 @@
 // research 工具：一次调用 = 多引擎搜索(multi) + Stage A 候选重排 + 抓取 top-N 正文 + Stage B 段落选窗 + 契约化证据输出。
 // 契约：D:\维护\多引擎并发方案-v4-3-施工契约版.md 第 2.2-2.6 节（T2 主链路）。
 // 零新增依赖：T1 走平台 ctx.web.fetch（第二参数支持 signal），T2 exa contents / T3 firecrawl / T4 crawl4ai 用 node:https 直连 REST。
-// 注意：本文件不用全局 fetch(undici) 访问 api.crawl4ai.com——其 Pingora 网关会空 401 拦截 undici 特征。
+// 注意：本文件不用全局 proxyFetch(undici) 访问 api.crawl4ai.com——其 Pingora 网关会空 401 拦截 undici 特征。
 
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { getFresh, put as cachePut, search as cacheSearch } from "./cache.js";
@@ -566,6 +566,12 @@ export function splitWindows(text, maxChars = WIN_MAX_CHARS) {
           push(rows.join("\n"), "table");
           continue;
         }
+        // 只有一行以 | 开头：不是表格，但也不能丢——上面的 while 已经把 i 推过去了，
+        // fall through 会去处理**下一行**，这一行既没进 paraBuf 也没 continue。
+        // 若它正好是最后一行，lines[i] 是 undefined，下面的 .trim() 直接抛。
+        flushPara();
+        for (const row of rows) if (row.trim() !== "") paraBuf.push(row.trim());
+        continue;
       }
       if (/^\s*$/.test(lines[i])) flushPara();
       else paraBuf.push(lines[i].trim());
@@ -673,7 +679,7 @@ export function canUseCache(fetchedAtMs, freshness, nowMs = Date.now()) {
   return [true, ""];
 }
 
-/** T1 平台 fetch（宿主签名 fetch(request, signal?)，第二参必须是 AbortSignal 本体——
+/** T1 平台 fetch（宿主签名 proxyFetch(request, signal?)，第二参必须是 AbortSignal 本体——
  *  传 { signal } 包装对象会一路传到 https.request 抛 TypeError，浏览器层也会缺 addEventListener）。 */
 async function platformFetch(ctx, url, signal) {
   return await ctx.web.fetch({ url }, signal);

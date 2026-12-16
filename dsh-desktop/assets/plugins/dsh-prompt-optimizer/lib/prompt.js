@@ -290,7 +290,6 @@ function createThinkFilter() {
         const close = buf.indexOf(THINK_CLOSE);
         if (close === -1) {
           const [emit, keep] = splitSafeTail(THINK_CLOSE.length);
-          void emit;
           buf = keep;
           return out;
         }

@@ -87,6 +87,9 @@ function kernelShapedCtx() {
     on: noop,
     get: () => undefined,
     fiber: {},
+    // 0.3.0-rc.2：apply 会 new PiAiProviderRegistry（cordis Service 子类）→ 需要 ctx.reflect.provide。
+    reflect: { provide: noop },
+    effect: noop,
     llm: new Proxy({}, { get: () => () => ({ replace: noop }) }),
     authorization: { registerFlow: noop },
   };

@@ -26,7 +26,7 @@ const {
 // 与 dsh-skill-filesystem/lib/index.js 同构的最小 pristine 源（锚点字节级一致）。
 const PRISTINE = [
   'import { access } from "node:fs/promises";',
-  'import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";',
+  'import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";',
   'import { homedir } from "node:os";',
   'const PROJECT_DSH_RANK = 100;',
   'const CUSTOM_RANK = 300;',
@@ -72,7 +72,7 @@ test('pristine → changed：产物含 marker、claude/codex 根与 DSH_SKILL_DI
   assert.ok(r.src.includes('process.env.DSH_SKILL_DIRS'), '产物应含 DSH_SKILL_DIRS 解析');
   assert.ok(r.src.includes('delimiter, dirname'), '产物应把 delimiter 并入 node:path import');
   // import 扩展只此一处，原命名一个不丢。
-  assert.ok(r.src.includes('import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";'));
+  assert.ok(r.src.includes('import { delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";'));
 });
 
 test('已应用 / marker-only → already（幂等，不得携带 src）', () => {
@@ -86,7 +86,7 @@ test('已应用 / marker-only → already（幂等，不得携带 src）', () =>
 
 test('锚点缺失 → anchor-missing + detail 含文件名（逐锚点挖掘）', () => {
   const cases = {
-    'node:path import': PRISTINE.replace('import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";', 'import { join } from "node:path";'),
+    'node:path import': PRISTINE.replace('import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";', 'import { join } from "node:path";'),
     'customSkillDirs 构造器行': PRISTINE.replace('\t\tthis.customSkillDirs = (config.customSkillDirs ?? []).map((root) => resolve(root));', '\t\tthis.customSkillDirs = [];'),
   };
   for (const [name, src] of Object.entries(cases)) {

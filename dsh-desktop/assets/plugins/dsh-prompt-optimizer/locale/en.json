@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Prompt Optimizer",
+    "description": "Preview a rewrite as it streams, replace your draft, or undo the change before sending.",
+    "detail": "docs/DETAIL.md"
+  }
+}

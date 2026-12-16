@@ -16,7 +16,7 @@ import { normalizePolicyConfig, writablePolicy } from "./tool-loading-policy.js"
 import { toolSearchDisabled } from "./tool-search-config.js";
 import { pluginPatchIdentity, setToolLoadingPolicyInPatch } from "./tool-search-settings.js";
 import { composedRowVisible } from "./profile-composition.js";
-import { assertRegisteredWorkspace, canonicalWorkspacePath, readWorkspaceConfigCached, reconcileWorkspaceConnections, setAgentToolLoadingPolicy, withRegisteredWorkspaceWrite, writeWorkspaceConfigFile } from "./workspace-runtime.js";
+import { assertRegisteredWorkspace, canonicalWorkspacePath, readWorkspaceConfigCached, reconcileWorkspaceConnections, resyncAllLiveAgents, setAgentToolLoadingPolicy, withRegisteredWorkspaceWrite } from "./workspace-runtime.js";
 
 // 项目导入的写盘路径，同样是粘贴 JSON 与来源导入共用。
 // 写盘之后、**锁外**对齐连接。两件事必须这样安排：
@@ -24,16 +24,13 @@ import { assertRegisteredWorkspace, canonicalWorkspacePath, readWorkspaceConfigC
 //      「移除一个卡住的 server」把该项目之后的每一次保存都一起卡住；
 //   2. 它的失败不该把一个**已经落盘**的写报成失败 —— 写是既成事实，对齐失败只意味着"没立刻生效"。
 //      所以吞成日志，不吞事实（面板按真实连接态显示）。
-// **注意这里没有"下次挂载会重试"这条兜底**：挂载路径只遍历配置里**现存**的 server，所以
-// 「新增/改配置」在下一次会话挂载时确实会被重新对齐，但**被删除**的 server 不在任何后续挂载里，
-// 而 reconcile 是唯一会回收"配置里已不存在"的连接的路径 —— 对齐失败时它会留到空闲超时或卸载。
-// 这是有意的取舍（写已经成功，不该因为一次 teardown 失败就报错），所以日志要如实说清后果。
+// 下次项目会话挂载走同一个对齐器：当前配置中的新增、修改与删除都能再对齐。
 async function alignWorkspaceConnections(ctx, wsPath) {
 	try {
 		await reconcileWorkspaceConnections(ctx, wsPath);
 		return [];
 	} catch (error) {
-		const message = `mcp-manager: 项目 MCP 配置已写入，但对齐连接失败（下次会话挂载会重新对齐现存条目；若本次是删除，该连接要等空闲超时或插件卸载才回收）: ${error?.message ?? error}`;
+		const message = `mcp-manager: 项目 MCP 配置已写入，但对齐连接失败（下次项目会话挂载会按当前配置重新对齐）: ${error?.message ?? error}`;
 		ctx.logger?.error?.(message);
 		// 写是既成事实，对齐失败只意味着"没立刻生效"——所以吞成诊断，不能吞成事实。
 		return [{ code: "WORKSPACE_ALIGN_FAILED", message }];
@@ -53,9 +50,7 @@ async function alignWorkspaceConnections(ctx, wsPath) {
 // 都没有时它说了算），但没有任何界面再产生它。组级值是活值，不触发连接重载。
 async function applyProjectDefer(ctx, gateway, wsPath, next, names) {
 	const target = next ? "deferred" : "resident";
-	const result = await withRegisteredWorkspaceWrite(ctx, wsPath, async () => {
-		const config = await readWorkspaceConfigCached(ctx, wsPath);
-		if (config.error) throw new Error(config.error);
+	const result = await withRegisteredWorkspaceWrite(ctx, wsPath, async (config, writeWorkspaceConfigFile) => {
 		if (toolSearchDisabled()) throw new Error("ToolSearch 总开关生效中：所有工具常驻，服务器级开关不生效");
 		const projectPolicy = normalizePolicyConfig(config.toolLoading);
 		const globalMode = normalizePolicyConfig(gateway.globalToolLoading).mode;
@@ -80,7 +75,7 @@ async function applyProjectDefer(ctx, gateway, wsPath, next, names) {
 		}
 		// servers / exclude 原样传回：只改加载策略，不动连接配置与屏蔽名单。
 		const updated = normalizePolicyConfig({ ...policy, groups });
-		await writeWorkspaceConfigFile(wsPath, config.servers, config.exclude, updated);
+		await writeWorkspaceConfigFile({ toolLoading: updated });
 		return {
 			changed: changed.length,
 			policy: updated,
@@ -90,8 +85,9 @@ async function applyProjectDefer(ctx, gateway, wsPath, next, names) {
 		};
 	});
 	if (result.changed === 0) return mutationResult("unchanged", "unchanged", result);
-	// 策略是活值：只刷新内存里那一份，不重连任何 MCP。
+	// 策略是活值：只刷新内存里那一份，不重连任何 MCP；同时对齐存活会话的注册/restrict 集合。
 	const liveAgents = setAgentToolLoadingPolicy(ctx, wsPath, result.policy);
+	resyncAllLiveAgents(ctx, { wsPath });
 	return mutationResult("applied", "applied", { ...result, liveAgents });
 }
 // 全局族的行内芯片：改 `<profile>/cordis.patch.yml` 里插件自己那条 `config.toolLoading.groups`。
@@ -110,7 +106,7 @@ async function applyGlobalDefer(ctx, gateway, next, names) {
 	if (normalizePolicyConfig(gateway.globalToolLoading).mode === "all-resident") throw new Error("当前整体方案为「全部常驻」（配置里写的）：服务器级开关不生效");
 	const identity = pluginPatchIdentity();
 	const canCheckOverride = await composedRowVisible(ctx, identity.id);
-	return withPatchWrite(ctx, async () => {
+	const outcome = await withPatchWrite(ctx, async () => {
 		const state = await managedState(ctx);
 		const policy = writablePolicy(gateway.globalToolLoading);
 		const groups = { ...policy.groups };
@@ -134,28 +130,28 @@ async function applyGlobalDefer(ctx, gateway, next, names) {
 		}
 		const writePolicy = { ...policy, groups };
 		const content = setToolLoadingPolicyInPatch(state.content, writePolicy, identity);
-		const outcome = await commitPatch(ctx, state, content, {
+		const applied = await commitPatch(ctx, state, content, {
 			label: "MCP 组级加载策略",
 			...(canCheckOverride ? { entryId: identity.id, expect: { present: true } } : {}),
 			applyLive: () => { gateway.globalToolLoading = normalizePolicyConfig(writePolicy); },
 		});
 		return {
-			...outcome,
+			...applied,
 			changed: changed.length,
 			note: names === undefined
 				? `已把 ${changed.length} 个 MCP 的默认加载方式设为${next ? "延迟" : "全量"}`
 				: `已把 ${names[0]} 的默认加载方式设为${next ? "延迟" : "全量"}`,
 		};
 	});
+	if (outcome.changed > 0) resyncAllLiveAgents(ctx);
+	return outcome;
 }
 async function applyWorkspaceImport(ctx, wsPath, normalized, mode) {
 	// 同 applyManagedImport：写盘口自己准入，唯一的写盘路径因此不可能写出重名集合。
 	const admitted = admitImportedServers(normalized);
-	const result = await withRegisteredWorkspaceWrite(ctx, wsPath, async () => {
-		const config = await readWorkspaceConfigCached(ctx, wsPath);
-		if (config.error) throw new Error(config.error);
+	const result = await withRegisteredWorkspaceWrite(ctx, wsPath, async (config, writeWorkspaceConfigFile) => {
 		const plan = planMerge(config.servers, admitted.servers, { replaceAll: mode === "replace" });
-		await writeWorkspaceConfigFile(wsPath, plan.servers, config.exclude);
+		await writeWorkspaceConfigFile({ servers: plan.servers });
 		return {
 			added: plan.added,
 			updated: plan.updated,
@@ -174,11 +170,11 @@ async function applyWorkspaceImport(ctx, wsPath, normalized, mode) {
 // 两种答案；预览之后目标被别的会话改过时，写盘会在锁内按最新配置重算一次。
 // 这里也要校验目标：写路径由 withRegisteredWorkspaceWrite 兜底，而**预览**没有写动作，用户
 // 正是在预览里该知道"这个目标不能写"。同一条规则（assertRegisteredWorkspace），不是两份判断。
-async function resolveWorkspaceCopy(ctx, payload) {
+async function resolveWorkspaceCopy(ctx, payload, writeTarget) {
 	const from = canonicalWorkspacePath(String(payload?.from || ""));
-	const to = canonicalWorkspacePath(String(payload?.to || ""));
+	const to = writeTarget?.path ?? canonicalWorkspacePath(String(payload?.to || ""));
 	if (from === to) throw new Error("源与目标是同一个工作区，无需复制");
-	await assertRegisteredWorkspace(ctx, to);
+	if (!writeTarget) assertRegisteredWorkspace(ctx, to);
 	const source = await readWorkspaceConfigCached(ctx, from);
 	if (source.error) throw new Error("源工作区配置无效：" + source.error);
 	const wanted = payload?.names;
@@ -197,7 +193,7 @@ async function resolveWorkspaceCopy(ctx, payload) {
 	if (!picked.length) throw new Error(selectionIsExplicit ? "没有选中任何要复制的 MCP" : "源工作区没有可复制的 MCP");
 	// 与两条导入路径同一个纪律：写盘口自己再过一遍准入（幂等），不依赖调用方记得做。
 	const admitted = admitImportedServers({ servers: picked });
-	const target = await readWorkspaceConfigCached(ctx, to);
+	const target = writeTarget?.config ?? await readWorkspaceConfigCached(ctx, to);
 	if (target.error) throw new Error("目标工作区配置无效：" + target.error);
 	// 同名策略由调用点给出（见 planMerge 的注释）：复制默认目标胜，显式 overwrite 才 incoming 胜。
 	const merged = planMerge(target.servers, admitted.servers, { onExisting: payload?.overwrite === true ? "replace" : "skip" });
@@ -206,7 +202,6 @@ async function resolveWorkspaceCopy(ctx, payload) {
 		to,
 		toName: basename(to),
 		targetCount: target.servers.length,
-		targetExclude: target.exclude,
 		servers: merged.servers,
 		added: merged.added,
 		updated: merged.updated,

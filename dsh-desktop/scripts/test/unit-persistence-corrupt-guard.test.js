@@ -55,16 +55,18 @@ test('transformPersistenceCorruptGuard：匹配 → 改写 catch 跳过损坏会
   assert.ok(changed.src.includes('} catch (error) {'), '应改写既有 catch 而非另起块');
   // 0.2.1：上游在这一层原生白名单了两类可读错误（格式不支持 / 持久化损坏），
   // 跳过形态是 return { selected, metadata: void 0 }（消费侧据此 continue）。
-  // 本补丁的增量是「其余裸 Error 也告警跳过」，故先行分支原样保留。
-  assert.ok(changed.src.includes('if (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) return {'),
+  // 0.3.0-rc.2：上游把读首行收进 readListedHeader(selected, signal)，跳过形态改成裸
+  // `return;`（消费侧 identity === void 0 || metadata === void 0 跳过）。本补丁的增量
+  // 仍是「其余裸 Error 也告警跳过」，故先行分支原样保留。
+  assert.ok(changed.src.includes('if (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) return;'),
     '上游白名单两类的先行 return 应原样保留');
   assert.ok(changed.src.includes('skipping corrupt session log'), '告警文案应含 skipping corrupt session log');
   assert.ok(changed.src.includes('${selected.sourcePath}'), '告警应点出损坏会话文件（取径 selected.sourcePath）');
-  assert.equal((changed.src.match(/metadata: void 0/g) || []).length, 2,
-    '两条跳过返回都在位（上游白名单一条 + 本补丁告警后一条）');
+  assert.equal((changed.src.match(/\breturn;/g) || []).length, 2,
+    '两条跳过 return 都在位（上游白名单一条 + 本补丁告警后一条）');
   // 原「throw error」整句不再存在于该 catch（已被告警 + 跳过取代）。
   assert.ok(!changed.src.includes(CORRUPT_OLD), '旧的 throw error 收尾 catch 应被改写');
-  assert.ok(!/} catch \(error\) \{\n\t+if \(error instanceof SessionFormatUnsupportedError[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\n\t+throw error;/.test(changed.src),
+  assert.ok(!/catch \(error\) \{\n\t+if \(error instanceof SessionFormatUnsupportedError[^\n]*\n(?:[^\n]*\n){0,6}\t+throw error;/.test(changed.src),
     'catch 内不得残留无条件 throw error（击穿启动扫描的正是它）');
 });
 

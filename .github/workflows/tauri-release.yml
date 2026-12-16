@@ -134,7 +134,7 @@ jobs:
       - name: Download vendor node
         run: |
           mkdir -Force dsh-desktop\vendor\node | Out-Null
-          Invoke-WebRequest -Uri 'https://nodejs.org/dist/v24.15.0/win-x64/node.exe' -OutFile dsh-desktop\vendor\node\node.exe
+          Invoke-WebRequest -Uri 'https://nodejs.org/dist/v24.24.0/win-x64/node.exe' -OutFile dsh-desktop\vendor\node\node.exe
           $nf = (Get-Item 'dsh-desktop\vendor\node\node.exe').Length
           Write-Host "vendor node.exe: $nf bytes"
           if ($nf -lt 20000000) { Write-Host "::error::vendor node.exe 体积异常（$nf 字节，<20MB）——下载未落盘或被截断"; exit 1 }
@@ -442,7 +442,7 @@ jobs:
       - name: Download vendor node (win-arm64)
         run: |
           mkdir -Force dsh-desktop\vendor\node | Out-Null
-          Invoke-WebRequest -Uri 'https://nodejs.org/dist/v24.15.0/win-arm64/node.exe' -OutFile dsh-desktop\vendor\node\node.exe
+          Invoke-WebRequest -Uri 'https://nodejs.org/dist/v24.24.0/win-arm64/node.exe' -OutFile dsh-desktop\vendor\node\node.exe
           $nf = (Get-Item 'dsh-desktop\vendor\node\node.exe').Length
           Write-Host "vendor node.exe: $nf bytes"
           if ($nf -lt 20000000) { Write-Host "::error::vendor node.exe 体积异常（$nf 字节，<20MB）——下载未落盘或被截断"; exit 1 }
@@ -675,7 +675,7 @@ jobs:
       - name: Download vendor node
         run: |
           mkdir -Force dsh-desktop\vendor\node | Out-Null
-          Invoke-WebRequest -Uri 'https://nodejs.org/dist/v24.15.0/win-x64/node.exe' -OutFile dsh-desktop\vendor\node\node.exe
+          Invoke-WebRequest -Uri 'https://nodejs.org/dist/v24.24.0/win-x64/node.exe' -OutFile dsh-desktop\vendor\node\node.exe
           $nf = (Get-Item 'dsh-desktop\vendor\node\node.exe').Length
           Write-Host "vendor node.exe: $nf bytes"
           if ($nf -lt 20000000) { Write-Host "::error::vendor node.exe 体积异常（$nf 字节，<20MB）——下载未落盘或被截断"; exit 1 }
@@ -1021,9 +1021,9 @@ jobs:
       - name: Download vendor node
         run: |
           mkdir -p dsh-desktop/vendor/node
-          wget -q https://nodejs.org/dist/v24.15.0/node-v24.15.0-linux-x64.tar.gz
-          tar -xzf node-v24.15.0-linux-x64.tar.gz
-          cp node-v24.15.0-linux-x64/bin/node dsh-desktop/vendor/node/node
+          wget -q https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz
+          tar -xzf node-v24.24.0-linux-x64.tar.gz
+          cp node-v24.24.0-linux-x64/bin/node dsh-desktop/vendor/node/node
           chmod +x dsh-desktop/vendor/node/node
           # BSD stat（macOS）无 -c——wc -c 全平台可移植（2026-11-13 macOS 构建实错）
           nf=$(wc -c < dsh-desktop/vendor/node/node | tr -d ' ')
@@ -1237,9 +1237,9 @@ jobs:
       - name: Download vendor node
         run: |
           mkdir -p dsh-desktop/vendor/node
-          wget -q https://nodejs.org/dist/v24.15.0/node-v24.15.0-darwin-arm64.tar.gz
-          tar -xzf node-v24.15.0-darwin-arm64.tar.gz
-          cp node-v24.15.0-darwin-arm64/bin/node dsh-desktop/vendor/node/node
+          wget -q https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz
+          tar -xzf node-v24.24.0-darwin-arm64.tar.gz
+          cp node-v24.24.0-darwin-arm64/bin/node dsh-desktop/vendor/node/node
           chmod +x dsh-desktop/vendor/node/node
           # BSD stat（macOS）无 -c——wc -c 全平台可移植（2026-11-13 macOS 构建实错）
           nf=$(wc -c < dsh-desktop/vendor/node/node | tr -d ' ')

@@ -796,26 +796,11 @@ const PATCH_SPECS = [
       failLog: (file, err) => '内核 boot 看门狗注入失败(' + file + '): ' + err.message,
     },
   },
-  {
-    id: 'plugin-inventory-tab-merge',
-    group: 'guard',
-    order: 160,
-    kind: 'file',
-    layout: 'guard',
-    wslLayout: 'guard',
-    pkgRel: path.join('dsh-client-ui-settings-plugins', 'lib', 'client.js'),
-    transform: transformPluginInventoryTabMergeFix,
-    marker: PLUGIN_INVENTORY_TAB_MARKER,
-    requires: [],
-    failPolicy: 'warn',
-    cli: false,
-    logs: {
-      prefix: '插件页标签合并',
-      alreadyLog: alreadySkip,
-      doneLog: (file) => '已隐藏「全部」只读清单 ' + file,
-      failLog: (file, err) => '插件页标签合并失败(' + file + '): ' + err.message,
-    },
-  },
+  // 【已退役·0.3.0-rc.2】plugin-inventory-tab-merge：靶包
+  // `dsh-client-ui-settings-plugins` 被上游删除（0.3.0-rc.2 的家族清单里
+  // retired 10 件之一；settings 插件页由新的 UI 接管），变换
+  // `transformPluginInventoryTabMergeFix` 仍保留在 patch-adapters.js 作为休眠实现，
+  // 不再登记 spec。补丁净数 60 → 59。
 
   // -------------------------------------------------------------------------
   // 包级补丁（node_modules 根应用器，kind='root'）。

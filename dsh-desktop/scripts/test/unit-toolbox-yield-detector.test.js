@@ -10,10 +10,10 @@
 //   零命中：它压根不提供界面，于是「让位」= 用户彻底失去 MCP 面板。
 //
 // 2026-11-22 换版到上游 1.13.0 后，**上游自带同款修复**且多一道闸：
-//   `isHostBundledMcpManager(name)`（`lib/update-hint.js`）+ `entryIsActive(entry)`
-//   （只对「正在跑」的条目让位）。本仓的 fork（`findConflictingManager` /
-//   `isKernelFirstPartyPluginName`）随之撤除，本套件改为咬**上游形态**：
-//   判据函数是那三个导出的行为，装配顺序与每道闸的唯一性用源码结构咬住。
+//   `isHostBundledMcpManager(name)`（`lib/update-hint.js`）+ 只对「正在跑」的条目让位
+//   （2.0.2 起该闸改用 `loaderEntryActive(entry)`，由 `workspace-runtime.js` 提供）。
+//   本仓的 fork（`findConflictingManager` / `isKernelFirstPartyPluginName`）随之撤除，
+//   本套件改为咬**上游形态**：判据函数是那三个导出的行为，装配顺序与每道闸的唯一性用源码结构咬住。
 //
 // 反例（必须继续判成冲突）：老线第三方 UI 包 `dsh-mcp-manager-ui`（未加 scope）。
 
@@ -37,7 +37,7 @@ const GUARDS = [
   ['skip-self', "if (self !== '' && name === self) continue;"],
   ['name-heuristic', 'if (!isMcpManagerPluginName(name)) continue;'],
   ['skip-host-bundled', 'if (isHostBundledMcpManager(name)) continue;'],
-  ['skip-inactive', 'if (!entryIsActive(entry)) continue;'],
+  ['skip-inactive', 'if (!loaderEntryActive(entry)) continue;'],
 ];
 
 /** 依次命中每道闸；缺一道就返回缺失的那道，用于反证「判据不是空转」。 */
@@ -97,7 +97,7 @@ test('反证：摘掉 scope 那道闸，结构判据必须当场报缺', () => {
 
 test('反证：摘掉「只让位给在跑条目」那道闸，同样必须报缺', () => {
   const src = readFileSync(LIB, 'utf8');
-  const mutated = src.replace('if (!entryIsActive(entry)) continue;', '');
+  const mutated = src.replace('if (!loaderEntryActive(entry)) continue;', '');
   assert.notEqual(mutated, src);
   assert.deepEqual(missingGuards(mutated), ['skip-inactive']);
 });
@@ -107,7 +107,7 @@ test('本仓 fork 已撤：上游形态没有 findConflictingManager / isKernelF
   assert.doesNotMatch(src, /isKernelFirstPartyPluginName/, '上游用 isHostBundledMcpManager 这个名字，别把 fork 名混回来');
   assert.match(
     src,
-    /export \{ checkForUpdate, isHostBundledMcpManager, isMcpManagerPluginName, pluginName, pluginVersion \};/,
+    /export \{ checkForUpdate, compareVersions, isHostBundledMcpManager, isMcpManagerPluginName, parseVersion, pluginName, pluginVersion \};/,
     'update-hint.js 的导出面是判据的唯一来源',
   );
 });

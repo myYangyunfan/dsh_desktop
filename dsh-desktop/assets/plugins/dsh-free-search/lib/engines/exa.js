@@ -2,6 +2,7 @@
 import { TAVILY_URL, FIRECRAWL_URL, isFirecrawlKeylessRefusal, markFirecrawlKeylessBlocked, PARALLEL_URL, PARALLEL_MCP_URL, PARALLEL_USER_AGENT, KEENABLE_URL, KEENABLE_MCP_URL, SERPBASE_URL, SERPLY_URL, OUTCRAWL_URL, YOUCOM_URL, YOUCOM_FREE_URL, YOUCOM_KEYS_LINK, isoDaysAgo, parseTimeRange, approximateTimeRange, uniqueSources } from "./shared.js";
 import { parseMcpResponseText } from "../mcp_adapter.js";
 import { EXA_MCP_URL } from "./shared.js";
+import { proxyFetch } from "../proxy_fetch.js";
 
 export async function searchExa(query, maxResults, apiKey, timeRange, signal) {
   if (!apiKey) throw new Error("Exa search requires EXA_API_KEY");
@@ -16,7 +17,7 @@ export async function searchExa(query, maxResults, apiKey, timeRange, signal) {
     if (timeRange.after) body.startPublishedDate = timeRange.after;
     else if (timeRange.days !== undefined) body.startPublishedDate = isoDaysAgo(timeRange.days);
   }
-  const response = await fetch("https://api.exa.ai/search", {
+  const response = await proxyFetch("https://api.exa.ai/search", {
     method: "POST",
     redirect: "error",
     headers: {
@@ -54,16 +55,36 @@ export async function searchExa(query, maxResults, apiKey, timeRange, signal) {
   return { sources: uniqueSources(sources, maxResults ?? 10), truncated: false };
 }
 
-// Tavily: 无 key 走 keyless（免费匿名额度），有 key 走账号档（Bearer）
+// Exa keyless MCP: the endpoint has no date parameter, so the window is enforced on results.
 
-export async function searchExaMCP(query, maxResults, signal) {
+const DAY_MS = 86_400_000;
+/**
+ * Drop results that are provably outside the requested window. The MCP endpoint
+ * has no date parameter, and its `Published` field is date-only, so a sub-day
+ * window gets one day of slack: the point is to remove months-old news, not to
+ * reject today's date.
+ */
+function withinTimeWindow(publishedAt, timeRange) {
+  if (!timeRange) return true;
+  const date = Date.parse(String(publishedAt ?? ""));
+  if (!Number.isFinite(date)) return true;
+  if (typeof timeRange.after === "string" && timeRange.after !== "") {
+    const start = Date.parse(timeRange.after);
+    return !Number.isFinite(start) || date >= start;
+  }
+  const days = Number(timeRange.days);
+  if (Number.isFinite(days) && days > 0) return date >= Date.now() - days * DAY_MS - DAY_MS;
+  return true;
+}
+
+export async function searchExaMCP(query, maxResults, timeRange, signal) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort);
   let response;
   try {
-    response = await fetch(EXA_MCP_URL, {
+    response = await proxyFetch(EXA_MCP_URL, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
       body: JSON.stringify({
@@ -119,6 +140,9 @@ export async function searchExaMCP(query, maxResults, signal) {
       ...(published && /^\d{4}-\d{2}-\d{2}/.test(published) ? { publishedAt: published } : {}),
     });
   }
-  return { sources, truncated: false };
+  // The endpoint has no date parameter; drop dated results that fall outside the
+  // requested window and let the chain fall through when nothing is left.
+  const kept = timeRange ? sources.filter((source) => withinTimeWindow(source.publishedAt, timeRange)) : sources;
+  return { sources: kept, truncated: false };
 }
 //#endregion

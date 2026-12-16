@@ -97,20 +97,21 @@ function transformToolSourceTolerance(src, file) {
 // ---------------------------------------------------------------------------
 const EMPTY_TOOLCALL_MARKER = 'dsh-desktop compat: synthesize empty tool-call ids';
 
-// 锚点原文（dsh-tools/lib/pipeline.js :29，executeToolBatch 的 calls 拆包行；tab 缩进）。
-const EMPTY_TOOLCALL_OLD_1 = '\tconst { calls: toolCalls, signal, agent, toolSet, maxParallelToolCalls } = input;';
+// 0.3.0-rc.2：pipeline.js 只剩 re-export，executeToolBatch 本体在 shared-<hash>.js；
+// destructure 的 `toolSet` 换成 `toolStep`（没有 turn/step 字段），合成 id 改用随机尾巴。
+const EMPTY_TOOLCALL_OLD_1 = '\tconst { calls: toolCalls, signal, agent, toolStep, maxParallelToolCalls } = input;';
 
 const EMPTY_TOOLCALL_NEW_1 = [
-  '\tconst { calls: rawToolCalls, signal, agent, toolSet, maxParallelToolCalls } = input;',
+  '\tconst { calls: rawToolCalls, signal, agent, toolStep, maxParallelToolCalls } = input;',
   '\t// ' + EMPTY_TOOLCALL_MARKER + '. A model can emit a tool-call block with empty id/name;',
   '\t// persisting that produces a tool/result with empty callId which bricks restore',
   '\t// validation. Normalize once at the batch entry so start/commit/skip and',
   '\t// exec.callId all carry the same non-empty identity.',
   '\tconst toolCalls = rawToolCalls.map((block) => {',
-  '\t\tconst callId = typeof block.id === "string" && block.id !== "" ? block.id : `recovered-${input.log === void 0 ? "na" : input.log.turn}-${input.log === void 0 ? "na" : input.log.step}-call`;',
+  '\t\tconst callId = typeof block.id === "string" && block.id !== "" ? block.id : `recovered-${Math.random().toString(36).slice(2, 10)}-call`;',
   '\t\tconst name = typeof block.name === "string" && block.name !== "" ? block.name : "invalid-tool-call";',
   '\t\tif (callId === block.id && name === block.name) return block;',
-  '\t\tconsole.warn(`[dsh-tools] empty tool-call id/name at turn=${input.log === void 0 ? "na" : input.log.turn} step=${input.log === void 0 ? "na" : input.log.step}; synthesized ${callId} / ${name}`);',
+  '\t\tconsole.warn(`[dsh-tools] empty tool-call id/name; synthesized ${callId} / ${name}`);',
   '\t\treturn { ...block, id: callId, name };',
   '\t});',
 ].join('\n');

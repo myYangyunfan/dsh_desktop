@@ -7,18 +7,35 @@
 > `add` / `removeServer` / `installBuiltins` 的运行中生效已在第五轮修好（§12.3 #24）、
 > 第六轮用真 Include + 真重启终验（§12.3 #26 与 OPEN-ITEMS 的 O1R）。
 
-## 当前契约（v1.14.0）
+## 当前契约（v1.15.0）
 
 本文保留历次设计与实测的历史论据；当前行为以下列契约及生产代码/回归测试为准，不能把旧实验数字用于当前通用版。
 
 - 完整 schema 继续按需搜索加载。除名字目录外，增加**非穷尽、最多 800 个 UTF-16 字符**的用途提示（包含标题、名称和 JSON 转义）；仅整条选择/省略，不裁切文字。
-- 用途统一引用当前 agent / step 允许且仍 deferred 的实际元数据：首个非空段在 160 字符内整段引用；否则只取首个 ICU 分句候选，在有终句标记且不超过 240 字符时整句引用。没有工具名单、身份/描述哈希门控、人工用途表、已知工具优先或 embeddings。
-- MCP 当前实际 instructions 非空时，不再重复提示；否则每 owner 至多一条例子，全局至多三条，仍受总字符预算约束。这只按说明存在性去重，不判断说明质量。
+- 用途统一引用当前 agent / step 允许且仍受管（managed）的实际元数据，不随 discovered 过滤：首个非空段在 160 字符内整段引用；否则只取首个 ICU 分句候选，在有终句标记且不超过 240 字符时整句引用。没有工具名单、身份/描述哈希门控、人工用途表、已知工具优先或 embeddings。
+- MCP 当前实际 instructions 非空时，不再重复常驻提示；否则每 owner 至多一条例子。按来源先各给一次机会，再追加宿主例子；实际装不下的首例可尝试同源后续完整例子，不再额外限制三台服务器。总预算仍为 800 字符。这只按说明存在性去重，不判断说明质量。
 - 有限提示可以省略工具；完整目录、全文描述索引与原 schema 均保留。元数据不是调用契约或授权，源首句及 ICU 文本边界也不是语义概括的保证。**尚未验证通用版的模型质量或总 token 收益。**
 - 名字与用途来自同一 PresentationSnapshot；缓存按实际 MCP 说明内容失效，命中也发布当前组装统计。`chars` / `budget` 仍仅表示名字目录，新增 `capabilityChars` / `capabilityCount` / `discoveryChars` 也不是完整请求或计费 token。
-- 混合搜索批次的淘汰保护按**本批返回总数**计算；查询算法、默认值、作用域/加载守卫、native/PTC 绑定和恢复协议不变。
+- 呈现按变化频率分层。L1 会话基线层（`tool-search:guidance`、`tool-search:catalog`、`tool-search:capabilities`）以 `view.managed` 为唯一决定源，唯一激活判据是 `hasManaged = managed.size > 0`：目录导语明确已加载工具可直接调用、无需重搜；发现、重复搜与 LRU 淘汰都不改变这些段的字节。全部受管工具均已发现（`D = ∅`）时也不再清空引导、撤回目录/线索或从基础 `tools:sdk` 摘掉 `tool_search`。仅当 `managed` 为空时，才置空引导段、对曾 active 的目录/线索/增量段各发一次显式空文本撤回，并在 PTC 手册中移除搜索入口。非空 `tool-search:catalog` / `tool-search:capabilities` 与重开的 `tool-search:guidance` 显式带 `replacement: ''` 静默对齐；撤回段不设 `replacement`，由 0.3 宿主写入默认撤回提示。
+- DSH 0.3 PTC 使用 L2 单工具增量层：基础 `tools:sdk` 只渲染非受管工具并保持字节锁定；每个已发现受管工具独立产出 `tools:sdk:discovered:<name>`（位于基础段 order 之后），正文是从宿主 `render([schema], programFormat)` 提取并通过严格锚点校验的 `ToolArgsMap` / `ToolOutputMap` declaration merging 块。片段提取失败（非 TS 或格式漂移）记录 `SDK_SPLIT_UNSUPPORTED` 并安全回退到单段 `trimSdkText`；0.2.2 保持单段 `trimSdkText`，但同样采用 `hasManaged` 判据。
+- 显式撤回的状态真值住在 `discoveryProjection`（`stateVersion: 3`）：它从 `system/message` 的 `source.sections` 折叠 `activeSections`（`tool-search:catalog`、`tool-search:capabilities`、`tools:sdk:discovered:*`），支持空文本、`retired` 与 `source.reset`，无变化时返回原 state 引用；撤回提交后下一步不再重发，compaction rebuild 的新 head 只含当前存活段，不留空文本墓碑。不使用已废弃的同步会话事件读取 API。
+- 单工具 SDK 撤回话术由 `discoveredSdkWithdrawalNotice` 单一真值按事实分流：`evicted`（仍在延迟池与绑定中，仅退出 discovered）、`merged-to-base`（关闭 defer / 转为常驻 / `requireDiscovery: false` / 回退单段 / premise-mismatch）、`removed`（断连、移除或本步不准入）、`non-ptc`（PTC→Native 或非 PTC 模式），不再在工具已并回基础段或已消失时误导模型再调搜索入口。
+- 统一防漏撤由 `withdrawStaleDiscoveredSdkSections` 在最终 sections 上做差集补撤：`splitSdkSections` 与 `presentAssembly` 共用同一撤回原因判定；`presentAssembly` 在 `trimSdk` 之后无条件执行一次（覆盖未执行拆段、拆段成功幂等跳过、回退单段、前提失配、抛错与 PTC→Native 切换），无命中或差集为空时返回原数组引用（零分配）。协议前缀 `SDK_DISCOVERED_PREFIX` 归零内部依赖的 `tool-search-state.js` 所有，`tool-search-sdk.js` 导入并 re-export，状态层不再反向依赖渲染层。
+- SDK 拆段使用稳态缓存：运行时按 `(revision, mode, language, programFormat, toolName)` 缓存基础段 `{ fullText, baseText }`（32 条 FIFO），按 `(revision, mode, language, 实际 format, name)` 缓存单工具最终段正文或提取失败 `null`（512 条 FIFO），并按 agent 缓存回退单段最终文本（16 条 FIFO，键含 `revision/mode/language/programFormat/toolName/state.version`）。前提失配与拆段失败会把已渲染的规范化全集/基础段回填缓存，`trimSdkText` 支持复用已校验的 `cachedFullText` 跳过全集重渲染。稳态重复组装（含前提持续失配与 `split-unsupported` 回退单段路径）不调用宿主 `render`，连续发现只对新发现工具或新回退文本各渲染一次；`revision` 变化后立即重建缓存。
+- 混合搜索批次的淘汰保护按**本批返回总数**计算；默认值、普通装配的作用域/加载守卫、native/PTC 绑定和恢复协议不变。
 
-实现见 [用途提示](../lib/tool-discovery-cues.js)、[运行时](../lib/tool-search-runtime.js)与[呈现投影](../lib/tool-search-presentation.js)；独立回归见[通用元数据测试](../test/tool-discovery-generic-hints.test.mjs)与[真实宿主测试](../test/tool-search-capability-cues.test.mjs)。取舍见[通用用途提示决定](../.agents/notes/implemented/2026-11-22-toolsearch-generic-purpose-hints.md)。
+补充边界与维护修正：
+
+- `select:` 的全名、裸名和可还原的连接写法按解析后的完整工具名合并；不同工具仍分别返回，未命中的请求仍明确标出。批次保护只数实际返回的不同定义。
+- 现代宿主不保留本次实际注册的 ToolSearch 引导时（例如 `complete: true`），不追加目录、用途提示或 PTC 手册。只有同一步准入中被宿主完整声明的定义才无需再经本插件发现，其他宿主守卫不变。全部准入定义都已直发时撤掉本插件的 native 搜索入口；PTC 或宿主仍延迟的工具保留显式搜索路径。旧宿主在 waterfall 后自行恢复独占段，既有加载行为不改。
+- 完整发现集恢复仍从会话投影读取 v2 的有序替换快照，并同时恢复投影的 `activeSections`（`stateVersion: 3`），累计快照仅存于结果 meta。投影缺席或失败时，native 只从成功派生回执恢复近期、最多 `maxDiscovered` 个新发现；会忽略结构损坏的回执，不承诺还原淘汰或工具使用顺序。PTC 嵌套派发不在派生消息中，没有这条备用路径。
+- 现代投影在 `register()` 的 thenable 交付有效句柄后才算就绪，即使 thenable 本身可调用也一样。异步装配和搜索等待终态；同步守卫在等待期间不会把暂时读不到当成永久空状态。清理可等待注册与释放；旧版同步 disposer 保持同步。
+- PTC 回执和守卫指向 `run_code` 内的 SDK 绑定（如 `await tools["<exact name>"](args)`）。签名继续用宿主的类型渲染，只合并布局换行，不修改键或枚举字面量。native 保留按确切名称直调的指引。
+- `tool_search` 新增显式 `mode: "browse"`：query 可省略，也可按词过滤；server 精确限定当前 MCP owner，cursor 延续当前会话/版本/过滤的页面。返回完整名字、来源原文短用途和前十个声明参数名（含本地引用/组合对象分支）；不是完整 schema、不加载或执行，也不会清空 v2 恢复状态。说明不足返回 null，完整定义仍可经 `select:` 读取。无外部事实或操作需求时可直接回答，探索足够即停止，不要求遍历所有页。
+- 搜索与查询共用通用标识符拆词；原工具名、完整描述和调用 schema 不改，参数索引排除 JSON Schema 结构词、保留真实字段和注释/值。TF/DF/长度统计绑定目录快照；runtime 的 `+server` 使用真实 owner 过滤，不把工具名包含服务器词误当归属。没有 embedding、词典或额外模型部署。
+- 本轮 8 对模型对照中必要实际调用保持 5/5、控制案均零工具；严格输出 6/8 与 7/8 的差别仅为 JSON fence，不证明主动性或召回率提高。能力浏览在新版被实际使用两次。两处元数据/预算边界后续修订只跑本地回归，未追加模型请求；取舍与证据边界见 [来源公平提示与按需浏览决定](../.agents/notes/implemented/2026-11-23-toolsearch-source-browse.md) 与 [恢复与 PTC 回执决定](../.agents/notes/implemented/2026-11-23-toolsearch-recovery-and-ptc-receipts.md)。
+
+实现见 [用途提示](../lib/tool-discovery-cues.js)、[运行时](../lib/tool-search-runtime.js)、[呈现投影](../lib/tool-search-presentation.js)与 [SDK 拆段](../lib/tool-search-sdk.js)；独立回归见[通用元数据测试](../test/tool-discovery-generic-hints.test.mjs)、[真实宿主测试](../test/tool-search-capability-cues.test.mjs)与 [0.3 宿主测试](../test/tool-search-03-host.test.mjs)。取舍见[通用用途提示决定](../.agents/notes/implemented/2026-11-22-toolsearch-generic-purpose-hints.md)与 [append-only sections 决定](../.agents/notes/implemented/2026-12-15-toolsearch-append-only-sections.md)。
 
 ## 1. 目标与非目标
 
@@ -804,3 +821,68 @@ PTC 的手册同理：把搜索入口放进"要摘掉"的集合交给渲染器�
 `test/tool-search-real-host.test.mjs`（真 rc.5 宿主：提示词里既无引导段也无目录段、
 声明里没有搜索入口、但宿主里仍注册着）、`test/tool-search-rc22-host.test.mjs`
 （真 rc.1 宿主，同一判据）。
+
+## 12.14 未发布：检索降噪与「分层返回」（回执只增不改）
+
+四处改动都只**增加**模型可见信息，不改变既有字段的形状——所以协议仍是 `v2`，恢复逻辑一个字没动。
+
+**① 查询侧语法功能词（`STOP_WORDS` / `contentTerms`）**
+
+BM25 的 IDF 是 `log(1 + (N − df + 0.5)/(df + 0.5))`，任何出现过至少一次的词都**恒大于 0**。
+于是 `send a telegram message` 在没有任何 Telegram 工具时，仅凭 `a` 也会给含该字母的工具打出正分、
+塞满 `maxResults` 并写进发现集——模型收到"schema 都齐了"，而零命中回执（那条最有价值的纠偏）从不触发。
+
+过滤只作用于**关键词排序词**，三条边界写死：`select:`（名字精确取）与 `rawLower`（整条查询即名字）
+**先于**过滤判定，所以真叫 `in` / `the` / `do` 的工具照常按名命中；`+server` 的归属约束词不过滤
+（去掉一个词会把 `+github the tool` 悄悄降级成"列 github 全部工具"）；文档索引不变（描述里的 the/a
+照常计入词频，只是查询侧不再拿它们当检索意图）。
+
+**② `alsoMatching`：尾部候选只列名字**
+
+关键词/`+server` 形态按 `limit + 8` 检索，前 `limit` 条照旧给完整 schema 并加载；余下最多 8 条进
+`alsoMatching`（`{name, purpose}`），**不进 `discovered`、不占 `maxDiscovered`、不给签名**，且剔除
+已发现的（把已加载的说成"未加载"是自相矛盾）。无候选时整个字段不出现。回执追加一句
+"未加载、调用会被拒、要 `select:` 才拿得到"——这是"敢说清"的前提，否则模型会当成可直接调。
+
+为什么不全量返回：抬高 `maxResults` 会让每条都返回 schema 并**全部常驻后续每轮**，而模型通常只调一两个。
+
+**③ `nearMatches`：`select:` 落空的只读近名候选**
+
+独立纯函数 `findNearToolNames`：只比对工具名 token 重合（走同一套 `tokenize` + 同一个 `stem` 开关），
+不看描述、不返回目录外的名字、不加载。挂在**顶层**而不是 `matches` 项上——`matches` 的
+`{name, found:false}` 形状是既有契约（"单下划线不反拼"那条用例按它钉住），不能动。
+
+**④ 零命中的语种诊断**
+
+只在「查询含非拉丁**字母**」且「整份目录都不含非拉丁字母」时追加一句"这些工具是英文命名的"。
+判定用 `\p{L}` 而不是"有没有非 ASCII 字符"：英文描述里的 `—` `“”` `≤` 不是字母，拿它们当证据会把
+纯英文目录误判，然后对着英文目录劝模型换语言——方向正好相反。
+
+**覆盖**：`test/tool-search-index.test.mjs`（降噪、精确名优先、约束词不过滤、近名候选）、
+`test/tool-search-runtime.test.mjs`（分层返回三态、`select:` 无尾部、已发现不进尾部、近名候选不加载、
+两种语种诊断）。既有 ToolSearch 用例与 1400 项全量用例（`npm test`）全绿，RPC 契约与
+`lib/client.js` 拼接一致性检查同样通过。
+
+## 12.15 未发布：上下文页重做与按钮层级（1.16.0）
+
+**结构：七张等权卡片 → 三层。** 顺序即阅读顺序，也是"重点"所在：
+
+1. **hero**（并排）：已用上下文 / 提示词缓存 / 工具三条 KPI。原来"总量"与"工具"被 288px 的块图隔开，
+   而它们回答的是同一层的问题（多大、贵不贵、工具占多少）。
+2. **duo**（左图右表）：图与表是同一件事的两种视图，并排才读得通；中间原来插了一张工具卡，
+   等于把一句话拆成两半。图例成为**筛选入口**（点一下筛到该类、再点回全部），
+   因为窄列里的小色块点不到，图例才是可靠入口。
+3. **insights**：每轮趋势 + 搜索记录；两者都空时整行不占位。
+
+**一条硬纪律：一屏只留一个比例。** 图例曾经每项后缀一个占比，而它的分母是"各分类之和"
+（不含剩余），与工具卡里"占已用"的百分比不是同一件事——同屏出现两个都写成 77%、含义不同的数，
+是最容易被当成算错的那种"假一致"。现在图例只给绝对量，比例只出现在工具卡，且把分母写出来
+（`8K / 11K token`）。这条是实机验收时由使用者质疑"77% 对吗"暴露的：数算得对，标注错。
+
+**视觉：** 卡片去掉嵌套边框与渐变（暗色主题下发闷），字阶从 11 档收到 4 档（辅助 10.5–11px、
+正文 11.5–12px、标题 12–13px、大数 19–28px），数值列一律 `tabular-nums`。趋势柱的"新增"层
+改用警告色：原来用品牌色，暗色主题下偏灰、把底下的蓝盖成一片灰，实机看起来像"柱子没上色"。
+
+**验收方式（隔离实例）：** `DSH_HOME` 与 profile 双重隔离 + `dsh web` 打印的带令牌 URL，
+不再借用桌面端进程，也不会读到使用者的真实会话。第一次只隔离 profile、共用 `DSH_HOME`，
+于是读到了使用者本地会话并 resume 了当前会话——这是错误的隔离方式，记录在此以免重犯。

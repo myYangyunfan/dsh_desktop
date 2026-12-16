@@ -1,17 +1,49 @@
 // Standalone vertical/domain engine registry. No DSH imports: the stdio MCP
 // server can use the same engines without the DSH runtime.
-import { httpsJson, htmlToText } from "./fetch_upstream.js";
+import { httpsJson, htmlToText, retryAfterHint } from "./fetch_upstream.js";
+import { PACKAGE_ENGINES } from "./domain_engines_packages.js";
+import { doiIdentifier, arxivIdentifier, withoutArxivVersion } from "./scholar_identifiers.js";
+import { scholarMeta, openAlexAbstract, cleanOaUrl } from "./scholar_meta.js";
+import { runScholarSearchDetailed } from "./scholar_search.js";
 
 const UA = { "User-Agent": "dsh-free-search/0.8 (plugin)", Accept: "application/json" };
 
+// #208: optional credentials for the scholarly sources that offer free keys.
+// Anonymous stays the default; a configured key is used only for its provider.
+export const DOMAIN_CREDENTIALS = {
+  openalex: { env: "OPENALEX_API_KEY", settings: "openalexApiKey" },
+  s2: { env: "SEMANTIC_SCHOLAR_API_KEY", settings: "semanticScholarApiKey" },
+};
+
 async function getJson(url, headers = UA) {
   const r = await httpsJson("GET", url, { headers, timeoutMs: 20000 });
-  if (r.status !== 200) throw new Error(`HTTP ${r.status} from ${new URL(url).hostname}`);
+  if (r.status !== 200) throw new Error(`HTTP ${r.status} from ${new URL(url).hostname}${retryAfterHint(r.retryAfter)}`);
   return JSON.parse(r.text);
 }
 
-const src = (url, title, snippet, publishedAt) => ({ url, title: title || url, snippet: String(snippet || "").slice(0, 280), publishedAt: publishedAt || "" });
+const src = (url, title, snippet, publishedAt, extra = null) => ({
+  url,
+  title: title || url,
+  snippet: String(snippet || "").slice(0, 280),
+  publishedAt: publishedAt || "",
+  // Optional scholarly fields (authors / venue / doi / citations / oaUrl).
+  // Non-academic engines pass nothing and keep the original four-field shape.
+  ...scholarMeta(extra),
+});
 const day = (v) => (v ? String(v).slice(0, 10) : "");
+
+/**
+ * 把「可能是秒、也可能是毫秒」的时间戳统一成毫秒。
+ *
+ * 巨潮的 announcementTime 是 13 位毫秒；有些接口给 10 位秒。直接对毫秒值做
+ * `/1000` 会得到 1970 年，而秒值不做换算也是 1970。按量级判断：小于 1e11
+ * 的按秒处理（1e11 秒 ≈ 公元 5138 年，正常的秒级时间戳远小于它）。
+ */
+const millisOf = (value) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return NaN;
+  return n < 1e11 ? n * 1000 : n;
+};
 
 // ---------------- P3-1 版本 / 包 ----------------
 
@@ -115,41 +147,182 @@ const registries = {
 
 // ---------------- P3-2 学术 ----------------
 
+function crossrefAuthors(work) {
+  return (work?.author || [])
+    .map((author) => [author?.given, author?.family].filter(Boolean).join(" ") || author?.name || author?.organization || "")
+    .filter(Boolean);
+}
+
+export function mapCrossrefWork(work) {
+  const doi = work?.DOI;
+  const url = doi ? `https://doi.org/${doi}` : work?.URL || "https://doi.org";
+  const abstract = work?.abstract ? htmlToText(work.abstract) : "";
+  return src(url, work?.title?.[0] || doi || "", abstract, day(work?.issued?.["date-parts"]?.[0]?.[0]), {
+    authors: crossrefAuthors(work),
+    venue: work?.["container-title"]?.[0] || work?.["short-container-title"]?.[0],
+    doi,
+    citations: work?.["is-referenced-by-count"],
+  });
+}
+
 const crossref = {
-  desc: "Crossref: scholarly works by keyword (title, DOI, year)",
+  desc: "Crossref: scholarly works by keyword or exact DOI",
   async run(q) {
-    const d = await getJson(`https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=3&select=DOI,title,issued`);
-    return (d.message?.items || []).map((it) => src(`https://doi.org/${it.DOI}`, it.title?.[0] || it.DOI, `DOI ${it.DOI}`, day(it.issued?.["date-parts"]?.[0]?.[0])));
+    // A complete DOI is a different request than a keyword: resolve it directly
+    // so the answer is that work, not whatever ranks highest for the string.
+    const doi = doiIdentifier(q);
+    if (doi !== null) {
+      const r = await httpsJson("GET", `https://api.crossref.org/works/${encodeURIComponent(doi)}`, { headers: UA, timeoutMs: 20000 });
+      // 404 for a well-formed but unregistered DOI is "no such work", not a failure.
+      if (r.status === 404) return [];
+      if (r.status !== 200) throw new Error(`HTTP ${r.status} from api.crossref.org${retryAfterHint(r.retryAfter)}`);
+      let body;
+      try {
+        body = JSON.parse(r.text);
+      } catch {
+        throw new Error("malformed JSON from api.crossref.org");
+      }
+      const work = body?.message;
+      // Trust the response only if it is the work we asked for: a proxy or an
+      // errorpage that decodes to a different DOI must not be reported as an
+      // answer to this query.
+      if (typeof work?.DOI !== "string" || work.DOI.toLowerCase() !== doi) {
+        throw new Error("Crossref returned a different work than requested");
+      }
+      return [mapCrossrefWork(work)];
+    }
+    const d = await getJson(`https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=3&select=DOI,title,issued,author,container-title,is-referenced-by-count`);
+    return (d.message?.items || []).map(mapCrossrefWork);
   },
 };
+
+export function mapOpenAlexWork(work) {
+  const best = work?.best_oa_location;
+  const primary = work?.primary_location;
+  const pdfUrl = best?.pdf_url;
+  const fullTextUrl = best?.landing_page_url || primary?.landing_page_url;
+  return src(
+    work?.doi || work?.id,
+    work?.display_name,
+    openAlexAbstract(work?.abstract_inverted_index),
+    work?.publication_year ? String(work.publication_year) : "",
+    {
+      authors: (work?.authorships || []).map((authorship) => authorship?.author?.display_name),
+      venue: work?.primary_location?.source?.display_name,
+      doi: work?.doi,
+      citations: work?.cited_by_count,
+      oaUrl: pdfUrl || fullTextUrl,
+      pdfUrl,
+      fullTextUrl,
+    },
+  );
+}
 
 const openalex = {
   desc: "OpenAlex: papers by keyword (open catalog of scholarly works)",
-  async run(q) {
-    const d = await getJson(`https://api.openalex.org/works?search=${encodeURIComponent(q)}&per-page=3`);
-    return (d.results || []).map((w) => src(w.doi || w.id, w.display_name, (w.abstract_inverted_index ? "abstract available" : "") + ` · cited_by ${w.cited_by_count}`, w.publication_year ? `${w.publication_year}` : ""));
+  async run(q, { apiKey } = {}) {
+    // Bearer keeps the key out of the URL (and out of error messages that quote it).
+    const headers = apiKey ? { ...UA, Authorization: `Bearer ${apiKey}` } : UA;
+    const d = await getJson(`https://api.openalex.org/works?search=${encodeURIComponent(q)}&per-page=3`, headers);
+    return (d.results || []).map(mapOpenAlexWork);
   },
 };
+
+export function mapS2Paper(paper) {
+  const paperId = paper?.paperId;
+  const url = paper?.url || (paperId ? `https://www.semanticscholar.org/paper/${paperId}` : "");
+  const pdfUrl = paper?.openAccessPdf?.url;
+  return src(url, paper?.title, paper?.abstract, paper?.year ? String(paper.year) : "", {
+    authors: (paper?.authors || []).map((author) => author?.name),
+    venue: paper?.venue,
+    doi: paper?.externalIds?.DOI,
+    citations: paper?.citationCount,
+    oaUrl: pdfUrl,
+    pdfUrl,
+  });
+}
 
 const s2 = {
   desc: "Semantic Scholar: papers by keyword with abstracts (shared rate limit)",
-  async run(q) {
-    const d = await getJson(`https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(q)}&limit=3&fields=title,year,url,abstract`);
-    return (d.data || []).map((p) => src(p.url, p.title, (p.abstract || "").slice(0, 260), p.year ? String(p.year) : ""));
+  async run(q, { apiKey } = {}) {
+    const headers = apiKey ? { ...UA, "x-api-key": apiKey } : UA;
+    const d = await getJson(`https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(q)}&limit=3&fields=title,year,url,abstract,citationCount,authors,venue,externalIds,openAccessPdf,paperId`, headers);
+    return (d.data || []).map(mapS2Paper);
   },
 };
 
+function pickArxivTag(body, tag) {
+  const match = body.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`));
+  return match ? match[1].replace(/\s+/g, " ").trim() : "";
+}
+
+/** Parse an arXiv Atom feed into fields; exported so fixtures can test the mapping offline. */
+export function parseArxivEntries(xml) {
+  const source = String(xml ?? "");
+  return [...source.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/g)].map(([, body]) => {
+    const authors = [...body.matchAll(/<author\b[^>]*>([\s\S]*?)<\/author>/g)]
+      .map(([, author]) => pickArxivTag(author, "name"))
+      .filter(Boolean);
+    const pdfAttributes = [...body.matchAll(/<link\b([^>]*?)\/?>/g)]
+      .map(([, attributes]) => attributes)
+      .find((attributes) => /title="pdf"/i.test(attributes));
+    const pdfUrl = pdfAttributes ? (/\bhref="([^"]+)"/i.exec(pdfAttributes)?.[1] ?? "") : "";
+    return {
+      id: pickArxivTag(body, "id"),
+      title: pickArxivTag(body, "title"),
+      summary: pickArxivTag(body, "summary"),
+      published: pickArxivTag(body, "published"),
+      doi: pickArxivTag(body, "arxiv:doi"),
+      authors,
+      pdfUrl,
+    };
+  });
+}
+
+export function mapArxivEntry(entry) {
+  const pdfUrl = entry?.pdfUrl;
+  return src(entry?.id, entry?.title, entry?.summary, day(entry?.published), {
+    authors: entry?.authors,
+    doi: entry?.doi,
+    oaUrl: pdfUrl,
+    pdfUrl,
+  });
+}
+
 const arxiv = {
-  desc: "arXiv preprints by keyword",
+  desc: "arXiv preprints by keyword or exact identifier",
   async run(q) {
     // ponytail: Atom XML 用正则切（结构规整）；要更稳再上解析器
-    const r = await httpsJson("GET", `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(q)}&max_results=3`, { headers: UA, timeoutMs: 25000 });
-    if (r.status !== 200) throw new Error(`arXiv HTTP ${r.status}`);
-    const entries = [...r.text.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map(([e]) => {
-      const pick = (t) => { const m = e.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)); return m ? m[1].replace(/\s+/g, " ").trim() : ""; };
-      return src(pick("id"), pick("title"), pick("summary").slice(0, 260), day(pick("published")));
-    });
-    return entries;
+    const id = arxivIdentifier(q);
+    const query = id === null
+      ? `search_query=all:${encodeURIComponent(q)}`
+      : `id_list=${encodeURIComponent(id)}`;
+    const r = await httpsJson("GET", `https://export.arxiv.org/api/query?${query}&max_results=3`, { headers: UA, timeoutMs: 25000 });
+    if (id !== null && r.status === 404) return [];
+    if (r.status !== 200) throw new Error(`arXiv HTTP ${r.status}${retryAfterHint(r.retryAfter)}`);
+    // An exact lookup must not answer with someone else's paper. arXiv returns a
+    // feed even for an id it does not know, so the response has to be checked
+    // against the id that was asked for - the shape alone proves nothing.
+    if (id !== null) {
+      if (!/<feed\b[^>]*>/.test(r.text) || !/<\/feed>\s*$/.test(r.text)) {
+        throw new Error("arXiv returned a malformed Atom feed");
+      }
+      const opens = (r.text.match(/<entry\b/g) || []).length;
+      const closes = (r.text.match(/<\/entry>/g) || []).length;
+      if (opens !== closes) {
+        throw new Error("arXiv returned an unbalanced Atom feed");
+      }
+      const returned = [...r.text.matchAll(/<id>([\s\S]*?)<\/id>/g)]
+        .map((m) => m[1].trim())
+        .filter((value) => /\/abs\//.test(value))
+        .map((value) => value.slice(value.indexOf("/abs/") + 5).toLowerCase());
+      if (returned.length > 0 && !returned.some((value) => withoutArxivVersion(value) === withoutArxivVersion(id))) {
+        throw new Error(`arXiv returned ${returned[0]} instead of ${id}`);
+      }
+      // An unknown id yields a feed with no entries at all.
+      if (returned.length === 0) return [];
+    }
+    return parseArxivEntries(r.text).map(mapArxivEntry);
   },
 };
 
@@ -172,7 +345,7 @@ const osv = {
     if (!eco) throw new Error(`start with an ecosystem (${Object.keys(ECOS).slice(0, 8).join("/")}…), e.g. 'npm lodash'`);
     const name = tokens.slice(1).join(" ");
     const r = await httpsJson("POST", "https://api.osv.dev/v1/query", { headers: { ...UA, "Content-Type": "application/json" }, body: JSON.stringify({ package: { ecosystem: eco, name } }), timeoutMs: 20000 });
-    if (r.status !== 200) throw new Error(`OSV HTTP ${r.status}`);
+    if (r.status !== 200) throw new Error(`OSV HTTP ${r.status}${retryAfterHint(r.retryAfter)}`);
     const d = JSON.parse(r.text);
     return (d.vulns || []).slice(0, 3).map((v) => src(`https://osv.dev/vulnerability/${v.id}`, `${v.id}${v.aliases?.length ? ` (${v.aliases.slice(0, 2).join(", ")})` : ""}`, (v.summary || "").slice(0, 260), day(v.modified)));
   },
@@ -190,6 +363,32 @@ const huggingface = {
 
 // ---------------- P3-2 学术（补） ----------------
 
+export function mapPubmedSummary(pmid, result = {}) {
+  const doiFromIds = (result.articleids || []).find((entry) => String(entry?.idtype).toLowerCase() === "doi")?.value;
+  const doiFromLocation = /^doi:\s*/i.test(String(result.elocationid || ""))
+    ? String(result.elocationid).replace(/^doi:\s*/i, "")
+    : "";
+  const pmcValue = (result.articleids || []).find((entry) => String(entry?.idtype).toLowerCase() === "pmc")?.value;
+  const pmcId = pmcValue
+    ? (/^PMC/i.test(String(pmcValue)) ? String(pmcValue) : `PMC${pmcValue}`)
+    : "";
+  const fullTextUrl = pmcId ? `https://www.ncbi.nlm.nih.gov/pmc/articles/${pmcId}/` : "";
+  const year = String(result.pubdate || "").match(/\b(?:19|20)\d{2}\b/)?.[0] ?? "";
+  return src(
+    `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,
+    result.title || pmid,
+    `${result.source || ""} · ${result.pubdate || ""}`.trim(),
+    year,
+    {
+      authors: (result.authors || []).map((author) => author?.name),
+      venue: result.fulljournalname || result.source,
+      doi: doiFromIds || doiFromLocation,
+      oaUrl: fullTextUrl,
+      fullTextUrl,
+    },
+  );
+}
+
 const pubmed = {
   desc: "PubMed biomedical literature by keyword (two-step: esearch + esummary)",
   async run(q) {
@@ -197,40 +396,223 @@ const pubmed = {
     const ids = s.esearchresult?.idlist || [];
     if (!ids.length) return [];
     const d = await getJson(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${ids.join(",")}`);
-    return ids.map((pmid) => { const r = d.result?.[pmid] || {}; return src(`https://pubmed.ncbi.nlm.nih.gov/${pmid}/`, r.title || pmid, `${r.source || ""} · ${r.pubdate || ""}`.trim(), ""); });
+    return ids.map((pmid) => mapPubmedSummary(pmid, d.result?.[pmid] || {}));
   },
 };
+
+function europePmcAuthors(result) {
+  return String(result.authorString || "")
+    .split(",")
+    .map((author) => author.trim().replace(/\.$/, ""))
+    .filter(Boolean);
+}
+
+export function mapEuropePmcResult(result) {
+  const doi = result?.doi;
+  const url = doi ? `https://doi.org/${doi}` : `https://europepmc.org/article/${result?.source}/${result?.id}`;
+  const fullText = Array.isArray(result?.fullTextUrlList?.fullTextUrl)
+    ? result.fullTextUrlList.fullTextUrl
+    : result?.fullTextUrlList?.fullTextUrl
+      ? [result.fullTextUrlList.fullTextUrl]
+      : [];
+  const pdf = fullText.find((entry) => /pdf/i.test(`${entry?.documentStyle || ""} ${entry?.url || ""}`));
+  const open = /^Y$/i.test(String(result?.isOpenAccess || ""))
+    || fullText.some((entry) => /open|free/i.test(String(entry?.availability || "")));
+  const pdfUrl = open ? pdf?.url : "";
+  const html = open
+    ? fullText.find((entry) => /html|xml/i.test(String(entry?.documentStyle || "")) || /europepmc\.org/i.test(String(entry?.url || "")))
+    : undefined;
+  const fullTextUrl = html?.url || (open && result?.pmcid ? `https://europepmc.org/articles/${result.pmcid}` : "");
+  return src(url, result?.title, result?.abstractText || `${result?.authorString || ""} · ${result?.journalTitle || result?.source || ""}`, result?.firstPublicationDate || result?.pubYear || "", {
+    authors: europePmcAuthors(result),
+    venue: result?.journalTitle || result?.journalInfo?.journal?.title || result?.source,
+    doi,
+    citations: result?.citedByCount,
+    oaUrl: pdfUrl || fullTextUrl,
+    pdfUrl,
+    fullTextUrl,
+  });
+}
 
 const europepmc = {
   desc: "Europe PMC: life-science literature by keyword (incl. preprints)",
   async run(q) {
-    const d = await getJson(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(q)}&format=json&pageSize=3`);
-    return (d.resultList?.result || []).map((r) => src(r.doi ? `https://doi.org/${r.doi}` : `https://europepmc.org/article/${r.source}/${r.id}`, r.title, `${r.authorString || ""} · ${r.journalTitle || r.source || ""} · ${r.pubYear || ""}`, r.firstPublicationDate || ""));
+    const d = await getJson(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(q)}&format=json&pageSize=3&resultType=core`);
+    return (d.resultList?.result || []).map(mapEuropePmcResult);
   },
 };
 
+function dblpAuthors(info) {
+  const raw = info?.authors?.author;
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return list.map((author) => (typeof author === "string" ? author : author?.text || author?.name || ""));
+}
+
+export function mapDblpHit(hit) {
+  const info = hit?.info || {};
+  const doi = info.doi;
+  const url = info.url || (doi ? `https://doi.org/${doi}` : info.ee) || "https://dblp.org";
+  return src(url, info.title || "", `${info.venue || ""} ${info.year || ""}`.trim(), info.year ? String(info.year) : "", {
+    authors: dblpAuthors(info),
+    venue: info.venue,
+    doi,
+  });
+}
+
+export function isDblpChallenge(status, body) {
+  if (Number(status) !== 202) return false;
+  const text = String(body ?? "");
+  return /making\s+sure\s+you(?:['’]|&#39;|&rsquo;)?re\s+not\s+a\s+bot/i.test(text) || /\banubis\b/i.test(text);
+}
+
+export const DBLP_UNAVAILABLE_MESSAGE =
+  "dblp is temporarily unavailable: its API is behind a bot challenge (HTTP 202). Use openalex, s2 or crossref for CS papers.";
+
 const dblp = {
-  desc: "dblp: computer science bibliography by keyword",
+  desc: "dblp: computer science bibliography (may be behind a bot challenge; prefer openalex / s2 / crossref)",
   async run(q) {
-    const d = await getJson(`https://dblp.org/search/publ/api?q=${encodeURIComponent(q)}&format=json&h=3`);
+    const r = await httpsJson("GET", `https://dblp.org/search/publ/api?q=${encodeURIComponent(q)}&format=json&h=3`, { headers: UA, timeoutMs: 20000 });
+    if (isDblpChallenge(r.status, r.text)) throw new Error(DBLP_UNAVAILABLE_MESSAGE);
+    if (r.status !== 200) throw new Error(`HTTP ${r.status} from dblp.org${retryAfterHint(r.retryAfter)}`);
+    let d;
+    try {
+      d = JSON.parse(r.text);
+    } catch {
+      throw new Error("malformed JSON from dblp.org");
+    }
     const hits = d.result?.hits?.hit || [];
-    return hits.map((h) => { const i = h.info || {}; return src(i.url || "https://dblp.org", i.title || "", `${i.venue || ""} ${i.year || ""}`.trim(), i.year ? String(i.year) : ""); });
+    return hits.map(mapDblpHit);
   },
 };
+
+export function mapZenodoRecord(record) {
+  const files = Array.isArray(record?.files) ? record.files : [];
+  const pdf = files.find((file) => /\.pdf$/i.test(file?.key || "") || file?.type === "application/pdf");
+  return src(
+    `https://zenodo.org/records/${record?.id}`,
+    record?.metadata?.title || String(record?.id ?? ""),
+    htmlToText(record?.metadata?.description || "").slice(0, 240),
+    day(record?.metadata?.publication_date),
+    {
+      authors: (record?.metadata?.creators || []).map((creator) => creator?.name),
+      venue: record?.metadata?.journal_title || record?.metadata?.imprint_publisher,
+      doi: record?.metadata?.doi || record?.doi,
+      oaUrl: pdf?.links?.self,
+      pdfUrl: pdf?.links?.self,
+    },
+  );
+}
 
 const zenodo = {
   desc: "Zenodo: research data repositories by keyword",
   async run(q) {
     const d = await getJson(`https://zenodo.org/api/records?q=${encodeURIComponent(q)}&size=3`);
-    return (d.hits?.hits || []).map((h) => src(`https://zenodo.org/records/${h.id}`, h.metadata?.title || String(h.id), htmlToText(h.metadata?.description || "").slice(0, 240), day(h.metadata?.publication_date)));
+    return (d.hits?.hits || []).map(mapZenodoRecord);
   },
 };
+
+export function mapDoajResult(result) {
+  const bib = result?.bibjson || {};
+  const links = Array.isArray(bib.link) ? bib.link : bib.link ? [bib.link] : [];
+  const link = links.find((entry) => entry?.url)?.url;
+  const identifiers = Array.isArray(bib.identifier) ? bib.identifier : [];
+  const doi = identifiers.find((entry) => String(entry?.type).toLowerCase() === "doi")?.id;
+  const url = link || (doi ? `https://doi.org/${doi}` : "https://doaj.org");
+  const pdfUrl = link && /\.pdf(?:$|[?#])/i.test(link) ? link : "";
+  return src(url, bib.title || "", "", bib.year || "", {
+    authors: (Array.isArray(bib.author) ? bib.author : []).map((author) => author?.name),
+    venue: bib.journal?.title,
+    doi,
+    oaUrl: link,
+    pdfUrl,
+    fullTextUrl: link,
+  });
+}
 
 const doaj = {
   desc: "DOAJ: Directory of Open Access Journals articles",
   async run(q) {
     const d = await getJson(`https://doaj.org/api/search/articles/${encodeURIComponent(q)}?pageSize=3`);
-    return (d.results || []).map((r) => { const b = r.bibjson || {}; return src((b.link || [])[0]?.url || "https://doaj.org", b.title || "", `${b.journal?.title || ""} · ${b.year || ""}`.trim(), b.year || ""); });
+    return (d.results || []).map(mapDoajResult);
+  },
+};
+
+export function mapChinaXivPaper(paper) {
+  const self = paper?._links?.self ? new URL(paper._links.self, "https://chinarxiv.org").href : "";
+  const pdfUrl = paper?._links?.pdf ? new URL(paper._links.pdf, "https://chinarxiv.org").href : "";
+  const fullTextUrl = cleanOaUrl(paper?.source_url) || self;
+  return src(fullTextUrl || pdfUrl, paper?.title, paper?.abstract, day(paper?.date), {
+    authors: (Array.isArray(paper?.authors) ? paper.authors : [])
+      .flatMap((author) => String(author).split(","))
+      .map((author) => author.trim())
+      .filter(Boolean),
+    venue: "ChinaXiv",
+    oaUrl: pdfUrl || fullTextUrl,
+    pdfUrl,
+    fullTextUrl,
+  });
+}
+
+const chinaxiv = {
+  desc: "ChinaXiv / ChinaRxiv: Chinese preprints (English translations) by keyword",
+  async run(q) {
+    const d = await getJson(`https://chinarxiv.org/api/v1/papers?q=${encodeURIComponent(q)}&limit=3&source=chinaxiv`);
+    return (d.data || []).map(mapChinaXivPaper);
+  },
+};
+
+function textOf(value) {
+  if (typeof value === "string") return value;
+  return String(value?.$ ?? "");
+}
+
+function asArray(value) {
+  return Array.isArray(value) ? value : value ? [value] : [];
+}
+
+export function mapOpenaireResult(result) {
+  const entity = result?.metadata?.["oaf:entity"]?.["oaf:result"] || {};
+  const instances = asArray(entity.children?.instance);
+  const urls = instances.flatMap((instance) => asArray(instance?.url).map(textOf)).filter(Boolean);
+  const doi = instances
+    .flatMap((instance) => asArray(instance?.alternateidentifier))
+    .find((identifier) => /doi/i.test(String(identifier?.["@classid"] || identifier?.["@schemename"] || "")))?.["$"] || "";
+  const pdfUrl = urls.find((url) => /\.pdf(?:[?#]|$)/i.test(url)) || "";
+  const fullTextUrl = urls.find((url) => url !== pdfUrl) || "";
+  const citations = asArray(entity.measure).find((measure) => measure?.["@id"] === "citationCount")?.["@score"];
+  return src(fullTextUrl || pdfUrl || (doi ? `https://doi.org/${doi}` : "https://explore.openaire.eu"), textOf(entity.title), textOf(entity.description), textOf(entity.dateofacceptance).slice(0, 4), {
+    authors: asArray(entity.creator).map(textOf).filter(Boolean),
+    venue: entity.journal?.["@name"] || instances[0]?.hostedby?.["@name"],
+    doi,
+    citations,
+    oaUrl: pdfUrl || fullTextUrl,
+    pdfUrl,
+    fullTextUrl,
+  });
+}
+
+const openaire = {
+  desc: "OpenAIRE: open-access publications by keyword (multilingual, includes Chinese repositories)",
+  async run(q) {
+    const d = await getJson(`https://api.openaire.eu/search/publications?keywords=${encodeURIComponent(q)}&format=json&size=3`);
+    return asArray(d.response?.results?.result).map(mapOpenaireResult);
+  },
+};
+
+const scholar = {
+  desc: "Scholar: cross-source academic search (OpenAlex / Crossref / arXiv / S2, plus PubMed / Europe PMC for biomedical queries) with dedupe and ranking",
+  async runDetailed(q, options = {}) {
+    return runScholarSearchDetailed(q, {
+      ...options,
+      runSource: (id, query, runOptions) => {
+        const engine = ENGINES[id];
+        if (!engine) throw new Error(`unknown scholar source "${id}"`);
+        return engine.run(query, runOptions);
+      },
+    });
+  },
+  async run(q, options = {}) {
+    return (await scholar.runDetailed(q, options)).sources;
   },
 };
 
@@ -303,7 +685,7 @@ const secEdgar = {
     const ticker = text.split(/\s+/).find((t) => /^[A-Z]{1,5}(\.[A-Z]{1,2})?$/.test(t) && !SEC_NOT_TICKERS.has(t));
     const params = new URLSearchParams({ q: text || q, ...(form ? { forms: form } : {}), ...(ticker ? { entityName: ticker } : {}) });
     const r = await httpsJson("GET", `https://efts.sec.gov/LATEST/search-index?${params}`, { headers: { "User-Agent": "dsh-free-search plugin", Accept: "application/json" }, timeoutMs: 25000 });
-    if (r.status !== 200) throw new Error(`EDGAR HTTP ${r.status}`);
+    if (r.status !== 200) throw new Error(`EDGAR HTTP ${r.status}${retryAfterHint(r.retryAfter)}`);
     const hits = (JSON.parse(r.text).hits?.hits || []).slice(0, 3);
     return hits.map((h) => {
       const s = h._source || {};
@@ -378,10 +760,10 @@ const cninfo = {
       headers: { ...UA, "Content-Type": "application/x-www-form-urlencoded" },
       body: form.toString(), timeoutMs: 25000,
     });
-    if (r.status !== 200) throw new Error(`cninfo HTTP ${r.status}`);
+    if (r.status !== 200) throw new Error(`cninfo HTTP ${r.status}${retryAfterHint(r.retryAfter)}`);
     const items = JSON.parse(r.text).announcements || [];
     return items.slice(0, 5).map((a) => {
-      const date = Number.isFinite(a.announcementTime) ? new Date(a.announcementTime / 1000 + 8 * 3600 * 1000).toISOString().slice(0, 10) : "";
+      const date = Number.isFinite(a.announcementTime) ? new Date(millisOf(a.announcementTime) + 8 * 3600 * 1000).toISOString().slice(0, 10) : "";
       return src(`https://static.cninfo.com.cn/${String(a.adjunctUrl || "").replace(/^\//, "")}`, `${a.secName || ""}(${a.secCode || ""}) ${String(a.announcementTitle || "").replace(/<[^>]+>/g, "")}`, `披露 ${date}${a.adjunctType ? " · " + a.adjunctType : ""}`, date);
     });
   },
@@ -423,7 +805,9 @@ const holidays = {
   desc: "Public holidays by country+year (nager.date; e.g. '中国 2026', 'US 2025')",
   async run(q) {
     const year = (q.match(/\b(20\d{2})\b/) || [])[1] || String(new Date().getFullYear());
-    const cc = (q.toUpperCase().match(/\b[A-Z]{2}\b/) || [])[1] || Object.entries(HOL_CTRY).find(([zh]) => q.includes(zh))?.[1];
+    // 这个正则没有捕获组，match()[0] 才是命中的两位大写词元；写 [1] 会恒为
+    // undefined，于是所有纯英文查询（如 "US 2026"）都掉进「country?」报错。
+    const cc = (q.toUpperCase().match(/\b[A-Z]{2}\b/) || [])[0] || Object.entries(HOL_CTRY).find(([zh]) => q.includes(zh))?.[1];
     if (!cc) throw new Error(`country? e.g. '中国', 'US', ${Object.keys(HOL_CTRY).slice(0, 4).join("/")}`);
     const d = await getJson(`https://date.nager.at/api/v3/publicholidays/${year}/${cc}`);
     return d.slice(0, 3).map((h) => src(`https://date.nager.at`, `${h.localName || h.name} (${h.name})`, `${h.date}${h.types?.length ? " · " + h.types.join("/") : ""} · ${cc} ${year}`, h.date));
@@ -494,7 +878,7 @@ const googlenews = {
   desc: "Google News RSS by keyword (Chinese edition; e.g. 'DeepSeek 发布会')",
   async run(q) {
     const r = await httpsJson("GET", `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans`, { headers: UA, timeoutMs: 25000 });
-    if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+    if (r.status !== 200) throw new Error(`HTTP ${r.status}${retryAfterHint(r.retryAfter)}`);
     const items = [...r.text.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 3).map(([m]) => {
       const pick = (t) => { const x = m.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`)); return x ? htmlToText(x[1].replace(/<!\[CDATA\[|\]\]>/g, "")) : ""; };
       const pub = pick("pubDate");
@@ -622,7 +1006,7 @@ const uklegislation = {
   desc: "UK legislation.gov.uk: UK Acts and statutory instruments by title keyword (keyless Atom feed)",
   async run(q) {
     const r = await httpsJson("GET", `https://www.legislation.gov.uk/all/data.feed?title=${encodeURIComponent(q)}`, { headers: { ...UA, Accept: "application/atom+xml, application/xml, text/xml, */*" }, timeoutMs: 25000 });
-    if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+    if (r.status !== 200) throw new Error(`HTTP ${r.status}${retryAfterHint(r.retryAfter)}`);
     return [...r.text.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].slice(0, 3).map(([e]) => {
       const pick = (t) => { const x = e.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)); return x ? htmlToText(x[1]) : ""; };
       const links = [...e.matchAll(/<link\b[^>]*href="([^"]+)"/g)].map((m) => m[1]);
@@ -633,13 +1017,39 @@ const uklegislation = {
   },
 };
 
+// Open Library Search API: https://openlibrary.org/dev/docs/api/search
+const openlibrary = {
+  desc: "Open Library: books by title, author, or keywords (search only)",
+  async run(q) {
+    if (typeof q !== "string" || !q.trim()) throw new Error("openlibrary: non-empty query required");
+    const params = new URLSearchParams({ q: q.trim(), limit: "3", fields: "key,title,author_name,first_publish_year,edition_count" });
+    const d = await getJson(`https://openlibrary.org/search.json?${params}`);
+    if (d?.error != null) throw new Error("openlibrary: API error");
+    if (!Array.isArray(d?.docs)) throw new Error("openlibrary: malformed response");
+    const text = (v) => typeof v === "string" ? htmlToText(v).replace(/\s+/g, " ").trim() : "";
+    return d.docs.slice(0, 3).map((w) => {
+      if (typeof w?.key !== "string" || !/^(?:\/works\/)?OL\d+W$/.test(w.key) || !text(w.title)) {
+        throw new Error("openlibrary: malformed work");
+      }
+      const key = w.key.startsWith("/") ? w.key : `/works/${w.key}`;
+      const authors = Array.isArray(w.author_name) ? w.author_name.map(text).filter(Boolean).join(", ") : "";
+      const editions = Number.isInteger(w.edition_count) && w.edition_count >= 0 ? `${w.edition_count} editions` : "";
+      return src(`https://openlibrary.org${key}`, text(w.title), [authors, editions].filter(Boolean).join(" · "),
+        Number.isInteger(w.first_publish_year) ? String(w.first_publish_year) : "");
+    });
+  },
+};
+
 // ---------------- 工具注册 ----------------
 
 export const ENGINES = {
+  ...PACKAGE_ENGINES,
   // 通用/包/版本
   pypi, crates, github_releases: githubReleases, endoflife, registries, huggingface,
+  // 图书
+  openlibrary,
   // 学术
-  crossref, openalex, s2, arxiv, pubmed, europepmc, dblp, zenodo, doaj,
+  crossref, openalex, s2, arxiv, pubmed, europepmc, dblp, zenodo, doaj, chinaxiv, openaire, scholar,
   // 安全
   nvd, osv, cisakev,
   // 金融

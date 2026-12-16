@@ -53,6 +53,58 @@ export function readProxyEnv(env = process.env) {
 }
 
 /**
+ * 设置页里显式配置的抓取代理。
+ *
+ * 空串＝没配，继续看环境变量。抓取层走的是 node:http(s) 的 CONNECT 隧道，
+ * 没有 SOCKS 客户端，所以只收 http/https。配成 socks5 时不悄悄直连，而是把
+ * 原因记下来，由 fetchProxyProblem() 带进报错 —— 静默降级正是 #197 的坑。
+ */
+let configuredFetchProxy = "";
+let configuredFetchProxyError = "";
+
+/** 报错和日志里都不该出现代理的用户名密码。 */
+function redactProxy(value) {
+  return String(value ?? "").replace(/\/\/[^/@]*@/, "//***@");
+}
+
+export function setConfiguredFetchProxy(value) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  configuredFetchProxy = "";
+  configuredFetchProxyError = "";
+  if (raw === "") return;
+  let parsed;
+  try {
+    parsed = new URL(raw.includes("://") ? raw : "http://" + raw);
+  } catch {
+    configuredFetchProxyError = "the configured fetch proxy is not a valid URL";
+    return;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    const name = parsed.protocol.replace(/:$/, "");
+    configuredFetchProxyError =
+      `the fetch layer only implements http/https proxy tunnels, not ${name}; it fell back to a direct connection`;
+    return;
+  }
+  configuredFetchProxy = parsed.toString().replace(/\/$/, "");
+}
+
+export function getConfiguredFetchProxy() {
+  return configuredFetchProxy;
+}
+
+/** 显式配置有问题时的原因（空串＝没问题）。 */
+export function fetchProxyProblem() {
+  return configuredFetchProxyError;
+}
+
+/** 抓取层实际使用的代理：显式配置优先，其次环境变量。 */
+export function readFetchProxy(env = process.env) {
+  const settings = readProxyEnv(env);
+  if (configuredFetchProxy === "") return settings;
+  return { ...settings, http: configuredFetchProxy, https: configuredFetchProxy };
+}
+
+/**
  * `no_proxy` matcher: comma separated rules, optional leading dot, optional
  * port, `*` for everything. A rule matches the host itself and any subdomain.
  */
@@ -86,7 +138,7 @@ function isLoopback(hostname) {
  * Pick the proxy URL that applies to one target, or "" when the request must go
  * direct (loopback always bypasses; SOCKS URLs are not supported here).
  */
-export function proxyForTarget(rawUrl, settings = readProxyEnv()) {
+export function proxyForTarget(rawUrl, settings = readFetchProxy()) {
   const target = new URL(String(rawUrl));
   const hostname = bareHost(target.hostname);
   const port = target.port || (target.protocol === "https:" ? "443" : "80");
@@ -225,7 +277,7 @@ export class HttpTunnelAgent extends http.Agent {
  * Build the agent a layer should use for one request, or `null` to go direct.
  * `cache` keys agents by proxy URL (and scheme) so repeated fetches reuse the same instance.
  */
-export function agentForUrl(rawUrl, { settings = readProxyEnv(), cache = new Map() } = {}) {
+export function agentForUrl(rawUrl, { settings = readFetchProxy(), cache = new Map() } = {}) {
   const proxyUrl = proxyForTarget(rawUrl, settings);
   if (!proxyUrl) return null;
   const secure = new URL(String(rawUrl)).protocol !== "http:";
@@ -245,4 +297,27 @@ export function describeProxyEnv(env = process.env) {
   if (settings.http && settings.http !== settings.https) parts.push("http=" + settings.http);
   if (settings.noProxy) parts.push("no_proxy=" + settings.noProxy);
   return parts.length ? parts.join(" ") : "direct";
+}
+
+/**
+ * 这个目标实际会走哪个代理，给报错和日志用。
+ *
+ * #197：抓取失败时只写「browser: no output (timeout or launch failure)」，
+ * 用户会以为是浏览器没装。把本次真正用的代理写出来，一眼能看出是不是没配。
+ */
+export function describeFetchProxy(rawUrl, env = process.env) {
+  let target = "";
+  let host = "";
+  try {
+    host = bareHost(new URL(String(rawUrl)).hostname);
+    target = proxyForTarget(rawUrl, readFetchProxy(env));
+  } catch {
+    return "none (unparsable target)";
+  }
+  if (target) return redactProxy(target.replace(/\/$/, ""));
+  if (configuredFetchProxyError) return "none (" + configuredFetchProxyError + ")";
+  if (isLoopback(host)) return "none (loopback)";
+  const settings = readFetchProxy(env);
+  if (matchesNoProxy(host, settings.noProxy)) return "none (no_proxy)";
+  return "none";
 }

@@ -143,6 +143,13 @@ function makeResolve(patchedSrc) {
         definitions: new Map(roster.map((preset) => [preset.id, preset])),
         diagnostic: async (record) => record.broken,
         defaultId: 'standard',
+        // 0.3.0-rc.2：上游 resolve() 改成经 this.requested(id) 取「显式 id 或默认 preset」，
+        // 夹具补上同语义实现（否则 this.requested is not a function）。
+        requested(next) {
+          const wanted = next ?? self.defaultId;
+          if (wanted === void 0) throw new Error('no default preset');
+          return wanted;
+        },
       };
       self.resolve = (next) => fn.call(self, next);
       return fn.call(self, id);

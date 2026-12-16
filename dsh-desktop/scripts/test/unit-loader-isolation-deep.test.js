@@ -67,7 +67,7 @@ const FAIL_LOUD_RELEASE_BLOCK_OLD = [
   '\t\t\t\tawait Promise.race([(async () => release())(), new Promise((resolve) => {',
   '\t\t\t\t\ttimer = setTimeout(resolve, FAIL_LOUD_RELEASE_TIMEOUT_MS);',
   '\t\t\t\t})]);',
-  '\t\t\t} catch {}',
+  '\t\t\t} catch (_releaseFailed) {}',
   '\t\t\tclearTimeout(timer);',
   '\t\t\tproc.exit(1);',
   '\t\t})();',
@@ -422,17 +422,22 @@ test('vendored cordis-plugin-loader: rc.2 锚点整份失配 = 退役，非静�
   assert.equal(transformLoaderTreeIsolation(src, loaderFile).status, 'anchor-missing');
   // 上游原生隔离的正证（回归旧形态时这里翻红 → 重新上补丁）。
   assert.ok(src.includes('Promise.allSettled'), 'EntryTree.await 走 allSettled');
-  // 4 处 = 上一代 3 处 ＋ `already exists in the target tree`（1.1.0 新增的树结构校验，
-  // 不在加载路径上）。形状检查保证「只剩条目查找/结构错误」，旧的整体抛形态会立刻翻红。
+  // 0.3.0-rc.2 的 cordis-plugin-loader 1.2.1：全文件 13 处 throw，全部是条目查找 /
+  // 校验 / 结构性错误与错误透传（_reject 校验、EntryValidationError、resolve、
+  // cannot resolve entry、is not a group、already exists in the target tree、
+  // `throw error` / `throw result` 透传）；没有「聚合失败整份抛」形态。
+  // 形状检查保证「只剩条目查找/结构/校验错误」，旧的整体抛形态会立刻翻红。
   const throwLines = src.split('\n').filter((line) => /\bthrow\b/.test(line));
-  assert.equal(throwLines.length, 4, 'throw 只剩条目查找/结构校验 4 处');
+  assert.equal(throwLines.length, 13, 'throw 只剩条目查找/结构/校验与错误透传 13 处');
   for (const line of throwLines) {
     assert.match(
       line,
-      /cannot resolve entry|is not a group|already exists in the target tree/,
+      /cannot resolve entry|is not a group|already exists in the target tree|_reject\(options, issues\)|EntryValidationError|throw error|throw result/,
       '不得出现「整份加载失败」型 throw：' + line.trim(),
     );
   }
+  assert.ok(!/AggregateError|loader entries failed|loader fibers failed|failed to apply/.test(src),
+    '不得出现「聚合失败再 throw」型隔离退化形态');
 });
 
 test('vendored dsh-app-boot: 激活审计与 installFailLoud 均已变换 → marker + 注入体', () => {

@@ -27,7 +27,7 @@ test('transformLegacySlotKey: exact anchor match applies patch', () => {
   const result = transformLegacySlotKey(src, 'test.js');
   assert.equal(result.status, 'changed');
   assert.ok(result.src.includes(SLOT_KEY_COMPAT_MARKER));
-  assert.ok(result.src.includes('key: options.id'));
+  assert.ok(result.src.includes('key:options.id'));
 });
 
 test('transformLegacySlotKey: already applied returns already', () => {
@@ -90,7 +90,8 @@ test('transformSlotUnkeyedCompat: anchor-missing when neither exact nor regex ma
 // ---------------------------------------------------------------------------
 
 test('transformSlotErrorIsolation: 原始单行 throw → v2 块（派生 key，不 throw）', () => {
-  const src = 'function register(slot, options) {\n\tif (options.key === void 0) throw new Error("keyed slot \\"settings.plugin.item\\" requires options.key");\n}';
+  // 0.3.0-rc.2 的 client.js 是压缩形：`if(options.key===void 0)throw new Error(`keyed slot "${options.name}" requires options.key`);`
+  const src = 'function register(slot, options) {\n\tif(options.key===void 0)throw new Error(`keyed slot "${options.name}" requires options.key`);\n}';
   const result = transformSlotErrorIsolation(src, 'test.js');
   assert.equal(result.status, 'changed');
   assert.equal(result.note, 'v2');
@@ -145,7 +146,7 @@ test('transformSlotErrorIsolation: anchor-missing when no throw found', () => {
 });
 
 test('transformSlotErrorIsolation: derived key uses registrant or id', () => {
-  const src = '\tif (options.key === void 0) throw new Error("keyed slot \\"settings.plugin.item\\" requires options.key");';
+  const src = '\tif(options.key===void 0)throw new Error(`keyed slot "${options.name}" requires options.key`);';
   const result = transformSlotErrorIsolation(src, 'test.js');
   assert.equal(result.status, 'changed');
   // The injected code should derive key from options.id or options.registrant

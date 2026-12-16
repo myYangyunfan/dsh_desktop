@@ -295,8 +295,10 @@ const { writeFileAtomic } = require('./scripts/lib/patch-io');
 //   ② `dsh.profile.bundles` 被写成非数组（for…of 在 try 头，同样击穿启动）。
 const APP_BOOT_PROFILE_MANIFEST_ANCHOR = '\tnormalizeShippedProfile(name, dir, readProfileManifest(binName, dir));';
 // 0.2.1-rc.1 起上游在 bundles 读取前插了一道 dropRetiredBundles（把已退役 bundle 名从
-// profile manifest 里摘掉并**回写文件**）。安全读取必须把它包住，否则退役清理会随补丁失活。
-const APP_BOOT_BUNDLES_ANCHOR = '\tconst bundles = dropRetiredBundles(dir, readProfileManifest(binName, dir)).dsh?.profile?.bundles ?? [];';
+// profile manifest 里摘掉并**回写文件**）。0.3.0-rc.1 又在中间包了一层
+// `migrateCuaBundle(dir, manifest, webDirectory)`（dsh-cua-bundle 退役：把 cua.patch.yml 的行
+// 并进 profile 的 cordis.patch.yml）——安全读取两层都要包住，否则退役清理/迁移随补丁失活。
+const APP_BOOT_BUNDLES_ANCHOR = '\tconst bundles = dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir))).dsh?.profile?.bundles ?? [];';
 
 // 注入位置：composeEntries 函数声明前（模块作用域内所有被用符号均可见）。
 const APP_BOOT_INSERT_ANCHOR = 'function composeEntries(layers, warn = () => {}) {';
@@ -333,8 +335,8 @@ const APP_BOOT_GUARD_CODE = [
   '\t\treturn readProfileManifest(binName, dir);',
   '\t}',
   '}',
-  'function loadProfileBundlesSafe(binName, name, dir) {',
-  '\tconst bundles = dropRetiredBundles(dir, loadProfileManifestSafe(binName, name, dir)).dsh?.profile?.bundles ?? [];',
+  'function loadProfileBundlesSafe(binName, name, dir, webDirectory) {',
+  '\tconst bundles = dropRetiredBundles(dir, migrateCuaBundle(dir, loadProfileManifestSafe(binName, name, dir), webDirectory)).dsh?.profile?.bundles ?? [];',
   '\tif (Array.isArray(bundles)) return bundles;',
   '\tprocess.stderr.write(`' + '${binName}: profile ${JSON.stringify(name)}: dsh.profile.bundles must be an array (got ${typeof bundles}); booting without bundle layers — fix the profile manifest or run \'dsh plugin --profile ${name} install\'\\n`' + ');',
   '\treturn [];',
@@ -357,7 +359,7 @@ function applyAppBootBundleGuard(src) {
   ) return { changed: false, src };
   let out = src
     .replace(APP_BOOT_PROFILE_MANIFEST_ANCHOR, '\tnormalizeShippedProfile(name, dir, loadProfileManifestSafe(binName, name, dir));')
-    .replace(APP_BOOT_BUNDLES_ANCHOR, '\tconst bundles = loadProfileBundlesSafe(binName, basename(dir), dir);');
+    .replace(APP_BOOT_BUNDLES_ANCHOR, '\tconst bundles = loadProfileBundlesSafe(binName, basename(dir), dir, () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir));');
   out = out.replace(APP_BOOT_INSERT_ANCHOR, APP_BOOT_GUARD_CODE + '\n\n' + APP_BOOT_INSERT_ANCHOR);
   return { changed: true, src: out };
 }

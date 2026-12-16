@@ -4,7 +4,7 @@ import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client
 // 的 Context 合并(slots 由 ui-renderer 声明,configForms 由 ui-settings 声明)。
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
+import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import { createOptimizeButton } from './OptimizeButton.js'
 import { createResultDock } from './ResultDock.js'
 import { createSettingsCard } from './SettingsCard.js'
@@ -20,9 +20,9 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export const name = 'dsh-prompt-optimizer-client'
-// 主注入只放本插件离不开的服务。locale / modelDirectories / sessions /
-// configForms 都是可选消费,走下方各自的独立 inject——并进主 inject 会让
-// 宿主缺任一服务时整个客户端永远等不到就绪。
+// 主注入只依赖 0.1.x/0.2.0 都存在的服务。settingsScope 在 0.2.0 被移除、
+// configForms 在 0.1.x 不存在:两个设置后端都走下方**可选**注入,不能并进
+// 主 inject,否则任一代宿主上都会有一半插件永远等不到就绪。
 export const inject = ['slots', 'connection', 'remote']
 
 /** 本插件交互元素的公共类名(U11:focus-visible 焦点环走这一份注入的样式)。 */
@@ -30,6 +30,8 @@ export const BUTTON_CLASS = 'dsh-po-btn'
 
 /** 设置命名空间 = 组合行 entry id(与 cordis.patch.yml 的 insert id 一致)。 */
 const SETTINGS_ENTRY_ID = 'prompt-optimizer'
+// plugins.bundle.config 的 key 是安装包名，与 loader id 同源。
+declare const __PLUGIN_PACKAGE_NAME__: string
 
 /**
  * U11:键盘可达性。inline style 表达不了 :focus-visible 伪类,注入一段全局样式
@@ -78,12 +80,18 @@ export function apply(ctx: ClientContext): void {
     sessions = (sctx as unknown as { sessions?: unknown }).sessions
   })
 
-  // 设置面:内核 0.2.x 只有 configForms(命名空间 = entry id)。服务缺席时
-  // 快照保持 loading,controller 的判定函数按缺省口径工作。
+  // 设置面:0.2.0 走 configForms(命名空间 = entry id),0.1.x 走 settingsScope。
+  // 谁先到谁生效;都没到时快照为 loading,controller 的判定函数按缺省口径工作。
   const settings = createSettingsFace()
   ctx.inject(['configForms'], (cctx) => {
     const forms = (cctx as unknown as { configForms?: Parameters<typeof settings.attachForms>[0] }).configForms
     if (forms) settings.attachForms(forms, SETTINGS_ENTRY_ID)
+  })
+  ctx.inject(['settingsScope'], (sctx) => {
+    const binder = (sctx as unknown as {
+      settingsScope?: { bind(opts: { namespace: string }): unknown }
+    }).settingsScope
+    if (binder) settings.attachLegacy(binder.bind({ namespace: SETTINGS_ENTRY_ID }) as Parameters<typeof settings.attachLegacy>[0])
   })
 
   const scope = { getSnapshot: () => settings.face.getSnapshot() }
@@ -130,26 +138,25 @@ export function apply(ctx: ClientContext): void {
     )
   })
 
-  // 设置入口:settings.plugins.tab(插件设置页的标签页,id + order + label;
-  // 仅一个第三方标签时官方组件直接整页展示)。旧宿主(0.1.x)的
-  // settings.plugin.item 槽位已随内核 0.2.0 退役,不再注册。
-  // inject 回调只在宿主声明了该槽位时触发,缺席时不注册、也不抛错。
-  const slotsAny = ctx.slots as unknown as { inject(name: string, register: () => unknown): void }
-  const registerSettingsTab = (slotCtx: ClientContext): (() => void) => {
-    const slots = slotCtx.slots as unknown as {
-      register(options: Record<string, unknown>, component: unknown): () => void
-    }
-    const card = createSettingsCard(slotCtx, settings.face)
-    return slots.register(
-      {
-        name: 'settings.plugins.tab',
-        id: SETTINGS_ENTRY_ID,
-        order: 30,
-        label: () => translate('panel.title'),
-        inject: () => ({}),
-      },
-      card,
-    )
+  // 0.3 移除了内置插件标签页。0.2.2 同时提供插件详情和旧标签页，
+  // 两个入口共享同一份 configForms 状态。未声明槽位直接 register 会抛错。
+  const card = createSettingsCard(ctx, settings.face)
+  ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(
+    { name: 'plugins.bundle.config', key: __PLUGIN_PACKAGE_NAME__ },
+    card,
+  ))
+
+  // 旧槽位已从 0.3 的 SlotMap 移除，只在宿主声明对应槽位时注册。
+  const legacy = ctx.slots as unknown as {
+    inject(name: string, register: () => unknown): void
+    register(options: Record<string, unknown>, component: typeof card): () => void
   }
-  slotsAny.inject('settings.plugins.tab', () => registerSettingsTab(ctx))
+  legacy.inject('settings.plugins.tab', () => legacy.register({
+    name: 'settings.plugins.tab',
+    id: SETTINGS_ENTRY_ID,
+    order: 30,
+    label: () => translate('panel.title'),
+    inject: () => ({}),
+  }, card))
+  legacy.inject('settings.plugin.item', () => legacy.register({ name: 'settings.plugin.item', key: SETTINGS_ENTRY_ID }, card))
 }

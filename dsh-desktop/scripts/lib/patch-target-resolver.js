@@ -61,7 +61,8 @@ const PERSISTENCE_PKG_REL = path.join('dsh-session-persistence-jsonl', 'lib', 'i
 const SESSION_PERSISTENCE_CORE_PKG_REL = path.join('dsh-session-persistence', 'lib', 'index.js');
 // released-v0 校验器与 v0→v1 迁移所在包（第三个不同包，勿与前两者混用）。
 const SESSION_FORMAT_V0_TO_V1_PKG_REL = path.join('dsh-session-format-v0-to-v1', 'lib', 'index.js');
-const SLOT_KEY_COMPAT_PKG_REL = path.join('dsh-client-ui-slots', 'lib', 'index.js');
+// 0.3.0-rc.2：ui-slots 的 register 实现从 lib/index.js 迁到 ./client 入口（lib/index.js 只剩空的 host `apply`）。
+const SLOT_KEY_COMPAT_PKG_REL = path.join('dsh-client-ui-slots', 'lib', 'client.js');
 const SLOT_UNKEYED_COMPAT_PKG_REL = path.join('dsh-cordis-client-runner', 'lib', 'client.js');
 const SLOT_COMPAT_PKG_RELS = [SLOT_KEY_COMPAT_PKG_REL, SLOT_UNKEYED_COMPAT_PKG_REL];
 const PW_REL = path.join('dsh-tool-pwsh', 'lib', 'index.js');
@@ -71,7 +72,8 @@ const BASH_REL = path.join('dsh-tool-bash', 'lib', 'index.js');
 // 模型省略时同样抛 missing required property → 与 shell-description-compat 共靶。
 const DSHTOOLS_REL = path.join('dsh-tools', 'lib', 'index.js');
 // 0.2.2-rc.1 起 run_code / contentHasImage 的实现在独立包里（dsh-tools 单文件 bundle 已拆）
-const PTC_REL = path.join('dsh-tool-executor-ptc', 'lib', 'index.js');
+// 0.3.0-rc.2：PTC 执行器包从 dsh-tool-executor-ptc 迁到 dsh-tool-registry-ptc（旧包已不在家族清单）。
+const PTC_REL = path.join('dsh-tool-registry-ptc', 'lib', 'index.js');
 // 持久 shell（pwsh / bash persistent）与其 PTY 后端的停止修复补丁目标。
 const PWSH_PERSIST_REL = path.join('dsh-tool-pwsh-persistent', 'lib', 'index.js');
 const BASH_PERSIST_REL = path.join('dsh-tool-bash-persistent', 'lib', 'index.js');

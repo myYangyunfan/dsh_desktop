@@ -6,18 +6,18 @@
 //
 // 查询语法三形态（照抄 Claude Code v2.1.72 工具描述原文，见设计文档 §3）：
 //   - "select:Read,Edit,Grep"  按完整工具名精确取（含不存在的名字，原样回报）
-//   - "+slack send"            要求 "slack" 出现在工具名中，其余词参与排序
+//   - "+server terms"          ownerOf 存在时按真实服务器归属过滤；缺失时保留旧名字约束
 //   - "notebook jupyter"       纯关键词，BM25 排序取 top-N
 //
 // 评分：紧凑 BM25（k1=1.2, b=0.75）over 名字+描述+参数文本，另加精确名字奖励——
 // 模型用 select: 拿全量、用关键词拿候选，两类查询都必须在名字命中时明显占优。
 
 const CJK = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/
-const LATIN_WORD = /[a-z0-9]+/g
+const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u
 
-/** 拉丁词按非字母数字切分；CJK 走字符二元分词（无词分词器的语言的标准近似）。 */
+/** 同源分词：保留标识符原词并拆驼峰/缩写；Unicode 词与 CJK 二元组无需语言词典。 */
 export function tokenize(text) {
-  const source = String(text ?? '').toLowerCase()
+  const source = String(text ?? '')
   const tokens = []
   let cjkRun = ''
   let latinBuffer = ''
@@ -29,7 +29,15 @@ export function tokenize(text) {
     cjkRun = ''
   }
   const flushLatin = () => {
-    if (latinBuffer !== '') { tokens.push(latinBuffer); latinBuffer = '' }
+    if (latinBuffer === '') return
+    const original = latinBuffer.toLowerCase()
+    tokens.push(original)
+    const parts = latinBuffer
+      .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
+      .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
+      .toLowerCase().split(' ')
+    if (parts.length > 1) tokens.push(...parts)
+    latinBuffer = ''
   }
   for (const char of source) {
     if (CJK.test(char)) {
@@ -38,7 +46,7 @@ export function tokenize(text) {
       continue
     }
     flushCjk()
-    if (/[a-z0-9]/.test(char)) latinBuffer += char
+    if (WORD_CHAR.test(char)) latinBuffer += char
     else flushLatin()
   }
   flushCjk()
@@ -81,10 +89,72 @@ export function applyStem(tokens, enabled) {
   return enabled ? tokens.map(stemToken) : tokens
 }
 
+const SCHEMA_TEXT_FIELDS = new Set(['title', 'description', 'enum', 'const', 'default', 'examples'])
+const SCHEMA_PROPERTY_MAPS = new Set(['properties', 'patternProperties'])
+const SCHEMA_NAMED_MAPS = new Set([...SCHEMA_PROPERTY_MAPS, '$defs', 'definitions', 'dependentSchemas', 'dependencies'])
+
+/** 只索引 schema 的语义文本；容器/类型/$ref 等结构仍原样保存在 parameters 中。 */
+function schemaText(parameters) {
+  const texts = []
+  const seen = new WeakSet()
+  const pending = [{ value: parameters, literal: false }]
+  while (pending.length > 0) {
+    const { value, literal } = pending.pop()
+    if (value === null || value === undefined) continue
+    if (typeof value !== 'object') {
+      if (literal) texts.push(String(value))
+      continue
+    }
+    if (seen.has(value)) continue
+    seen.add(value)
+    if (Array.isArray(value)) {
+      for (const item of value) pending.push({ value: item, literal })
+      continue
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (literal) texts.push(key)
+      if (!literal && SCHEMA_NAMED_MAPS.has(key) && child && typeof child === 'object') {
+        if (SCHEMA_PROPERTY_MAPS.has(key)) texts.push(...Object.keys(child))
+        // Named maps are not schemas: a property/definition called "enum" or "title"
+        // must not turn the child's structural fields into literal searchable data.
+        for (const property of Object.values(child)) pending.push({ value: property, literal: false })
+        continue
+      }
+      pending.push({ value: child, literal: literal || SCHEMA_TEXT_FIELDS.has(key) })
+    }
+  }
+  return texts.join(' ')
+}
+
+// A built catalog is a snapshot: schema changes create a new catalog, as the runtime does.
+// WeakMap keeps prepared statistics scoped to that snapshot and releases them with it.
+const CATALOG_STATISTICS = new WeakMap()
+
+function catalogStatistics(catalog) {
+  const cached = CATALOG_STATISTICS.get(catalog)
+  if (cached !== undefined) return cached
+  const documents = [...catalog.values()]
+  const documentFrequency = new Map()
+  const prepared = new Map()
+  let totalLength = 0
+  for (const doc of documents) {
+    const frequency = new Map()
+    const tokens = doc.documentTokens
+    for (const token of tokens) frequency.set(token, (frequency.get(token) ?? 0) + 1)
+    for (const token of frequency.keys()) documentFrequency.set(token, (documentFrequency.get(token) ?? 0) + 1)
+    prepared.set(doc, { frequency, length: tokens.length, variants: toolNameVariants(doc.name) })
+    totalLength += tokens.length
+  }
+  const statistics = { documents, documentFrequency, prepared, averageLength: documents.length === 0 ? 0 : totalLength / documents.length }
+  CATALOG_STATISTICS.set(catalog, statistics)
+  return statistics
+}
+
 /**
  * 构建可检索目录。入参是工具 schema 列表（{ name, description, parameters }），
  * 出参是名字到条目的 Map；重复名后者覆盖（与注册表语义一致）。
  * `stem` 为 true 时名字与文档 token 都过单复数归一。
+ * 返回目录及条目按快照使用；schema/目录变更应重建，避免预计算统计量失效。
  */
 export function buildCatalog(schemas, stem = false) {
   const catalog = new Map()
@@ -92,8 +162,8 @@ export function buildCatalog(schemas, stem = false) {
     if (!schema || typeof schema.name !== 'string' || schema.name === '') continue
     const description = typeof schema.description === 'string' ? schema.description : ''
     const parameters = schema.parameters ?? null
-    // 参数文本参与索引：模型常用参数名里的词查询（如 "screenshot"、"timeout"）。
-    const parameterText = parameters === null ? '' : JSON.stringify(parameters)
+    // 参数名、注释和值参与索引，JSON Schema 的结构关键字不参与。
+    const parameterText = schemaText(parameters)
     const document = [schema.name, description, parameterText].join(' ')
     catalog.set(schema.name, {
       name: schema.name,
@@ -103,6 +173,7 @@ export function buildCatalog(schemas, stem = false) {
       documentTokens: applyStem(tokenize(document), stem),
     })
   }
+  catalogStatistics(catalog)
   return catalog
 }
 
@@ -131,7 +202,7 @@ export function parseQuery(query) {
     const requiredTokens = head === null ? [] : [...new Set(tokenize(head[1]))]
     const rest = head === null ? trimmed : trimmed.slice(head[0].length)
     // 约束段的词干化在 searchCatalog 里做（那里才知道 stem 开关），这里只负责切词。
-    return { kind: 'filter', requiredTokens, terms: tokenize(rest), raw: trimmed }
+    return { kind: 'filter', requiredServer: head?.[1] ?? '', requiredTokens, terms: tokenize(rest), raw: trimmed }
   }
   return { kind: 'keywords', terms, raw: trimmed }
 }
@@ -140,6 +211,44 @@ const BM25_K1 = 1.2
 const BM25_B = 0.75
 /** 查询词精确命中工具名（或裸名）时的加分：让"按名搜"稳定压过"描述里提到"。 */
 const NAME_BONUS = 12
+
+/**
+ * 查询侧的英文**语法功能词**：冠词、介词、代词、be 动词、并列连词，加上泛指词
+ * `tool` / `tools` 与礼貌词 `please`。
+ *
+ * 为什么需要它（真实缺陷，不是理论洁癖）：BM25 的 IDF 是
+ * `log(1 + (N − df + 0.5)/(df + 0.5))`，任何出现过至少一次的词都**恒大于 0**。
+ * 于是 `"send a telegram message"` 在没有任何 Telegram 工具时，仅凭 `a` 也会给所有
+ * 含字母 a 的工具打出正分、塞满 `maxResults` 并全部写进发现集——模型看到
+ * "这些 schema 都齐了"而实际一个都不相关，零命中回执（那条最有价值的纠偏）根本不会触发。
+ *
+ * 边界（三条都必须在）：
+ *   ① **只用于关键词排序**（以及 `findNearToolNames` 的名字比对）。`select:` 是名字精确取、
+ *      `+server` 是归属约束、`rawLower` 是整条查询即名字的确定性置顶——三者都不经过它；
+ *   ② 表里**只有语法词**，没有一个工具动作动词（get / set / list / read / run / find /
+ *      search / create / delete / update / send / open / close…一个都不在）；
+ *   ③ 名字是标识符不是语法：真叫 `in` / `the` / `do` 的工具仍可被 `select:` 与整名查询命中
+ *      （见 searchCatalog 里 exactDoc 先于本表现算的那一步）。
+ *
+ * 词表与 magpie 的 `hubStop`（internal/gateway/hub_ondemand.go:317）同源，另加 `i` 的小写形式
+ * 与 `from` / `into`——同样是纯语法词，不引入任何语义判断。
+ */
+const STOP_WORDS = new Set([
+  'a', 'an', 'the', 'of', 'to', 'for', 'in', 'on', 'at', 'by', 'with', 'and', 'or',
+  'from', 'into', 'is', 'are', 'be', 'it', 'its', 'this', 'that', 'my', 'me', 'i',
+  'you', 'your', 'some', 'please', 'tool', 'tools', 'can', 'do', 'how', 'what',
+])
+
+/**
+ * 关键词的排序词：去掉语法功能词。**不用于** `+server` 的归属约束词（那是硬约束，
+ * 一个词去掉就可能把整条查询变成"该服务器的全部工具"）与文档索引（描述里的 the/a 照常
+ * 计入文档词频，只是查询侧不再拿它们当检索意图）。
+ * @param {string[]} terms
+ * @returns {string[]}
+ */
+export function contentTerms(terms) {
+  return (Array.isArray(terms) ? terms : []).filter((token) => !STOP_WORDS.has(token))
+}
 
 /** Code-unit 名字比较——与区域无关，同一输入在任何机器上给出同一顺序。 */
 function compareNames(a, b) {
@@ -217,90 +326,98 @@ function resolveJoinedName(catalog, requested) {
 }
 
 /**
- * 在目录上执行一次检索。select 形态按请求顺序原样回报（缺失的也回报，标注 found:false）；
+ * 在目录上执行一次检索。select 形态按首次命中的请求顺序返回规范名（缺失的也回报，标注 found:false）；
  * 其余形态返回按分数降序的至多 maxResults 条。
  *
  * `stem` 必须与 buildCatalog 时用同一个值：查询侧与文档侧只归一半会比不归更糟
  * （"symbols"归成 "symbol" 而查询还是 "symbols"，照样对不上）。
+ * options.ownerOf?: Map<string, string> 是工具公开名 → 真实服务器 ID；有 map 时仅精确归属
+ * 命中可返回，空 map/缺失归属也不退回名字约束。省略 map 才保留旧名字 token 约束。
  */
-export function searchCatalog(catalog, query, maxResults = 5, stem = false) {
+export function searchCatalog(catalog, query, maxResults = 5, stem = false, options = {}) {
+  const { ownerOf } = options
+  if (ownerOf !== undefined && !(ownerOf instanceof Map)) throw new TypeError('ownerOf must be a Map of tool names to server IDs')
   const limit = Math.max(1, Math.floor(maxResults) || 1)
   const parsed = parseQuery(query)
-  if (parsed.kind === 'empty' || catalog.size === 0) return []
+  if (parsed.kind === 'empty') return []
 
   if (parsed.kind === 'select') {
     const matches = []
-    const seen = new Set()
+    const seenRequests = new Set()
+    const seenNames = new Set()
     for (const requested of parsed.names) {
-      if (seen.has(requested)) continue
-      seen.add(requested)
-      const entry = catalog.get(requested)
-      if (entry !== undefined) {
-        matches.push(selectMatch(entry))
-        continue
-      }
-      // 裸名：目录段显示的是剥掉 `mcp__<server>__` 之后的那一段，模型会照着它写 select:。
-      // 不吃裸名的话，目录改格式就把这条主路径废掉了。
-      const resolved = resolveBareName(catalog, requested)
-      // 裸名对不上时再试"自己拼出来的名字"：能拼回目录里存在的全名就认，拼不回去才算不存在。
-      const hits = resolved.length > 0 ? resolved : resolveJoinedName(catalog, requested)
+      if (seenRequests.has(requested)) continue
+      seenRequests.add(requested)
+      const exact = catalog.get(requested)
+      // 先按全名，再按目录中的裸名，最后支持能还原成真实目录项的点号/空格连接写法。
+      const direct = exact === undefined ? resolveBareName(catalog, requested) : [exact]
+      const hits = direct.length > 0 ? direct : resolveJoinedName(catalog, requested)
       if (hits.length === 0) {
         matches.push({ name: requested, found: false })
         continue
       }
-      for (const hit of hits) matches.push(selectMatch(hit))
+      for (const hit of hits) {
+        // Different spellings can resolve to the same schema. Only its first appearance
+        // counts toward the returned batch; other real tools with the same bare name still count.
+        if (seenNames.has(hit.name)) continue
+        seenNames.add(hit.name)
+        matches.push(selectMatch(hit))
+      }
     }
     return matches
   }
 
-  const documents = [...catalog.values()]
-  const averageLength = documents.reduce((sum, doc) => sum + doc.documentTokens.length, 0) / documents.length
-  const documentFrequency = new Map()
-  for (const doc of documents) {
-    for (const token of new Set(doc.documentTokens)) {
-      documentFrequency.set(token, (documentFrequency.get(token) ?? 0) + 1)
-    }
-  }
-  const idf = (token) => {
+  // 目录统计、精确名判定与排序词准备**一起**做：停用词过滤后可能没有排序词，
+  // 但"整条查询就是一个工具名"必须照常置顶（名字是标识符，工具可能真叫 in / the / do）。
+  if (catalog.size === 0) return []
+  const { documents, averageLength, documentFrequency, prepared } = catalogStatistics(catalog)
+  const rawLower = parsed.raw.toLowerCase()
+  const exactDoc = documents.find((doc) => prepared.get(doc).variants.some((variant) => variant.toLowerCase() === rawLower))
+  const terms = applyStem(contentTerms(parsed.terms), stem)
+  if (parsed.kind === 'keywords' && terms.length === 0 && exactDoc === undefined) return []
+  if (parsed.kind === 'filter' && (parsed.requiredServer === '' || (ownerOf === undefined && parsed.requiredTokens.length === 0))) return []
+
+  // 约束词**不做停用词过滤**：它是"只在这台服务器里找"的硬约束，去掉一个词就把
+  // `+github the tool` 悄悄降级成"列 github 的全部工具"，与模型的意图相反。
+  const required = parsed.kind === 'filter' ? applyStem(parsed.requiredTokens, stem) : []
+  const idf = new Map(terms.map((token) => {
     const df = documentFrequency.get(token) ?? 0
-    return Math.log(1 + (documents.length - df + 0.5) / (df + 0.5))
-  }
+    return [token, Math.log(1 + (documents.length - df + 0.5) / (df + 0.5))]
+  }))
 
   const scored = []
   // 整条查询恰是某个工具的全名/裸名时确定性置顶：模型从目录 section 抄名字来搜是
   // 设计的常见路径，不能靠 BM25 分数浮动——名字都对上了就没有"再排一排"的意义。
-  const rawLower = parsed.raw.toLowerCase()
-  const isExactName = (doc) => toolNameVariants(doc.name).some((variant) => variant.toLowerCase() === rawLower)
   for (const doc of documents) {
-    if (parsed.kind === 'filter' && parsed.requiredTokens.length > 0) {
-      // 名字硬约束：约束段切出的每个词都必须出现在名字的 token 里
-      //（+chrome-devtools → mcp__chrome-devtools__* 全体）。
-      // 约束词与 nameTokens 必须过同一个 stemmer，否则 "服务器名是复数形式" 时恒不匹配。
-      const required = applyStem(parsed.requiredTokens, stem)
-      if (!required.every((token) => doc.nameTokens.has(token))) continue
+    const { frequency, length, variants } = prepared.get(doc)
+    if (parsed.kind === 'filter') {
+      if (ownerOf !== undefined) {
+        // An explicit map is authoritative, including empty maps and unattributed tools.
+        if (ownerOf.get(doc.name) !== parsed.requiredServer) continue
+      } else {
+        // Compatibility without ownership metadata: retain the old name-token constraint.
+        if (!required.every((token) => doc.nameTokens.has(token))) continue
+      }
     }
-    if (isExactName(doc)) {
+    if (variants.some((variant) => variant.toLowerCase() === rawLower)) {
       scored.push({ entry: doc, score: Infinity })
       continue
     }
-    const terms = applyStem(parsed.terms, stem)
     if (terms.length === 0) {
       // 只有约束词没有排序词（如 "+slack"）：按目录序给中性分，全部候选平权返回。
       scored.push({ entry: doc, score: 0 })
       continue
     }
-    const frequency = new Map()
-    for (const token of doc.documentTokens) frequency.set(token, (frequency.get(token) ?? 0) + 1)
     let score = 0
     let nameHit = false
     for (const token of terms) {
       const tf = frequency.get(token) ?? 0
       if (tf === 0) continue
-      const norm = tf * (BM25_K1 + 1) / (tf + BM25_K1 * (1 - BM25_B + BM25_B * doc.documentTokens.length / averageLength))
-      score += idf(token) * norm
+      const norm = tf * (BM25_K1 + 1) / (tf + BM25_K1 * (1 - BM25_B + BM25_B * length / averageLength))
+      score += idf.get(token) * norm
       if (doc.nameTokens.has(token)) nameHit = true
       // 精确全名/裸名命中：整条查询就是工具名（模型从目录 section 抄名字时最常见）。
-      if (toolNameVariants(doc.name).includes(token)) nameHit = true
+      if (variants.includes(token)) nameHit = true
     }
     if (nameHit) score += NAME_BONUS
     if (score > 0) scored.push({ entry: doc, score })
@@ -316,4 +433,43 @@ export function searchCatalog(catalog, query, maxResults = 5, stem = false) {
     score,
     found: true,
   }))
+}
+
+/** `findNearToolNames` 的默认条数。与 magpie 的 `hubFindFull` 同量级：给几个抓手，不是给一屏。 */
+const NEAR_MATCH_LIMIT = 5
+
+/**
+ * 名字解析失败时的**只读**近名候选：只比对工具名自身的 token 重合，绝不看描述、绝不返回
+ * 目录不存在的名字、**绝不加载**。它的唯一用途是喂进拒绝回执，让模型少走一轮摸索。
+ *
+ * 为什么不是模糊匹配（红线 R2）：判据是"名字里有同一个词"这一条**成立的事实**，
+ * 不是"字符串看起来像"。`create_isue` 与 `create_issue` 共享 `create`，这是重合，不是猜测；
+ * 是否真的是模型想找的那一个，仍由模型自己按名字与用途判断——本函数不替它选。
+ *
+ * 为什么只认名字（不看描述）：描述里出现同一个词的工具往往有几十个（`file` / `user` /
+ * `search`），把描述算进来就把"近名"稀释成"同主题"，模型拿到的是一张噪声清单。
+ *
+ * @param {Map<string, object>} catalog - 目录（键为公开全名）。
+ * @param {string} requested - 模型写错的名字。
+ * @param {number} [limit] - 最多返回几条。
+ * @param {boolean} [stem] - 必须与 buildCatalog 同一个值。
+ * @returns {{name: string, description: string}[]} 空数组 = 没有名字重合的候选。
+ */
+export function findNearToolNames(catalog, requested, limit = NEAR_MATCH_LIMIT, stem = false) {
+  if (!(catalog instanceof Map) || catalog.size === 0) return []
+  // 请求名走**与文档名字同一套**切词 + 同一个 stem 开关，否则"重合"这件事不成立。
+  const keys = applyStem(contentTerms(tokenize(String(requested ?? ''))), stem)
+  if (keys.length === 0) return []
+  const matched = []
+  for (const entry of catalog.values()) {
+    let hits = 0
+    for (const key of keys) {
+      if (entry.nameTokens.has(key)) hits += 1
+    }
+    // 一条都没重合就不是"近名"，一个字都不返回。
+    if (hits > 0) matched.push({ entry, hits })
+  }
+  matched.sort((left, right) => right.hits - left.hits || compareNames(left.entry.name, right.entry.name))
+  const cap = Number.isSafeInteger(limit) && limit > 0 ? limit : NEAR_MATCH_LIMIT
+  return matched.slice(0, cap).map(({ entry }) => ({ name: entry.name, description: entry.description }))
 }

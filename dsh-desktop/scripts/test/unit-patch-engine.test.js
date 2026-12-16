@@ -355,7 +355,7 @@ test('runtime-patches: keyed slot 旧 id 兼容变换（合成锚点/幂等/失�
   const out = transformLegacySlotKey(fake, file);
   assert.strictEqual(out.status, 'changed');
   assert.ok(out.src.includes(SLOT_KEY_COMPAT_MARKER), '应写入幂等标记');
-  assert.ok(out.src.includes('options = { ...options, key: options.id };'), '旧 id 应提升为 key');
+  assert.ok(out.src.includes('options={...options,key:options.id}'), '旧 id 应提升为 key');
   assert.deepStrictEqual(transformLegacySlotKey(out.src, file), { status: 'already' }, '二次应用应幂等');
   assert.deepStrictEqual(transformLegacySlotKey('export const x = 1;', file), {
     status: 'anchor-missing',

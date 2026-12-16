@@ -1,3 +1,6 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+
 /**
  * 与宿主客户端服务对接的最小结构面(版本稳定的自有定义)。
  *
@@ -19,19 +22,10 @@ export interface OptimizerSessionSelection {
   reasoningEffort?: string
 }
 
-/** 模型目录分组(设置卡下拉用)。 */
-export interface OptimizerModelGroup {
-  id: string
-  name: string
-  models: readonly { id: string; name: string }[]
-}
-
-/** 目录加载时个别提供方的失败(其余分组照常可用)。 */
-export interface OptimizerModelFailure {
-  id: string
-  name: string
-  message: string
-}
+/** 0.3 的模型目录由 settings-controller 提供，旧 RPC 缺省时可能省略空列表。 */
+export type OptimizerModelGroup = ModelCatalog['groups'][number]
+export type OptimizerModelFailure = ModelCatalog['failures'][number]
+type Catalog = Pick<ModelCatalog, 'groups'> & Partial<Pick<ModelCatalog, 'failures'>>
 
 /** 连接层 RPC 的统一结果包络(`ConnectionRpcResult` 的结构面)。 */
 export type OptimizerRpcResult<T> =
@@ -42,7 +36,7 @@ export type OptimizerRpcResult<T> =
  * 连接层通用 RPC(`connection.rpc.call`)的最小结构面。
  *
  * 端点为 typert 的 `<namespace>/<method>` 规范形(如 `session/modelCatalog`),
- * 载荷为 `{ args: <按形参顺序的数组> }`,经 `/api` 通道由 api-gateway 分派。
+ * 载荷为 `{ args: <按形参名组织的对象> }`,经 `/api` 通道由 api-gateway 分派。
  * 该通道 0.1.0-rc.7 → 0.1.5 形状一致,是插件跨越版本最稳的宿主调用面。
  */
 export interface ConnectionRpcFace {
@@ -52,25 +46,16 @@ export interface ConnectionRpcFace {
 }
 
 /**
- * 拉取宿主代际的模型目录(`session/modelCatalog`,无常量参数)。
- * 返回 ok/失败两种结果;调用方自行降级。
- *
- * 载荷信封:网关要求 `payload` 恰好含一个**纯对象** `args` 字段,业务参数按
- * 形参的 wire 名为键;零参方法即 `{ args: {} }`(数组会被拒:
- * "Remote payload must contain exactly one plain-object args field")。
+ * 0.3 把目录迁到了 remote.models.catalog()。每次刷新时探测服务，
+ * 只有旧宿主缺少该服务才使用旧 RPC。鉴权和网络错误原样交给设置卡。
  */
-export async function sessionCatalog(
-  connection: unknown,
-  signal?: AbortSignal,
-): Promise<OptimizerRpcResult<{ groups: OptimizerModelGroup[]; failures?: readonly OptimizerModelFailure[] }>> {
-  const call = (connection as ConnectionRpcFace | undefined)?.rpc?.call
-  if (!call) return { ok: false, error: '连接层 RPC 通道在当前 dsh 版本缺席' }
-  const result = (await call('/api', 'session/modelCatalog', { args: {} }, signal)) as
-    | { ok: true; value: { groups?: OptimizerModelGroup[]; failures?: readonly OptimizerModelFailure[] } }
-    | { ok: false; error?: { message?: string } | string }
-  if (!result.ok) {
-    return { ok: false, error: result.error }
-  }
+export async function sessionCatalog(ctx: Context): Promise<OptimizerRpcResult<Catalog>> {
+  const models = ctx.get('remote.models') as { catalog(): Promise<OptimizerRpcResult<ModelCatalog>> } | undefined
+  if (models) return models.catalog()
+  const rpc = (ctx.connection as ConnectionRpcFace | undefined)?.rpc
+  if (!rpc) return { ok: false, error: '连接层 RPC 通道在当前 dsh 版本缺席' }
+  const result = await rpc.call('/api', 'session/modelCatalog', { args: {} }) as OptimizerRpcResult<Partial<Catalog>>
+  if (!result.ok) return result
   return { ok: true, value: { groups: result.value.groups ?? [], failures: result.value.failures } }
 }
 

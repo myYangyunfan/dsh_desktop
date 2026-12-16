@@ -157,7 +157,7 @@ ${raw.slice(o.index + o.length)}`, analysis, optimized: "" };
 }
 
 // src/client/controller.ts
-var ROUTE = "/dsh-prompt-optimizer/optimize";
+var ROUTE = "dsh-prompt-optimizer/optimize";
 var INITIAL = { open: false, status: "idle", error: null, result: null, live: null, last: null, applied: null };
 function splitCommandPrefix(text) {
   const trimmed = text.trim();
@@ -171,7 +171,7 @@ function joinLast(last) {
 }
 function shouldAutoClose(input) {
   if (!input.open || input.status === "loading") return false;
-  return !input.draft.trim() || !input.prevRunning && input.running || input.queued > input.prevQueued;
+  return input.phase === "sending" || !input.draft.trim() || !input.prevRunning && input.running || input.queued > input.prevQueued;
 }
 function flattenText(content) {
   if (!Array.isArray(content)) return "";

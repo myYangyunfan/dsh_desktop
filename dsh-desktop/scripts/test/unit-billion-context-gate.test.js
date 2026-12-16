@@ -99,10 +99,12 @@ async function mountGate() {
   };
   mod.apply(ctx);
   assert.equal(hooks.length, 1, 'apply 必须注册且只注册一个 internal/config 监听器');
+  // 0.3.0-rc.2：gate 的 internal/config 监听器签名改为 (fiber, next)（不再靠 this.entry），
+  // 条目名从第一参 fiber.entry.options.name 读。
   const fire = (config, entryName) => {
     const hook = hooks[0];
-    const thisArg = entryName === undefined ? undefined : { entry: { options: { name: entryName } } };
-    return hook.handler.call(thisArg, undefined, () => config);
+    const fiber = entryName === undefined ? undefined : { entry: { options: { name: entryName } } };
+    return hook.handler.call(undefined, fiber, () => config);
   };
   return { mod, hooks, provided, fire };
 }

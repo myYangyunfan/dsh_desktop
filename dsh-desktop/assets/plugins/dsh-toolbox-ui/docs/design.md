@@ -47,12 +47,14 @@
 
 ## 连接状态语义
 
-`@deepseek-ai/dsh-mcp-client` 不对外暴露连接成功/失败事件。面板因此用两条官方事实拼出状态：**已注册的工具数** 与 **cordis fiber 的状态代号**。日志只用来填失败原因的文案，不参与判定。
+`@deepseek-ai/dsh-mcp-client` 通过官方结构化状态句柄对外暴露连接状态（0.3 是 `McpClientHost` 返回的句柄，0.2.2 是 `connectionStatusOf(fiber)`；两者同形：`{ current(), onChange(cb), closure() }`）。面板的 phase 直接由句柄的 `current()`（state / reason / toolCount）与挂载/作用域诊断推导（`mcp-observability.deriveMcpPhase`）；日志只用来补失败原因的文案，不参与判定。
 
-- **已连接（connected）**：只有该 server 的工具已注册（`mcp__<server>__*` 数量 > 0）才判定为已连接。插件 fiber 处于 ACTIVE 只说明 mcp-client 在跑，不能证明握手成功——`failOnStartupError: false`（默认）时连接失败也会让 fiber 保持 ACTIVE。
-- **连接失败（failed）**：fiber 已 ACTIVE（mcp-client 的 `apply` 要等首次连接与 `tools/list` 结束才让 fiber ACTIVE）却没有任何工具，或者 fiber 本身处于失败态。具体原因取自 mcp-client 最近的日志（通过 `ctx.logger.exporter` 订阅并按 `mcp-client(<serverName>)` 过滤），例如 `connection attempt failed: ECONNREFUSED`、`giving up after 10 consecutive failed reconnect attempts`；拿不到日志时就如实写“未注册任何工具”。
-- **连接中（loading）**：fiber 尚未 ACTIVE（还在跑 apply）。不猜测成功也不猜测失败。
-- **已停止（stopped）**：没有 fiber。全局意为条目未加载；项目语境里意为「这条共享连接还没建立」（新会话挂载时才建），面板显示为「尚未建立连接（新会话自动挂载）」。
+- **已连接（connected）**：句柄 `current().state === 'connected'` 即已连接（工具数由目录/连接视图另行给出，不再用「工具数 > 0」反推握手成功）。没有句柄（旧宿主或未激活）时显示 unknown，不猜。
+- **连接失败（failed）**：句柄状态为 `failed`（含宿主的 `reason`，如 `gave-up` / `reconnect-disabled` / `load` / `cleanup`）。具体原因取宿主 status 的 reason / lastError 与 mcp-client 最近的日志（通过 `ctx.logger.exporter` 订阅并按 `mcp-client(<serverName>)` 过滤），例如 `connection attempt failed: ECONNREFUSED`、`giving up after 10 consecutive failed reconnect attempts`；拿不到日志时就如实写“未注册任何工具”。
+- **连接中（loading）**：`connecting` / `reconnecting` / `waiting-credentials` / `waiting-authorization` 等过渡态。不猜测成功也不猜测失败。
+- **已停止（stopped/disabled）**：`closed` / `disabled`，或没有句柄/没有 fiber（全局意为条目未加载；项目语境里意为「这条共享连接还没建立」），面板显示为「尚未建立连接（新会话自动挂载）」。
+
+关闭结果同样来自官方句柄的 `closure()`：返回 `{ closeConfirmed, cleanupError? }`。只有 `closeConfirmed === true` 且没有 `cleanupError` 才算确认关闭；`undefined` 只表示「从未注册过连接」；句柄存在但拿不到有效确认时一律视为未确认——保留记录、标 `blocked`、阻止替换，手动重连是唯一解除入口（`projectConnectionsView` 如实报告 `state: "blocked"` 与 `blockReason`）。
 
 全局与项目行走的是**同一个判定函数**（`mcp-observability.deriveMcpPhase`）与同一个取值域，只有文案不同。**项目行刻意把两件独立的事分开说**，不合成一个状态：
 
@@ -141,9 +143,9 @@ mcpManager/projectConnections → { connections: [{ wsPath, serverName, state, r
 
 ## 已知限制
 
-- **首轮就绪**：挂载时会在**共享就绪预算**内等待连接就绪（`readyTimeoutMs`，默认 5s，`0` = 不等），所以首轮请求里就有工具——这是宿主自己的契约（`dsh-mcp-client` README：*"The server's tools appear before the harness starts its first turn"*）。超时**不算失败、也不阻断会话**：预算用尽就先开起来，就绪后由 `tools/change` 补投射；连接状态由 fiber 状态与工具数如实呈现。预算是"这次会话创建"的总预算（取各 server 上限的最大值），不是每个 server 各发一份——否则 5 个连不上的服务器会给每次会话创建加上 5 倍等待。若某个服务器配置了 `failOnStartupError: true`，则按官方语义等它出结论（这条是用户显式选择的等待，不受预算约束）。
+- **首轮就绪**：挂载时会在**共享就绪预算**内等待连接就绪（`readyTimeoutMs`，默认 5s，`0` = 不等），所以首轮请求里就有工具——这是宿主自己的契约（`dsh-mcp-client` README：*"The server's tools appear before the harness starts its first turn"*）。超时**不算失败、也不阻断会话**：预算用尽就先开起来，就绪后由 `tools/change` 补投射；连接状态由官方结构化状态句柄如实呈现（见「连接状态语义」）。预算是"这次会话创建"的总预算（取各 server 上限的最大值），不是每个 server 各发一份——否则 5 个连不上的服务器会给每次会话创建加上 5 倍等待。若某个服务器配置了 `failOnStartupError: true`，则按官方语义等它出结论（这条是用户显式选择的等待，不受预算约束）。
 - **屏蔽不释放全局实例**：「屏蔽」全局 MCP 只隐藏它的工具，该 serverName 的全局实例仍在运行（占用它自己那个作用域）。DSH 0.1.5 起项目可以直接用同名服务器独立连接，不需要先把全局那份禁用；更早的宿主按全进程唯一判定，那时同名会启动失败。
-- **同名按注册作用域隔离（0.1.5 起）**：`mcp-client` 按**注册作用域**判定 `serverName` 唯一性（`scopeOf(ctx) ?? ctx.root`），而本插件给每个 `(项目, serverName)` 一个独立作用域，所以项目之间、全局与项目之间同名都是合法配置，各自独立连接、各自注册工具（实测：同一作用域内同名仍被拒绝）。**这条不变量由结构保证，且不依赖依赖树是否干净**：作用域标签认不出来时（`@deepseek-ai/dsh-scope` 有两份实例），判重回退键是 `ctx.root`，本插件把它也做成每条连接独有的（见上文「`serverName` 被占用」）。同一根因的另一面是工具泄漏到全局层——那条仍会如实报出来（`作用域隔离失败`）。
+- **同名按注册作用域隔离（0.1.5 起）**：`mcp-client` 按**注册作用域**判定 `serverName` 唯一性（`scopeOf(ctx) ?? ctx[Context.root]`，旧版为 `ctx.root`），而本插件给每个 `(项目, serverName)` 一个独立作用域，所以项目之间、全局与项目之间同名都是合法配置，各自独立连接、各自注册工具（实测：同一作用域内同名仍被拒绝）。**这条不变量由结构保证，且不依赖依赖树是否干净**：作用域标签认不出来时（`@deepseek-ai/dsh-scope` 有两份实例），判重回退键是根上下文，本插件同时覆写 `ctx.root` 与 `Symbol.for('cordis.root')` 让它对每条连接保持独有（见上文「`serverName` 被占用」）。同一根因的另一面是工具泄漏到全局层——那条仍会如实报出来（`作用域隔离失败`）。
 - **共享连接按配置就地重载**：见上文「生效时机语义表」——改配置立刻重载连接并改指会话槽位；连接不再随会话结束而销毁（空闲保留）。
 - **连接进入终态后要有人拉一把**：mcp-client 的重连有次数上限，耗尽后它注销工具并停止，只能靠重载配置或重启宿主恢复（它的 README 明写）。项目 MCP 不是常驻服务（VS 重启、脚本结束都会让它消失），所以这个终态几乎必然出现：挂载路径会在下次有人用时把已死的连接拆掉重建，面板的「重连」按钮提供立即出口。
 - **不支持 per-session 隔离**：见上文「不适合共享的服务器」。
@@ -152,33 +154,34 @@ mcpManager/projectConnections → { connections: [{ wsPath, serverName, state, r
 - **DSH 的退出宽限是 5 秒**：官方启动器在 SIGINT/SIGTERM 后只给整棵插件树 5 秒（`dsh/lib/profile-boot-*.js` 的 `PROCESS_SHUTDOWN_TIMEOUT_MS`），超时就 `process.exit()`。正常情形绰绰有余（实测 ~0.5s），但若同时有多个“退得慢”的服务器，退出可能在 teardown 完成前被强行截止。
 - **来源导入只取用户级 `mcpServers`**：`~/.claude.json` 里的 `projects[*].mcpServers` 不展开（那会把每个历史项目都铺出来）；项目级配置请从项目标签导入 `.mcp.json`。单文件超过 8 MB 的来源会被跳过。
 - **插件热重载会清空运行中会话的项目工具**：HMR/卸载时会撤回所有投射并释放连接（否则会留下指向已销毁连接的僵尸工具）。已在运行的会话要重新拿到项目 MCP 工具需新开会话。
-- **英文变体有三处如实边界**：界面文案、MCP 市场文案、文档都有英文版，但——① 技能市场的**分类名**来自上游 `api.skillhub.cn`，它只给中文，英文界面下分类行显示中文；② 安全扫描结论（`statusText`，如「安全，无风险」）上游也只有中文，没有对应英文字段；③ 「这次变了什么」弹窗的内容在 `lib/whats-new.js`，目前只有中文。三处都选择**显示中文而不是留空**——空文案比中文更难用。
+- **0.3 上「隐藏」的落点按来源分开，且两批都需要真隐藏**：0.3 的原生声明就是注册集合——项目工具由本插件按发现集注册/撤销（注册级隐藏，见 `syncSessionProjectTools`）；全局/继承层工具（全局 Loader MCP、宿主管辖 MCP、按需内置工具与条件工具）由每个存活 0.3 Native Agent 上独立的 `agent.ctx.tools.restrict({ deny })` 隐藏（与 `workspace exclude` 的 restrict 分离、由宿主取交集；观察到该 Agent 为 PTC 时立即释放，PTC 绑定保持完整）。被 restrict 的工具仍走完整管线到 `tools.guard`，盲调会拿到自愈提示而不是 UNKNOWN_TOOL，且不触发审批；发现提交后撤销对应 deny，下一步声明出现。0.2.2 的项目工具全量注册进会话作用域，隐藏完全由 `systemPrompt.assemble` 返回值上的装饰桥（声明遮罩）+ `tools:sdk` 裁剪 + `guard` 承担；PTC 下两代都保留全部绑定、只裁 `tools:sdk` 文本。
+- **英文变体有三处如实边界**：界面文案、MCP 市场文案、文档都有英文版，但——① 技能市场的**分类名**来自上游 `api.skillhub.cn`，它只给中文，英文界面下分类行显示中文；② 安全扫描结论（`statusText`，如「安全，无风险」）上游也只有中文，没有对应英文字段；③ 「这次变了什么」弹窗的内容在 `lib/whats-new.js`，本身是中英双语，俄语界面下按 `ru → en` 回退显示英文。三处都选择**显示已有语言而不是留空**——空文案比中文更难用。
 
 ## 兼容性与依赖细节
 
-DSH 宿主 API 通过 `peerDependencies` 与 `engines.dsh` 以 `>=0.2.1-rc.5 <0.3.0` 声明；当前发布准入从 0.2.1-rc.5 开始，0.2.2 的新版 executor/step toolSet 作为匹配宿主目标单独验证。
+DSH 宿主 API 通过 `peerDependencies` 与 `engines.dsh` 以 `>=0.2.2-rc.4 <0.4.0` 声明；`@deepseek-ai/cordis` 是 `>=4.1.0 <4.3.0`，`@deepseek-ai/cordis-plugin-loader` 是 `>=1.1.0 <1.3.0`。当前发布准入覆盖 `0.2.2-rc.4` / `0.2.2-rc.5` / `0.3.0-rc.1`：一个包名、一个版本、一份制品，按宿主公开能力自动适配，用户不需要选插件线。
 
-**为什么只支持 0.2.x**：ToolSearch 的三条地基都是 0.2 的形态——
+**为什么下限是 0.2.2**：ToolSearch 的三条地基在支持窗口的两代宿主上都存在，而 0.2.1 及更早缺的正是下面这些——
 
-1. **per-agent 呈现模式**（`ctx.tools.modeFor(agent)`）：同一个进程里可以有 native 与 ptc 两种会话。装配点只能读到**部署默认层**，所以判据必须下移到 per-agent——更早宿主没有这个接口。
-2. **PTC 手册段 `tools:sdk`**：PTC 下模型看的不是函数清单而是这份生成物，插件能改它（它在 `assembly.sections` 里）才有 PTC 下省字的可能。
+1. **per-agent 的呈现判据**：同一个进程里可以有 native 与 ptc 两种会话，而装配点只能读到**部署默认层**，所以判据必须下移到 per-agent。0.2.2 用装配结果 `assembly.tools`（是否含 `run_code`；`ResolvedToolSet.view()` 只有准入业务工具，不能当模式判据）与步骤准入 `resolve()` 判定；0.3 由步骤快照（`ToolStep.declarations` 是否含 `run_code`）与 per-viewer 的注册集合（`getAll(scope)`/目录 `definitions(agent)`）表达同一件事。模式只缓存权威步骤观测（`assembly.tools` / `ToolStep.declarations`）；无步骤期的试探结果绝不写死进缓存。
+2. **PTC 手册段 `tools:sdk`**：PTC 下模型看的不是函数清单而是这份生成物，插件能改它（它在 `assembly.sections` 里）才有 PTC 下省字的可能。两代都有：0.2.2 的渲染器在 `dsh-tool-executor-ptc`，0.3 在 `dsh-tool-registry-ptc`。
 3. **会话投影 `ctx.sessionProjections`**：PTC 的搜索发生在程序内部，只留 `tool/ptc-dispatch` 事件（不是 surface 事件，`deriveMessages()` 看不到），投影是唯一能恢复发现集的正当路径。
 
-0.1.x 与 0.2.0 不在当前发布准入范围内，也不再为它们保留降级分支。当前窗口是 `>=0.2.1-rc.5 <0.3.0`，并通过 `engines.dsh` 与 peer 同时声明。
+0.1.x、0.2.0 与 0.2.1 不在当前发布准入范围内，也不再为它们保留降级分支：0.2.1 那套 `presentAs()` / `modeFor()` / `sdkSchemas()` 呈现面在 0.2.2 已被删除，为它留的适配只会变成没有腿能跑到的一代死代码。当前窗口是 `>=0.2.2-rc.4 <0.4.0`，并通过 `engines.dsh` 与 peer 同时声明；停在 0.2.1 及更早的用户继续用 npm 上的 `1.16.4`。
 
 ### 版本范围怎么定（以及它管不到什么）
 
 三条取舍规则，改动范围前先读这里：
 
-1. **下限是硬要求，上限是宿主执行的硬闸门**。`0.2.1-rc.5` 之前的组合不在当前发布准入范围内，`0.3.0` 上限只在宿主确实会向后破坏时才有意义——DSH 自称「开发者预览…未来将出现破坏兼容性的变更」，而插件面对宿主升级必然慢一步，所以留一个**粗**上限：它的作用是把「你正跑在一个我们没验证过的大版本上」变成宿主明确的拒绝，而不是静默装上再出怪问题。
+1. **下限是硬要求，上限是宿主执行的硬闸门**。`0.2.2-rc.4` 之前的组合不在当前发布准入范围内，`0.4.0` 上限只在宿主确实会向后破坏时才有意义——DSH 自称「开发者预览…未来将出现破坏兼容性的变更」，而插件面对宿主升级必然慢一步，所以留一个**粗**上限：它的作用是把「你正跑在一个我们没验证过的大版本上」变成宿主明确的拒绝，而不是静默装上再出怪问题。
 
    **这道闸门由 DSH 自己执行，不是 pnpm/npm**——安装器的 peer 警告（如 pnpm 的 `[WARN] Issues with peer dependencies found`）既不是判定依据，也不与它一致。`dsh-app-boot` 的 `evaluatePluginCompatibility` 拿 `dsh --version` 的实际版本比对本插件的 `peerDependencies`：不兼容的 bundle 会被跳过并打印 `skipping profile bundle …`，插件根本不加载（走 profile 清单的 `preflight` 路径时则是 `disabling profile plugin …`）。用户不想升级时可以授予**精确版本**豁免继续用：`dsh plugin --profile <profile> allow-version <name>@<version> --dsh-version <exact> --accept-risk`（豁免按 `name@version` × 精确宿主版本记账，落在 profile 目录的 `compatibility.json`）。**下限不会挡住任何新版本，只有上限可能「限死」，所以上限宁粗不细。**
-2. **预发布不需要特殊照顾**。宿主的兼容评估使用 `includePrerelease: true`，因此 `0.2.1-rc.5` 之后的同一 0.2.x 预发布按数值参与比较；`0.3.0-rc.1` 这类更高元组越过上限。发布窗口只承诺当前已验证支持面，不把未来 0.2.x 预发布当作已验证功能。
+2. **预发布不需要特殊照顾**。宿主的兼容评估使用 `includePrerelease: true`，因此 `0.2.2-rc.4` 之后的同一 0.2.x 预发布按数值参与比较，`0.3.0-rc.1` 这类 0.3 预发布也落在窗口内；只有 `0.4.0` 及更高元组越过上限。发布窗口只承诺当前已验证支持面，不把未来任何 RC 当作已验证功能。
 
    注意这条**只对宿主自己的闸门成立**：谁要复核这个范围，必须用宿主自己的 `evaluatePluginCompatibility`，而不是 `semver.satisfies(range)` 或 pnpm 的 peer 检查。`test/package-contract.test.mjs` 只钉 manifest 的窗口与 engines 同源，不模拟 semver。
 3. **范围回答不了「装上还对不对」，而 CI 也只能盖住一半**。`0.1.6-alpha.2` 把 typert strict codec 从 `schema:`（zod v4 实例）换成 `create()`（进程内 realm 的懒工厂，registry 用 `record.value ??= record.create()` 物化）就是这么一次：它落在当时的 `>=0.1.5-rc.1 <0.2.0` 之内，插件的兼容性声明天生拦不住，2026-09-21 的漂移任务因此变红（那一次 130 项里唯一失败的就是加载期契约那条）。真正的保护分两层：**(a) 运行时契约**由 [`.github/workflows/upstream-drift.yml`](../.github/workflows/upstream-drift.yml) 每周把宿主整套换到 `latest` / `next` / `alpha` 三个渠道跑契约用例（`test/*.test.mjs` 去掉 `package-contract`，因为那份断言的是 pin 本身）；**(b) 宿主侧的加载期契约**（`lib/typert.js` 的形状由宿主 loader 校验，不由我们校验）由 `test/typert-manifest.test.mjs` 覆盖：它直接调宿主自己的 `validateTypertManifest` 验这份产物，形状一变就红；同一文件里还有一条**不依赖 loader 版本**的形状断言，钉住「strict codec 同时带 `schema` 与 `create()`」（下一条理由）——本地 devDependency 的 loader 是开发基线，看不见 alpha 的要求，只靠前者要等一周才知道。这一层原本是缺口——既有用例只保证 `lib/typert.js` 与 `lib/client.js` 两份产物彼此一致（`client-lifecycle.test.mjs`），宿主改了要求也不会变红，而后果是用户升级 DSH 后面板整个不可用。它也是 `@deepseek-ai/dsh-typert-loader` 只进 `devDependencies`、不进 peer 的原因：校验发生在宿主进程里，插件运行时不 import 它。
 
-4. **当前发布支持面从 0.2.1-rc.5 开始**。0.2.0 只作为历史 loader 回归保留，不是发布准入；当前三类宿主组合是 0.2.1-rc.5（Loader 1.0.6）、0.2.2-rc.3 与 0.2.2-rc.5（后两者同为 Loader 1.1.0），而**换的这层不在 dsh-\* 的 API 面上**——`@deepseek-ai/dsh@0.2.1-rc.2` 只是把依赖声明改成了 `cordis ~4.0.5` / `cordis-plugin-loader ~1.0.6`（0.2.0 是 `~4.0.2` / `^1.0.3`），破坏性全都在 `cordis-plugin-loader` 1.0.3 → 1.0.6 的重构里。实测两处差异，都在插件侧做了显式适配，各有一条**不依赖宿主版本**的常驻用例（`test/loader-compat.test.mjs`）：
+4. **当前发布支持面从 0.2.2-rc.4 开始**。0.2.0 / 0.2.1 只作为**过去的窗口**留在 loader 回归记录里，不是发布准入；CI 矩阵逐版本列腿（`0.2.2-rc.4`、`0.2.2-rc.5`、`0.3.0-rc.1`），每条腿按该版宿主自己声明的 Cordis/Loader 组合在独立安装树上跑全量。下面这段是**历史**：换的那层不在 dsh-\* 的 API 面上——`@deepseek-ai/dsh@0.2.1-rc.2` 只是把依赖声明改成了 `cordis ~4.0.5` / `cordis-plugin-loader ~1.0.6`（0.2.0 是 `~4.0.2` / `^1.0.3`），破坏性全都在 `cordis-plugin-loader` 1.0.3 → 1.0.6 的重构里。实测两处差异，都在插件侧做了显式适配，各有一条**不依赖宿主版本**的常驻用例（`test/loader-compat.test.mjs`）：
 
    | # | 差异 | 1.0.3（0.2.0） | 1.0.6（0.2.1） | 插件的适配 |
    |---|---|---|---|---|
@@ -187,7 +190,7 @@ DSH 宿主 API 通过 `peerDependencies` 与 `engines.dsh` 以 `>=0.2.1-rc.5 <0.
 
    **L2 是历史宿主差异，不是我们的写法问题**：同一条路径在 0.2.0 上是干净的（`_disposing` 守卫挡住了）。上游若修回来，`disabled` 这一行仍然无害——它是一个即将被删除的条目，标记 disabled 不改变任何可见语义。当前支持的 Loader/Include 组合已由真 Loader、真 Include 和重启用例覆盖；GUI 的逐条人工点穿仍属于每次发布检查，不把当前工作树的浏览器快照冒充为版本矩阵证据。
 
-   验证方式就是本仓库自己的漂移方法：隔离副本 + `pnpm add` 把 11 个 peer 宿主包整套换到目标版本，**再**按该 dsh 自己声明的 `dependencies.@deepseek-ai/cordis` / `cordis-plugin-loader` 换掉这两代（`upstream-drift.yml` 现在两件事都做）。0.2.1-rc.2 + cordis 4.0.5 + loader 1.0.6 的稳态是 **748/748**（`node --test`，去掉按定义会红的 `package-contract`）；0.2.1-rc.3 + 同一对 cordis/loader 在 2026-10-24 复跑是 **785/785**（仓库 1.8.3，套件已比上面那次长；首次跑的唯一一条红是环境问题——该用例读 `process.env.HOME`，而 PowerShell 只设 `USERPROFILE`，补上 `HOME` 即绿，同一份用例在 0.2.0-rc.2 基线上同样红）；0.2.1-rc.5 + 同一对 cordis/loader 在 2026-10-30 复跑是 **812/812**（仓库 1.9.0；同样只有那条 `HOME` 环境用例首跑红，补上 `HOME` 即绿）；0.2.0-rc.2 基线是 **796/796**。0.2.2 的两条腿在 2026-11-19（仓库 1.13.0，`scripts/host-matrix.mjs`）复跑：`0.2.2-rc.3` 与 `0.2.2-rc.5` 各 **1130 项 / 1097 通过 / 33 跳过 / 0 失败**；同一轮的 `0.2.1-rc.5` 是 **1130 项 / 1123 通过 / 7 跳过 / 0 失败**（跳过集合按代次能力各不相同：0.2.1 腿少跳 26 条，多跑的是它自己那代才有的用例）。
+   历史验证记录（当时窗口含 `0.2.1-rc.5`；本版起 0.2.1 及更早不再支持）：验证方式就是本仓库自己的漂移方法：隔离副本 + `pnpm add` 把 11 个 peer 宿主包整套换到目标版本，**再**按该 dsh 自己声明的 `dependencies.@deepseek-ai/cordis` / `cordis-plugin-loader` 换掉这两代（`upstream-drift.yml` 现在两件事都做）。0.2.1-rc.2 + cordis 4.0.5 + loader 1.0.6 的稳态是 **748/748**（`node --test`，去掉按定义会红的 `package-contract`）；0.2.1-rc.3 + 同一对 cordis/loader 在 2026-10-24 复跑是 **785/785**（仓库 1.8.3，套件已比上面那次长；首次跑的唯一一条红是环境问题——该用例读 `process.env.HOME`，而 PowerShell 只设 `USERPROFILE`，补上 `HOME` 即绿，同一份用例在 0.2.0-rc.2 基线上同样红）；0.2.1-rc.5 + 同一对 cordis/loader 在 2026-10-30 复跑是 **812/812**（仓库 1.9.0；同样只有那条 `HOME` 环境用例首跑红，补上 `HOME` 即绿）；0.2.0-rc.2 基线是 **796/796**。0.2.2 的两条腿在 2026-11-19（仓库 1.13.0，`scripts/host-matrix.mjs`）复跑：`0.2.2-rc.3` 与 `0.2.2-rc.5` 各 **1130 项 / 1097 通过 / 33 跳过 / 0 失败**；同一轮的 `0.2.1-rc.5` 是 **1130 项 / 1123 通过 / 7 跳过 / 0 失败**（跳过集合按代次能力各不相同：0.2.1 腿少跳 26 条，多跑的是它自己那代才有的用例）。
 
    **为什么 strict codec 两个键都写，以及 0.2 之后还剩不剩意义**（`lib/typert.js` 与 `lib/client.js` 各一份，`client-lifecycle.test.mjs` 钉住两者一致）：宿主在两个渠道上查**不同的键**，且都忽略对方的键——`0.1.5-rc.x`（= 当时的 `latest` / `next`，也就是 `npx` 默认装到的那条）查 `codec.schema.parse` 必须是 zod v4 实例；`0.1.6-alpha.2` 起查 `typeof codec.create === 'function'`。少写 `schema` 会在最新 RC 上加载即拒，少写 `create` 会在 alpha 上加载即拒；`mode: 'src-json'` 不是出路（loader 强制 invocation 的 codec 必须是 strict）。拿三个版本的 loader 直接跑自己的产物：
 
@@ -198,18 +201,19 @@ DSH 宿主 API 通过 `peerDependencies` 与 `engines.dsh` 以 `>=0.2.1-rc.5 <0.
 | **双写** | PASS | PASS | PASS |
 | `mode: 'src-json'` | 拒 | 拒 | 拒 |
 
-历史验证记录：`0.2.0-rc.2` 与 `0.2.1-rc.2` 的 loader 都与 `0.1.6-alpha.2` 同列，只有 `create()` 通过、只有 `schema` 被拒。双写两个 codec 键仍保留，因为历史宿主可能检查不同键；这不是当前发布支持窗口的承诺。当前准入组合是 `0.2.1-rc.5`（Loader 1.0.6）、`0.2.2-rc.3` 与 `0.2.2-rc.5`（后两者 Loader 1.1.0），形状由 `test/typert-manifest.test.mjs` 与匹配宿主契约共同验证。
+历史验证记录：`0.2.0-rc.2` 与 `0.2.1-rc.2` 的 loader 都与 `0.1.6-alpha.2` 同列，只有 `create()` 通过、只有 `schema` 被拒。双写两个 codec 键仍保留，因为历史宿主可能检查不同键；这不是当前发布支持窗口的承诺。当前准入矩阵覆盖 `0.2.2-rc.4` / `0.2.2-rc.5`（Loader 1.1.0）与 `0.3.0-rc.1`（Loader 1.2.0），形状由 `test/typert-manifest.test.mjs` 与匹配宿主契约共同验证。
 
 浏览器半（`@deepseek-ai/dsh-typert-registry` 的 `lib/client.js`）做同一份校验，所以 `lib/client.js` 里的 codec 必须同步改——只改 host 那份会变成「面板能加载，一调用就炸」。
 
-漂移任务红了怎么读：
+漂移任务怎么读（分层信号）：
 
-- **契约用例（含真机集成）失败** → 上游契约真的变了，按失败点修插件并发补丁（2026-09-21 那次就是这样红的）。
-- **本地 `npm test` 里 `package-contract.test.mjs` 的 pin / lockfile 断言失败** → 宿主可用，去同步 pin：`package.json` 的 devDeps、`DEV_BASELINE`、README / README.en / installation 的「已验证至」，然后 `pnpm install && npm test` 确认全绿。若这个新宿主也要留在支持面上（不是只当基线），再在 `scripts/host-presets.mjs` 加一条腿、`.github/workflows/ci.yml` 的 matrix 加一行——腿清单只有前者一份，后者只写宿主版本，`package-contract.test.mjs` 会拦住"只改一处"。
+- **稳定/候选通道（`baseline` / `latest` / `next`）阻断失败（红灯）** → 承诺支持面或即将发布的 RC 候选契约真的变了，按失败点修插件，或在破坏性新代进入 `next`（如 `0.2.3-rc.1`）时切主版本适配并淘汰旧代（不同时维护三代分支）。
+- **预览通道（仅挂 `alpha` 标签的版本与 `source HEAD`）非阻塞预警（`continue-on-error` + Job Summary / warning）** → 每周照常完整跑完测试并汇总上游漂移（动态探测 `dsh-tool-executor-*` 与 `dsh-tool-registry-*`），避免未稳定 `alpha` 高频变更造成告警疲劳。
+- **本地 `npm test` 里 `package-contract.test.mjs` 的 pin / lockfile 断言失败** → 宿主可用，去同步 pin：`package.json` 的 devDeps、`DEV_BASELINE`、README / README.en / installation 的「已验证至」，然后 `pnpm install && npm test` 确认全绿。若要调整受支持的宿主代次，再同步改 `scripts/host-presets.mjs`、`.github/workflows/ci.yml` 的 matrix 与 `pnpm-workspace.yaml`——腿清单只有前者一份，矩阵只写宿主版本，`package-contract.test.mjs` 会拦住"只改一处"。
 
   这一条**不会**由漂移任务报出来：它的 `files` 是 `grep -v 'package-contract'`，pin 断言按定义就不参与漂移判定。所以「漂移任务绿」不等于 pin 没过期——2026-09-10 到 09-24 之间 pin 停在 `0.1.5-rc.2`，而 `latest` 已经是 `0.1.5-rc.3`、`next` 是 `0.1.7-rc.1`，两周无人发现，就是这条缺口。同步 pin 只有两个触发源：人注意到新 RC，或本地跑完整套件。
 
-  改基线时保持 `COMPAT_WINDOW`、`engines.dsh` 与 manifest 同源；当前发布窗口是 `>=0.2.1-rc.5 <0.3.0`。只更新 `package-contract.test.mjs` 的 `DEV_BASELINE`、锁文件和“已验证”文档，且必须重新跑匹配宿主契约。
+  改基线时保持 `COMPAT_WINDOW`、`engines.dsh` 与 manifest 同源；当前发布窗口是 `>=0.2.2-rc.4 <0.4.0`。只更新 `package-contract.test.mjs` 的 `DEV_BASELINE`、锁文件和“已验证”文档，且必须重新跑匹配宿主契约。
 
 已实测（2026-09-24，漂移任务 [run 35943153431](https://github.com/Imzl-zl/dsh-mcp-manager-ui/actions/runs/35943153431)，三个渠道各 190 项全绿、0 跳过）：
 
@@ -231,8 +235,8 @@ DSH 宿主 API 通过 `peerDependencies` 与 `engines.dsh` 以 `>=0.2.1-rc.5 <0.
 
 两个不在 `@deepseek-ai/dsh-*` 契约面里、但在真实安装中位于宿主模块层的依赖，值得点名：
 
-- `@deepseek-ai/cordis-plugin-loader`（当前 peer `>=1.0.6 <1.2.0`，已验证 1.0.6 / 1.1.0）：`reveal` 用它的 `interpolate` 求值 `!!js` 配置节点。它是 vendor 包，靠 profile 的模块回退解析得到（与 `@deepseek-ai/cordis` 同一条路径）。
-- `@deepseek-ai/cordis` 的私有字段：`LoggerService.exporter()` 的 disposer 删的是「当时的最大 ID」而不是注册时的 ID（`lib/index.js` 的 `return () => this.exporters.delete(this._snExporter)`），热重载会误删其他插件的 exporter。本插件因此直接读写 `logger.exporters` / `logger._snExporter` 这对私有字段，并把 peer 限定在已验证的 `>=4.0.5 <4.2.0`（4.0.5 / 4.1.0）；字段形状一变就退回 `exporter()` 通道并明确告警。
+- `@deepseek-ai/cordis-plugin-loader`（当前 peer `>=1.1.0 <1.3.0`，已验证 1.1.0 / 1.2.0）：`reveal` 用它的 `interpolate` 求值 `!!js` 配置节点。它是 vendor 包，靠 profile 的模块回退解析得到（与 `@deepseek-ai/cordis` 同一条路径）。
+- `@deepseek-ai/cordis` 的私有字段：`LoggerService.exporter()` 的 disposer 删的是「当时的最大 ID」而不是注册时的 ID（`lib/index.js` 的 `return () => this.exporters.delete(this._snExporter)`），热重载会误删其他插件的 exporter。本插件因此直接读写 `logger.exporters` / `logger._snExporter` 这对私有字段，并把 peer 限定在已验证的 `>=4.1.0 <4.3.0`（4.1.0 / 4.2.0）；字段形状一变就退回 `exporter()` 通道并明确告警。
 
 peer 怎么被解析到也很关键：官方 profile 的 `pnpm-workspace.yaml` 带 `nodeLinker: hoisted` + **`autoInstallPeers: false`**（`initProfile` 写入，注释写明理由：让缺失的 peer 走 `profiles/node_modules` 安装回退层，「so every plugin shares the installation's single cordis instance instead of a duplicate」）。因此本插件的 9 个 peer **不会**被 pnpm 装进 profile 的 `node_modules`，而是与宿主共用同一份包实例——这一点对 `@deepseek-ai/dsh-scope` 是硬要求：作用域标签是模块内的 `Symbol`，两份实例会让工具投射静默失效（见「连接状态语义」的作用域故障）。如果面板报「作用域隔离失败」，先确认这个配置没被改掉。
 
@@ -484,7 +488,7 @@ DSH 已经有一个接 skillhub 的第三方插件（`@cocofhu/skillhub`），�
 
 - **根 context**：官方组合 API 认的是启动器挂 include 时用的那个根 `ctx`（内部 `WeakMap<Context, Entry>`），
   插件自己的派生 ctx 取不到；本层统一用 `ctx.root`。
-- **移除前先标 `disabled`**：`cordis-plugin-loader@1.0.6`（0.2.1 宿主）在插件卸载时会
+- **移除前先标 `disabled`**：`cordis-plugin-loader@1.0.6`（0.2.1 那一代，已不在支持窗口内）在插件卸载时会
   `fiber.entry.parent.tree.write()`，对 include 子树条目就是 `Include.write()`——而它写的是
   **已应用树**（base + patch 行），于是"删一台服务器"可能把兄弟服务器的行烙进 `cordis.yml`。
   卸载钩子唯一的早退判据是 `fiber.entry.disabled`，所以行在 reconcile 之前先置位。
@@ -600,7 +604,7 @@ toolsTokens, messageTokens } }`，要读的 `toolsTokens` 在里层。装配处�
 `test/context-report-host.test.mjs`，喂的是**宿主真实形状**，钉的就是这条接缝。
 
 顺带记一条风险：宿主把这个投影的读取方式标成了 deprecated——`ctx.sessionProjections.stateOf(session,
-key)` 仍在（0.2.1-rc.5 / 0.2.2-rc.3 / rc.5 三代形状一致，且每个 key 只 warn 一次），但官方推荐的是
+key)` 仍在（`0.2.2-rc.4` / `rc.5` 与 `0.3.0-rc.1` 上形状一致，且每个 key 只 warn 一次），但官方推荐的是
 「awaited registration 的 handle」。宿主侧没有别的公开读法（`tokenMeter` 只暴露 `measure` /
 `contextPressure` / `estimateMessage`），所以这里继续用两参形式；哪天宿主把它删掉，表现会是「占上下文」
 又回到「—」（`try` 里接住错误、只打一条 warn），不会让面板崩——所以每次升基线时，工具卡那一格要人眼

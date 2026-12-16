@@ -30,7 +30,7 @@
 // 判据很简单：这里出去的中文，客户端就再也翻不了。
 //
 // 五类对应宿主真实存在的东西，不多编一类：
-//   · `system`      ← `system/message`（系统提示词，多次改写取最后一条）
+//   · `system`      ← `system/message`（系统提示词，按存活节点合计；不取末条，也不累加历史事件）
 //   · `tools`       ← 请求头里的 `tools` schema + `developer/message`（source `tool-registry`）
 //   · `tool-result` ← `tool/result`（按工具名合并）
 //   · `attachment`  ← 消息里的 `image` 块（截图/图片附件）
@@ -144,12 +144,24 @@ const firstLine = (text) => {
 }
 
 /**
+ * 一次请求的**提示词规模**：输入 + 缓存读 + 缓存写。
+ *
+ * 这个公式只有这一处：逐轮、命中率分母、会话合计、「新增」全部读它。
+ * 口径与宿主 `token-meter` 的 `pressureFrom` 一致（`usage-projection.ts:77–79`），
+ * 少算缓存写会让 `input=100, cacheRead=100, cacheWrite=800` 显示成 200（真机反例，
+ * 正确值 1000）。
+ */
+export function promptTokensOf(usage) {
+	return Number(usage?.inputTokens ?? 0) + Number(usage?.cacheReadTokens ?? 0) + Number(usage?.cacheWriteTokens ?? 0)
+}
+
+/**
  * 逐轮用量：每个 turn 取**该轮最后一次成功请求**的提示词规模。
  *
- * 为什么是"最后一次"而不是求和：`usage.inputTokens` + `usage.cacheReadTokens`
- * 已经是"这一请求整个上下文的规模"，同轮多次请求是同一份上下文的不同快照；
- * 求和得到的是"这一轮烧了多少 token"（计费口径），不是"上下文有多大"。这个面板回答
- * 后者，所以取末次并写明口径。计费口径另给 `billed`（各次之和），不混为一谈。
+ * 为什么是"最后一次"而不是求和：提示词规模已经是"这一请求整个上下文有多大"，
+ * 同轮多次请求是同一份上下文的不同快照；求和得到的是"这一轮烧了多少 token"（计费口径），
+ * 不是"上下文有多大"。这个面板回答后者，所以取末次并写明口径。计费口径另给 `billed`
+ * （各次之和），不混为一谈。
  */
 export function foldTurnUsage(events) {
 	const rows = new Map()
@@ -159,13 +171,14 @@ export function foldTurnUsage(events) {
 		const usage = event?.data?.usage
 		if (!usage) continue
 		const turn = Number(event?.data?.turn)
-		const prompt = Number(usage.inputTokens ?? 0) + Number(usage.cacheReadTokens ?? 0)
+		const prompt = promptTokensOf(usage)
 		const row = Number.isFinite(turn) ? rows.get(turn) : undefined
 		const next = {
 			turn: Number.isFinite(turn) ? turn : 0,
 			at: Number(event?.time ?? 0),
 			prompt,
 			cacheRead: Number(usage.cacheReadTokens ?? 0),
+			cacheWrite: Number(usage.cacheWriteTokens ?? 0),
 			output: Number(usage.outputTokens ?? 0),
 			requests: (row?.requests ?? 0) + 1,
 			billed: (row?.billed ?? 0) + Number(usage.totalTokens ?? 0),
@@ -352,6 +365,52 @@ const addTo = (entry, field, value) => {
 }
 
 /**
+ * 0.3 压缩/重建写入的 `system/message` **空替换墓碑**：
+ * `surfaceOp: { op: 'replace', ... }` 且 `message.content` 是空数组、字符账为 0。
+ *
+ * 它覆盖旧节点是结构事实（所以重放时仍要先执行替换），但它本身不是一条"存活的内容节点"。
+ * 把它计进 `systemItem.count` 会让系统提示词条数虚增；它对应的 token 价格也是 0
+ * （宿主 `estimateSystemMessage` 对空内容返回 0），跳过它不会少算 token。
+ */
+function isEmptySystemTombstone(entry) {
+	if (entry?.kind !== 'system') return false
+	const op = entry.event?.surfaceOp
+	if (op === undefined || op === 'append') return false
+	const content = entry.message?.content
+	return Array.isArray(content) && content.length === 0 && splitMessageChars(entry.message).total === 0
+}
+
+/**
+ * 当前**存活**的 `system/message` 条目。
+ *
+ * 有 measurement 时 `pricedNodes` 已经是宿主投影的存活集合（`breakdown.systems`），直接用它
+ * （同样滤掉空替换墓碑——宿主在压缩/重建后会把墓碑节点留在 surface 上）；
+ * 没有时只能按日志里的 `surfaceOp` 重放：`append` 是新节点，`replace` 覆盖它命中的区间。
+ * 没有 surfaceOp 的历史日志按"事件顺序即节点顺序"读——那是估算，因此 token 仍留 null。
+ * 两种来源都不允许"把全部历史事件累加成当前真实值"。
+ */
+function survivingSystemEntries(surface, priced) {
+	const systems = surface.filter((entry) => entry.kind === 'system')
+	if (priced) return systems.filter((entry) => !isEmptySystemTombstone(entry))
+	const surviving = []
+	for (const entry of systems) {
+		const op = entry.event?.surfaceOp
+		if (op !== undefined && op !== 'append') {
+			const start = Number(op.startSeq)
+			const end = Number(op.endSeq)
+			if (Number.isFinite(start) && Number.isFinite(end)) {
+				for (let index = surviving.length - 1; index >= 0; index -= 1) {
+					if (surviving[index].seq >= start && surviving[index].seq <= end) surviving.splice(index, 1)
+				}
+			}
+		}
+		if (isEmptySystemTombstone(entry)) continue
+		surviving.push(entry)
+	}
+	return surviving
+}
+
+/**
  * 组装报告。
  *
  * 入参全部是**已经取到的宿主事实**，本函数不碰 ctx：这样它能在没有宿主的测试里真跑，
@@ -420,8 +479,10 @@ export function buildContextReport(input) {
 	const conversationByTurn = new Map()
 	const toolItems = new Map()
 	const kindTotals = Object.fromEntries(CONTEXT_KINDS.map((kind) => [kind, { tokens: null, chars: 0 }]))
-	let systemItem = null
 	let attachmentItem = null
+	// 系统提示词按**当前存活节点**合计（不是"取末条"，也不是"累加全部历史事件"）：
+	// 有 measurement 时用宿主投影的存活集合，没有时按 surfaceOp 重放（见 survivingSystemEntries）。
+	const systemEntries = survivingSystemEntries(surface, pricedNodes.length > 0)
 	// `developer/message`（source `tool-registry`）的字符与价格：并入「工具定义」那一行，
 	// 不再单列成「工具注册消息」。理由很实际——用户不需要知道"宿主管这叫注册消息"，
 	// 他只需要知道"工具这一块一共占多少"。多列一行只是把同一个答案拆成两半。
@@ -438,23 +499,8 @@ export function buildContextReport(input) {
 		const { total, byKind } = splitMessageChars(message)
 		const tokens = entry.tokens
 
-		if (kind === 'system') {
-			// 系统提示词只有最后一条生效（改写时后覆盖前），所以**合计也是覆盖**而不是累加：
-			// 累加会把 5 条历史改写都算进去（真机：合计 120K、明细 24.7K，图例与列表自相矛盾）。
-			ensureKind('system').chars = total
-			ensureKind('system').tokens = Number.isFinite(tokens) ? tokens : null
-			systemItem = {
-				id: 'system',
-				kind: 'system',
-				// 系统提示词的首行是**内容**（给读者一个"这条是什么"的抓手），不是界面文案。
-				preview: firstLine(systemText(message)) || null,
-				tokens,
-				chars: total,
-				count: 1,
-				turn: null,
-			}
-			continue
-		}
+		// 系统提示词在循环外按存活节点单独合计（见 systemEntries）。
+		if (kind === 'system') continue
 
 		ensureKind(kind).chars += total
 		addTo(ensureKind(kind), 'tokens', tokens)
@@ -499,6 +545,34 @@ export function buildContextReport(input) {
 		if (Number.isFinite(tokens)) item.tokens = (item.tokens ?? 0) + tokens * (1 - (attachmentChars > 0 && total > 0 ? attachmentChars / total : 0))
 		conversationByTurn.set(turn, item)
 	}
+
+	// 系统提示词：明细一行、合计同一个数，都来自存活节点集合。
+	// 有价格时才有 token 真值；任何一条缺价就整体留 null（未知仍是未知），不把部分和冒充合计。
+	let systemChars = 0
+	let systemTokens = 0
+	let systemPriced = systemEntries.length > 0
+	let systemPreview = null
+	for (const entry of systemEntries) {
+		systemChars += splitMessageChars(entry.message).total
+		if (Number.isFinite(entry.tokens)) systemTokens += entry.tokens
+		else systemPriced = false
+		// 首行是**内容**（给读者一个"这条是什么"的抓手），不是界面文案；取最近一条存活节点。
+		const preview = firstLine(systemText(entry.message))
+		if (preview) systemPreview = preview
+	}
+	const systemItem = systemEntries.length === 0
+		? null
+		: {
+			id: 'system',
+			kind: 'system',
+			preview: systemPreview,
+			tokens: systemPriced ? systemTokens : null,
+			chars: systemChars,
+			count: systemEntries.length,
+			turn: null,
+		}
+	ensureKind('system').chars = systemChars
+	ensureKind('system').tokens = systemPriced ? systemTokens : null
 
 	// 工具定义：数量与价格都来自请求头/投影（宿主口径），读不到就 null，不编 0。
 	const toolCount = Array.isArray(header?.tools) ? header.tools.length : null
@@ -612,10 +686,11 @@ export function buildContextReport(input) {
 		cache: {
 			prompt: lastTurn ? lastTurn.prompt : null,
 			cacheRead: lastTurn ? lastTurn.cacheRead : null,
-			// 命中率的分母是**提示词规模**（含缓存读），分子是缓存命中部分。
+			cacheWrite: lastTurn ? lastTurn.cacheWrite : null,
+			// 命中率的分母是**提示词规模**（输入 + 缓存读 + 缓存写），分子是缓存命中部分。
 			hitRate: lastTurn && lastTurn.prompt > 0 && Number.isFinite(lastTurn.cacheRead) ? lastTurn.cacheRead / lastTurn.prompt : null,
 			sessionHitRate: usage.billed.prompt > 0 ? usage.billed.cacheRead / usage.billed.prompt : null,
-			// 「新增」= 这次请求里真正要重新算的那部分（未命中缓存的输入）。
+			// 「新增」= 这次请求里真正要重新算的那部分（未命中缓存的输入，含缓存写入）。
 			fresh: lastTurn ? Math.max(0, lastTurn.prompt - (lastTurn.cacheRead ?? 0)) : null,
 		},
 		tools: {

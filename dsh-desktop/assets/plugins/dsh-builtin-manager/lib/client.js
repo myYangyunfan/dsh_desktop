@@ -515,8 +515,11 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
-      ctx.slots.inject("settings.plugins.tab", () => ctx.slots.register({
-        name: "settings.plugins.tab",
+      // 0.3.0-rc.2：设置页插件面板重构为独立 plugin-manager 面板（layout.panelInfo id=plugins），
+      // 旧 settings.plugins.tab 槽位已随 dsh-client-ui-settings-plugins 一并移除；
+      // 管理页改挂 plugin-manager 声明的 plugins.tab 槽（list/scoped root，与 market/connectors 同款）。
+      ctx.slots.inject("plugins.tab", () => ctx.slots.register({
+        name: "plugins.tab",
         id: "builtin",
         order: 20,
         label: () => dict().tab

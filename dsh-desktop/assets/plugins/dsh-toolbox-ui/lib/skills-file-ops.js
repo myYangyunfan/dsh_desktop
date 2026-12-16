@@ -136,18 +136,13 @@ async function isFile(path) {
  * 有 `SKILL.md`、文件条目以 `.md` 结尾，目录名本身可以是任何东西。收窄到技能名语法就会
  * 重新制造「合法的技能操作不了」这一类缺陷；放宽到允许多段则会跳出根。
  *
- * ⚠️ 刻意**不**额外拦 `:`（Windows 上它是 NTFS 备用数据流的语法）。
- * 理由是判据不能比宿主更严：POSIX 上 `foo:bar.md` 是**完全合法**的文件名，宿主也照收
- * （它只要求 `.md` 结尾）——拦掉它就会重新造出「宿主认可、面板操作不了」那类缺陷，
- * 也就是本轮 C1 的同一个坑。
- * 而放行它的实际影响很小：`entry` 仍是一个路径段、仍被限定在宿主报告过的根内，
- * 所以「删掉某个文件的备用数据流」并没有越过本层已有的权限边界（本层本来就能删这个根里的技能）。
- * 记在这里是为了让下一个人知道这是**权衡后的决定**，不是漏看。
+ * Windows rejects alternate streams and aliases produced by trailing dots/spaces.
  */
 function isSafeEntry(entry) {
   return entry !== '' && entry !== '.' && entry !== '..'
     && !entry.includes('/') && !entry.includes('\\')
     && !entry.includes('\0')
+    && (process.platform !== 'win32' || (!entry.includes(':') && !/[. ]$/.test(entry)))
 }
 
 /**
@@ -314,11 +309,13 @@ export async function scanDisabledSkills(input) {
  * 整条跳过，此时「模型能不能调用它」没有答案，编一个布尔值就是让面板撒谎。
  *
  * @param {object} target - resolveSkillTarget 的结果。
- * @returns {Promise<{ text: string, invocation: null | { modelInvocable: boolean, userInvocable: boolean } }>}
+ * @returns {Promise<{ text: string, invocation: null | { modelInvocable: boolean, userInvocable: boolean }, diagnosed: ReturnType<typeof diagnoseSkill> }>}
  */
 export async function readSkillDocument(target) {
   const text = await readFile(target.path, 'utf8')
-  return { text, invocation: diagnoseSkill(text).invocation ?? null }
+  // 名称、诊断与权限来自同一次解析，调用方直接复用，不再重解析同一正文。
+  const diagnosed = diagnoseSkill(text)
+  return { text, invocation: diagnosed.invocation ?? null, diagnosed }
 }
 
 /**
@@ -612,13 +609,17 @@ async function assertSkillVacant(root, name) {
  * @param {{ root: string, scope: 'global'|'project', writable?: boolean,
  *   source: { type: 'file'|'directory'|'archive', path: string }
  *     | { type: 'file', content: string }
- *     | { type: 'archive', archiveBase64: string } }} input
+ *     | { type: 'archive', archiveBase64: string },
+ *   stagingDir?: string }} input
  *   `content` / `archiveBase64` 是**浏览器上传**用的形式：浏览器拿不到宿主机路径，只能给内容。
  *   两者会在入口处落到 system tmp 再走**同一条**导入路径（zip-slip、符号链接、锁、原子提交全部复用）。
+ *   `stagingDir` 是**宿主侧/测试**的可选暂存根（默认 `tmpdir()`）：不进 RPC wire——gateway 只按
+ *   白名单字段构造调用参数，客户端给不了它；测试传各自隔离的临时根，避免并发扫描全机 tmpdir。
  * @returns {Promise<{ name: string, kind: 'flat'|'bundle', scope: string, root: string, path: string }>}
  */
 export async function importSkill(input) {
-  const { root, scope, source, writable = true } = input ?? {}
+  const { root, scope, source, writable = true, stagingDir } = input ?? {}
+  const stagingRoot = typeof stagingDir === 'string' && stagingDir !== '' ? stagingDir : tmpdir()
   if (typeof root !== 'string' || root === '') throw new Error('非法技能根目录')
   if (writable === false) throw new Error('该技能来自只读根（bundled），不可导入')
   if (source === null || typeof source !== 'object') throw new Error('缺少导入源')
@@ -628,7 +629,7 @@ export async function importSkill(input) {
   // 归一化一次，之后仍只有一条路径。
   if (source.content !== undefined || source.archiveBase64 !== undefined) {
     const isArchive = source.archiveBase64 !== undefined
-    const staging = await mkdtemp(join(tmpdir(), 'dsh-skill-upload-'))
+    const staging = await mkdtemp(join(stagingRoot, 'dsh-skill-upload-'))
     try {
       let bytes
       if (isArchive) {
@@ -651,8 +652,9 @@ export async function importSkill(input) {
       }
       const staged = join(staging, isArchive ? 'upload.zip' : 'upload.md')
       await writeFile(staged, bytes)
-      // 重入：source 已经只有 path，不会再进这个分支。
-      return await importSkill({ root, scope, writable, source: { type: isArchive ? 'archive' : 'file', path: staged } })
+      // 重入：source 已经只有 path，不会再进这个分支；stagingDir 一并传下去，
+      // 压缩包解压的暂存目录也落在调用方给的根里（默认仍是 tmpdir()）。
+      return await importSkill({ root, scope, writable, stagingDir, source: { type: isArchive ? 'archive' : 'file', path: staged } })
     } finally {
       // 暂存目录里是用户技能的原文，不管成败都必须删。
       await rm(staging, { recursive: true, force: true })
@@ -680,9 +682,9 @@ export async function importSkill(input) {
   }
 
   // 压缩包先解到临时目录再挑技能根；目录来源直接原地读，不复制一份。
-  // 临时目录放在系统 tmp 而不是技能根里：宿主会扫描技能根的每个子目录
-  // （只跳过 .system），暂存目录会被它当成一条技能。
-  const staging = type === 'archive' ? await mkdtemp(join(tmpdir(), 'dsh-skill-import-')) : undefined
+  // 临时目录放在系统 tmp（或调用方给的 stagingDir）而不是技能根里：宿主会扫描技能根的每个
+  // 子目录（只跳过 .system），暂存目录会被它当成一条技能。
+  const staging = type === 'archive' ? await mkdtemp(join(stagingRoot, 'dsh-skill-import-')) : undefined
   try {
     let tree = sourcePath
     if (type === 'archive') {

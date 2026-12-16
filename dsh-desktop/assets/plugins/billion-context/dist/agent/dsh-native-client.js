@@ -62,6 +62,17 @@ var CTX_STATUS_PATH = "/__bili/plugin/status?conversationId=dsh&fallback=latest"
 var ctxStatusPathFor = (hostSessionId) => hostSessionId === void 0 ? CTX_STATUS_PATH : `/__bili/plugin/status?conversationId=${encodeURIComponent(hostSessionId)}&fallback=latest`;
 var CTX_POLL_MS = 1e4;
 var UPSTREAM_POLL_MS = 1e4;
+var BILI_SURFACE_ATTR = "data-bili-surface";
+var BILI_SURFACE_CSS = "[data-conversation-scroll][data-bili-surface]>[data-composer-seat]:not(:has([data-approval-key],[data-question-key],[data-plan-review-key])){display:none}";
+var biliSurfaceDoc = () => globalThis.document;
+var ensureBiliSurfaceStyle = () => {
+  const doc = biliSurfaceDoc();
+  if (doc === void 0 || doc.querySelector("style[data-bili-surface]") !== null) return;
+  const style = doc.createElement("style");
+  style.setAttribute("data-bili-surface", "");
+  style.textContent = BILI_SURFACE_CSS;
+  doc.head.appendChild(style);
+};
 function parseCtxStatus(raw) {
   const o = raw !== null && typeof raw === "object" ? raw : null;
   if (o === null || typeof o.ok !== "boolean") return void 0;
@@ -466,6 +477,18 @@ function apply(ctx) {
   );
   const t = ctx.locale.bind(NS);
   const contextPanel = () => (props) => {
+    const surfaceRef = (0, import_react.useRef)(null);
+    (0, import_react.useLayoutEffect)(() => {
+      ensureBiliSurfaceStyle();
+      const node = surfaceRef.current;
+      const scroll = node !== null ? node.closest("[data-conversation-scroll]") : null;
+      if (scroll === null) return;
+      const marked = scroll;
+      marked.setAttribute(BILI_SURFACE_ATTR, "");
+      return () => {
+        marked.removeAttribute(BILI_SURFACE_ATTR);
+      };
+    }, []);
     const hostSessionId = props !== void 0 && typeof props.sessionId === "string" && props.sessionId.length > 0 ? props.sessionId : void 0;
     const statusPath = ctxStatusPathFor(hostSessionId);
     const [origin, setOrigin] = (0, import_react.useState)(readOrigin());
@@ -567,7 +590,7 @@ function apply(ctx) {
     }
     return (0, import_react.createElement)(
       "div",
-      { style: { display: "flex", flexDirection: "column", height: "100%", minWidth: 0, minHeight: 0 } },
+      { ref: surfaceRef, style: { display: "flex", flexDirection: "column", height: "100%", minWidth: 0, minHeight: 0 } },
       origin !== void 0 ? (0, import_react.createElement)(
         "div",
         { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0, padding: "8px 12px" } },
@@ -731,7 +754,7 @@ function apply(ctx) {
       (0, import_react.createElement)("div", { style: { fontSize: 13, fontWeight: 600 } }, header),
       ...rows.map((r) => {
         const code = r.code !== void 0 ? ` ${r.code}` : "";
-        const s = r.nextProbeInMs !== void 0 ? Math.max(1, Math.ceil(r.nextProbeInMs / 1e3)) : void 0;
+        const s = r.nextProbeInMs !== void 0 && r.nextProbeInMs > 0 ? Math.ceil(r.nextProbeInMs / 1e3) : void 0;
         const eta = s !== void 0 ? ` \xB7 ${t("upstream_retry_hint").replace("{s}", String(s))}` : "";
         return (0, import_react.createElement)("div", { key: r.host, style: { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12, lineHeight: 1.5 } }, `${r.host} \xB7 ${r.kind}${code} \xD7${r.count}${eta}`);
       })

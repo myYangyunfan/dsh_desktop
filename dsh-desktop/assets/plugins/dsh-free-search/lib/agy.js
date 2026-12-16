@@ -13,7 +13,11 @@ import path from "node:path";
 
 export const AGY_DEFAULT_MODEL = "gemini-3.8-flash-low";
 export const AGY_DEFAULT_MAX_RESULTS = 8;
-const RUN_TIMEOUT_MS = 150_000;
+// 单次调用的上限。曾经是 150s —— 比整次搜索的总预算（SEARCH_BUDGET_MS = 30s）
+// 还长，于是 agy 一旦在链上就吃掉整个预算，排在它后面的引擎一个都跑不到。
+// 现在压到 25s，给同一次搜索的其它引擎留出时间；agy 本身要跑完整模型轮次，
+// 比普通搜索接口慢是正常的，但不该独占整次搜索。
+const RUN_TIMEOUT_MS = 25_000;
 
 export function agyBin(env = process.env) {
   return String(env.AGY_BIN ?? "").trim() || "agy";

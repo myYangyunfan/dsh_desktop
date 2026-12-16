@@ -1,3 +1,9 @@
 {
-  "commit": "133f3525c"
+  "commit": "9c4e7d4b",
+  "channel": "main",
+  "builtAt": "2026-12-06T10:27:41.937Z",
+  "source": {
+    "kind": "git",
+    "ref": "master"
+  }
 }
