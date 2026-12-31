@@ -66,6 +66,7 @@ class Receiver extends Writable {
 
     this._bufferedBytes = 0;
     this._buffers = [];
+    this._headIndex = 0;
 
     this._compressed = false;
     this._payloadLength = 0;
@@ -94,7 +95,10 @@ class Receiver extends Writable {
    * @private
    */
   _write(chunk, encoding, cb) {
-    if (this._opcode === 0x08 && this._state == GET_INFO) return cb();
+    if (this._errored || (this._opcode === 0x08 && this._state === GET_INFO)) {
+      cb();
+      return;
+    }
 
     if (
       this._maxBufferedChunks > 0 &&
@@ -127,30 +131,64 @@ class Receiver extends Writable {
   consume(n) {
     this._bufferedBytes -= n;
 
-    if (n === this._buffers[0].length) return this._buffers.shift();
+    const head = this._buffers[this._headIndex];
 
-    if (n < this._buffers[0].length) {
-      const buf = this._buffers[0];
-      this._buffers[0] = new FastBuffer(
-        buf.buffer,
-        buf.byteOffset + n,
-        buf.length - n
-      );
+    if (n === head.length) {
+      this._headIndex++;
 
-      return new FastBuffer(buf.buffer, buf.byteOffset, n);
+      if (
+        !this._fin &&
+        !this._compressed &&
+        this._state === GET_DATA &&
+        head.length !== head.buffer.byteLength
+      ) {
+        //
+        // The payload of non-final fragments is copied into unpooled buffers to
+        // not retain the whole underlying backing `ArrayBuffer` until the
+        // message is complete.
+        //
+        const dst = Buffer.allocUnsafeSlow(n);
+        dst.set(head);
+        return dst;
+      }
+
+      return head;
     }
 
-    const dst = Buffer.allocUnsafe(n);
+    if (n < head.length) {
+      this._buffers[this._headIndex] = new FastBuffer(
+        head.buffer,
+        head.byteOffset + n,
+        head.length - n
+      );
+
+      if (!this._fin && !this._compressed && this._state === GET_DATA) {
+        const dst = Buffer.allocUnsafeSlow(n);
+        dst.set(new Uint8Array(head.buffer, head.byteOffset, n));
+        return dst;
+      }
+
+      return new FastBuffer(head.buffer, head.byteOffset, n);
+    }
+
+    let dst;
+
+    if (!this._fin && !this._compressed && this._state === GET_DATA) {
+      dst = Buffer.allocUnsafeSlow(n);
+    } else {
+      dst = Buffer.allocUnsafe(n);
+    }
 
     do {
-      const buf = this._buffers[0];
+      const buf = this._buffers[this._headIndex];
       const offset = dst.length - n;
 
       if (n >= buf.length) {
-        dst.set(this._buffers.shift(), offset);
+        dst.set(buf, offset);
+        this._headIndex++;
       } else {
         dst.set(new Uint8Array(buf.buffer, buf.byteOffset, n), offset);
-        this._buffers[0] = new FastBuffer(
+        this._buffers[this._headIndex] = new FastBuffer(
           buf.buffer,
           buf.byteOffset + n,
           buf.length - n
@@ -161,6 +199,18 @@ class Receiver extends Writable {
     } while (n > 0);
 
     return dst;
+  }
+
+  /**
+   * Flushes already consumed buffers.
+   *
+   * @private
+   */
+  flushConsumedBuffers() {
+    if (this._headIndex === 0) return;
+
+    this._buffers.splice(0, this._headIndex);
+    this._headIndex = 0;
   }
 
   /**
@@ -191,11 +241,13 @@ class Receiver extends Writable {
           break;
         case INFLATING:
         case DEFER_EVENT:
+          this.flushConsumedBuffers();
           this._loop = false;
           return;
       }
     } while (this._loop);
 
+    this.flushConsumedBuffers();
     if (!this._errored) cb();
   }
 
@@ -211,7 +263,23 @@ class Receiver extends Writable {
       return;
     }
 
-    const buf = this.consume(2);
+    let buf = this._buffers[this._headIndex];
+
+    if (buf.length > 2) {
+      //
+      // Only advance `this._buffers[this._headIndex]` by 2 bytes. The first 2
+      // bytes can be read directly from `buf` without allocating another buffer
+      // via `this.consume(2)`.
+      //
+      this._bufferedBytes -= 2;
+      this._buffers[this._headIndex] = new FastBuffer(
+        buf.buffer,
+        buf.byteOffset + 2,
+        buf.length - 2
+      );
+    } else {
+      buf = this.consume(2);
+    }
 
     if ((buf[0] & 0x30) !== 0x00) {
       const error = this.createError(

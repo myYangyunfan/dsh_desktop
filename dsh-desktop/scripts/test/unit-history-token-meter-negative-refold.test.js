@@ -179,7 +179,7 @@ test('真实已装 bundle：0.1.5-rc.1 已原生化（0.1.6 升 ver5，0.2.1-rc.
   assert.equal(r.status, 'anchor-missing', '内核重写 contextBreakdown（节点式），旧夹取锚点已消失 → 补丁退役');
   assert.equal(r.src, undefined, '退役态不得改写真字节');
   assert.equal(extractStateVersion(installed, 'contextBreakdown'), 7, '真字节 contextBreakdown 应为 ver7（0.3.0-rc.2 再次升版）');
-  assert.equal(extractStateVersion(installed, 'tokenUsage'), 2, '真字节 tokenUsage 应仍 ver2');
+  assert.equal(extractStateVersion(installed, 'tokenUsage'), 3, '真字节 tokenUsage 应为 ver3（0.4.0-rc.2 升版）');
 });
 
 // ===========================================================================

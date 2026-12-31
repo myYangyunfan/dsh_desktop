@@ -1,3 +1,45 @@
+import {
+  SEARCH_PROFILES,
+  SEARCH_TIERS,
+  DEFAULT_SEARCH_BUDGET_MS,
+  PROFILE_BUDGET_MS,
+  SEARCH_BUDGET_MIN_MS,
+  SEARCH_BUDGET_MAX_MS,
+  SEARCH_BUDGET_STEP_MS,
+  MULTI_RESULTS_DEFAULT,
+  MULTI_RESULTS_MAX,
+  normalizeSearchProfile,
+  tierOf,
+  profileAppliesTo,
+  profileWantsMulti,
+  normalizeSearchBudgetMs,
+  effectiveSearchBudgetMs,
+  effectiveMaxEngines,
+  effectiveMinSources,
+  normalizeMultiMaxResults,
+} from "./search_tiers.js";
+
+export {
+  SEARCH_PROFILES,
+  SEARCH_TIERS,
+  DEFAULT_SEARCH_BUDGET_MS,
+  PROFILE_BUDGET_MS,
+  SEARCH_BUDGET_MIN_MS,
+  SEARCH_BUDGET_MAX_MS,
+  SEARCH_BUDGET_STEP_MS,
+  MULTI_RESULTS_DEFAULT,
+  MULTI_RESULTS_MAX,
+  normalizeSearchProfile,
+  tierOf,
+  profileAppliesTo,
+  profileWantsMulti,
+  normalizeSearchBudgetMs,
+  effectiveSearchBudgetMs,
+  effectiveMaxEngines,
+  effectiveMinSources,
+  normalizeMultiMaxResults,
+};
+
 // #69 Phase 1（第一批）：multi 模式的执行策略——纯函数，便于离线断言。
 //
 // 为什么单独成文件：这几个判断（并发上限怎么取、目标成功数怎么补跑）跑在
@@ -11,59 +53,9 @@
 //      结果并附提示，绝不丢弃有效证据、绝不因此让整次搜索失败。
 // 另有兼容硬约束：默认值必须让现有行为完全不变，升级对用户透明。
 
-/**
- * #69 第二步（第一小块）：搜索强度档位。
- *
- * 这一层只决定「走单引擎还是多引擎」，不改变 multi 内部的执行细节 —— 并发上限
- * 和目标成功数仍由 multiMaxEngines / multiMinSources 控制。
- *
- *   off       跟随现有 provider 设置（默认，升级行为完全不变）
- *   fast      单引擎（走 auto 路径，带顺序回退）
- *   balanced  单引擎（暂与 fast 相同；升级到多引擎是下一小块）
- *   deep      多引擎（multi 路径）
- *
- * 档位只在 provider 是 auto / multi / 空时生效：用户点名了某个引擎，就不该被
- * 档位改掉。
- */
-export const SEARCH_PROFILES = ["off", "fast", "balanced", "deep"];
-
-/** 非法的档位值一律归 off —— 配置被手改坏时退回今天的默认行为。 */
-export function normalizeSearchProfile(value) {
-  const key = String(value ?? "").trim().toLowerCase();
-  return SEARCH_PROFILES.includes(key) ? key : "off";
-}
-
-/**
- * 档位要不要接管路由。
- *
- * 显式指定引擎（request.engine 或 provider 是具体引擎名）时一律不接管：
- * 那是比档位更具体的选择。
- */
-export function profileAppliesTo(profile, configuredProvider) {
-  const mode = normalizeSearchProfile(profile);
-  if (mode === "off") return false;
-  const provider = String(configuredProvider ?? "").trim();
-  return provider === "" || provider === "auto" || provider === "multi";
-}
-
-/** deep = 多引擎；fast / balanced = 单引擎。off 交给调用方原来的分支。 */
-export function profileWantsMulti(profile) {
-  return normalizeSearchProfile(profile) === "deep";
-}
-
-/**
- * multi 的并发上限：显式配置优先，没配才用档位的默认值。
- *
- * 这样「Deep」在默认池上跑 6 个，而用户自己填过 3 的仍然是 3 —— 数字是更具体
- * 的意图，档位不该覆盖它。
- */
-export const PROFILE_CEILINGS = { fast: 1, balanced: 3, deep: 6 };
-
-export function effectiveMaxEngines(configuredMax, profile) {
-  const configured = Number(configuredMax);
-  if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
-  return PROFILE_CEILINGS[normalizeSearchProfile(profile)] ?? 0;
-}
+// 搜索档位（统一后的单一档位）与预算/并发/目标源数默认值都在
+// lib/search_tiers.js：前端设置页、后端路由、提示词预览共用同一张表。
+// 这里只保留 multi 执行策略相关的纯函数，并 re-export 兼容旧导入。
 
 /** 0 / 非数字 / 负数 一律视为「不限制」，保证未配置时行为与今天一致。 */
 export function resolveMaxEngines(value, poolSize) {
@@ -72,10 +64,78 @@ export function resolveMaxEngines(value, poolSize) {
   return Math.min(Math.floor(n), poolSize);
 }
 
+/** Rotate a list left by offset % length (pure, deterministic). */
+export function rotateGroup(items, offset = 0) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length <= 1) return list.slice();
+  const n = Math.floor(Number(offset) || 0);
+  const shift = ((n % list.length) + list.length) % list.length;
+  if (shift === 0) return list.slice();
+  return [...list.slice(shift), ...list.slice(0, shift)];
+}
+
 /**
- * 从候选池里挑出本次实际执行的引擎。
- * 只做「取前 N」，保持池内顺序——池内顺序就是用户在 zhPool/enPool 里配的优先级，
- * 未经用户许可不重排（轮换是后续批次的事）。
+ * Shared candidate ordering & optional rotation for BOTH `auto` and `multi` paths.
+ *
+ * - Always deduplicates and keeps only truthy string ids.
+ * - Filters out ineligible candidates when `isEligible(engine)` is supplied.
+ * - When `rotate` is true, rotates ONLY within equivalent capability tiers so
+ *   rotation never promotes a non-time-capable engine ahead of a time-capable one
+ *   (when `timeRange` is active) or a keyed engine ahead of a keyless one
+ *   (when `keylessFirst` is active).
+ * - When `maxEngines > 0`, returns `selected` capped at `maxEngines` and
+ *   `fallbacks` holding the remaining eligible candidates.
+ */
+export function planCandidates(candidates, {
+  isEligible,
+  timeRange = false,
+  isTimeCapable,
+  keylessFirst = false,
+  isKeyless,
+  rotate = false,
+  rotationOffset = 0,
+  maxEngines = 0,
+} = {}) {
+  const seen = new Set();
+  const ordered = [];
+  for (const raw of Array.isArray(candidates) ? candidates : []) {
+    if (typeof raw !== "string" || !raw || seen.has(raw)) continue;
+    seen.add(raw);
+    if (typeof isEligible === "function" && !isEligible(raw)) continue;
+    ordered.push(raw);
+  }
+  let ranked = ordered;
+  if (rotate && ordered.length > 1) {
+    const tierOfEngine = (engine) => {
+      const timeRank = timeRange && typeof isTimeCapable === "function"
+        ? (isTimeCapable(engine) ? 0 : 1)
+        : 0;
+      const keyRank = keylessFirst && typeof isKeyless === "function"
+        ? (isKeyless(engine) ? 0 : 1)
+        : 0;
+      return `${timeRank}:${keyRank}`;
+    };
+    const groups = new Map();
+    const order = [];
+    for (const engine of ordered) {
+      const key = tierOfEngine(engine);
+      if (!groups.has(key)) {
+        groups.set(key, []);
+        order.push(key);
+      }
+      groups.get(key).push(engine);
+    }
+    order.sort();
+    ranked = order.flatMap((key) => rotateGroup(groups.get(key), rotationOffset));
+  }
+  const selected = selectEngines(ranked, maxEngines);
+  const selectedSet = new Set(selected);
+  const fallbacks = ranked.filter((engine) => !selectedSet.has(engine));
+  return { ordered: ranked, selected, fallbacks };
+}
+
+/**
+ * 从候选池里挑出本次实际执行的引擎（默认保持池内顺序；需要轮换时请用 planCandidates）。
  */
 export function selectEngines(engines, configuredMax) {
   const list = Array.isArray(engines) ? engines.filter((e) => typeof e === "string" && e) : [];
@@ -105,29 +165,6 @@ export function planTopUp({ attempted = [], succeeded = 0, minSources = 1, chain
 export function describeTarget({ minSources = 1, achieved = 0 } = {}) {
   if (achieved >= minSources) return null;
   return `sourcesTarget: ${minSources}, achieved: ${achieved}`;
-}
-
-/**
- * 执行档位（#69 §1）。**只复用现有两个旋钮**：并发上限 + 目标成功源数。
- * 不新增后端配置——UI 点档位就是把这两个数字写进去，手改数字即回到「自定义」。
- * 这样零迁移、零缓存键影响，且在 planner 统一之前不改变任何现有语义。
- */
-export const MULTI_PRESETS = {
-  fast: { maxEngines: 1, minSources: 1 },
-  balanced: { maxEngines: 3, minSources: 1 },
-  deep: { maxEngines: 6, minSources: 2 },
-};
-
-/** 由当前 (上限, 目标源数) 反推档位名；不匹配任何档位时返回 "custom"。 */
-export function presetForSettings(maxEngines, minSources) {
-  const max = Number(maxEngines);
-  const min = Number(minSources);
-  const normMax = Number.isFinite(max) && max > 0 ? Math.floor(max) : 0;
-  const normMin = Number.isFinite(min) && min > 0 ? Math.floor(min) : 1;
-  for (const [id, p] of Object.entries(MULTI_PRESETS)) {
-    if (p.maxEngines === normMax && p.minSources === normMin) return id;
-  }
-  return "custom";
 }
 
 /**
@@ -281,8 +318,6 @@ export const REQUIRED_CREDENTIALS = {
   metaso: [{ env: "METASO_API_KEY", settings: "metasoApiKey" }],
   yandex: [{ env: "YANDEX_API_KEY", settings: "yandexApiKey" }],
   yuanbao: [{ env: "TENCENTCLOUD_WSA_APIKEY", settings: "yuanbaoApiKey" }],
-  specstream: [{ env: "SPECSTREAM_API_KEY", settings: "specstreamApiKey" }],
-  tapline: [{ env: "TAPLINE_API_KEY", settings: "taplineApiKey" }],
   searchapi: [{ env: "SEARCHAPI_API_KEY", settings: "searchapiApiKey" }],
   serpapi: [{ env: "SERPAPI_API_KEY", settings: "serpapiApiKey" }],
   doubao: [
@@ -291,12 +326,6 @@ export const REQUIRED_CREDENTIALS = {
   ],
   zhihu_global: [{ env: "ZHIHU_API_KEY", settings: "zhihuApiKey" }],
   zhihu_site: [{ env: "ZHIHU_API_KEY", settings: "zhihuApiKey" }],
-  openai: [{ env: "OPENAI_API_KEY", settings: "openaiApiKey" }],
-  gemini: [
-    { env: "GEMINI_API_KEY", settings: "geminiApiKey" },
-    { env: "GOOGLE_API_KEY", settings: null },
-  ],
-  claude: [{ env: "ANTHROPIC_API_KEY", settings: "claudeApiKey" }],
 };
 
 /** 该引擎需要哪些凭据描述符；不需要凭据（免 key / 有兜底）时返回 null。 */

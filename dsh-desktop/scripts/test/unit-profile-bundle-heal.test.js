@@ -279,7 +279,8 @@ test('applyAppBootBundleGuard: 真实 vendored 文件（两种状态均成立）
 // rc.2 dsh-app-boot/lib/index.js 的三处锚点（实测各 hits=1），逐字照抄。
 const PL_USER = '\t\t...initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? [],';
 const PL_HOME = '\t\t...loadOptionalPatches(binName, join(context.home, "cordis.patch.yml")) ?? [],';
-const PL_INSERT = 'function readProfilePatches(binName, context, initialProfile) {';
+// 0.4.0-rc.2 added the trailing `warn` diagnostic sink.
+const PL_INSERT = 'function readProfilePatches(binName, context, initialProfile, warn) {';
 
 function patchLayerFixture() {
   return [

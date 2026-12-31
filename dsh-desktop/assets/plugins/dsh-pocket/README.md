@@ -4,7 +4,7 @@
 
 <h1 align="center">DSH Pocket</h1>
 
-<p align="center"><a href="README.en.md">English</a> | <a href="README.md">中文</a></p>
+<p align="center"><a href="README.en.md">English</a> | <a href="README.md">中文</a> | <a href="README.ja.md">日本語</a></p>
 
 <p align="center"><a href="https://trendshift.io/repositories/166736?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-166736" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/166736/daily?language=JavaScript" alt="shaobeichen%2Fdsh-pocket | Trendshift" width="250" height="55"/></a></p>
 
@@ -40,6 +40,23 @@ DSH Pocket 就是干这个的：**装上它，手机扫个码，就能实时看�
   <img src="docs/interface.jpg" alt="手机上的 DSH 界面" width="100%">
 </p>
 
+## ❤️ 赞助商
+
+> [想让你的品牌出现在这里？](mailto:shaobeichen@outlook.com) · 微信：**shaobeichen01**
+
+<details open>
+<summary>点击折叠</summary>
+
+感谢以下赞助商对 dsh-pocket 持续开发的支持：
+
+<!-- 新增赞助商：复制下方示例行，把 [LOGO] 换成 <img src="docs/sponsors/your-brand.png" alt="品牌名" width="96" height="96">，文案换成品牌简介与链接 -->
+
+| 赞助商 | 简介 |
+| --- | --- |
+| `[LOGO]` | **品牌名称**<br>一句话介绍（做什么、适合谁）。 **[了解更多 →](https://example.com)** |
+
+</details>
+
 ## ✨ 特性
 
 | 特性                    | 说明                                                                                                                                                                               |
@@ -62,7 +79,10 @@ DSH Pocket 就是干这个的：**装上它，手机扫个码，就能实时看�
 
 ## 🚀 怎么用
 
-**入口在哪**：安装完成并重启 `dsh web` 后，打开 **设置**，左侧边栏就能看到 **「手机访问」** 入口（和「通用设置」「模型」同级）：
+**入口在哪**：安装完成并重启 `dsh web` 后，有两个入口打开同一个手机访问页（任选其一）：
+
+1. **主界面左侧边栏**：与「插件」「自动化任务」同排的 **「手机访问」**（新版 DSH 客户端支持；老版本未开放侧边栏插槽时自动隐藏，不影响使用）
+2. **设置 → 手机访问**：和「通用设置」「模型」同级，所有版本均可用：
 
 <p align="center">
   <img src="docs/entry.jpg" alt="手机访问入口" width="70%">
@@ -111,6 +131,10 @@ npx @deepseek-ai/dsh web
 4. 点「开启公网访问」→ 公网地址固定为你的域名，**重启不再变化**
 
 注意：命名隧道模式下公网密码**不自动轮换**（地址固定，重启后密码不变），建议配合「自定义密码」主动管理；Tunnel Token 只存本机（`$DSH_HOME/dsh-pocket/settings.json`，仅本机可读），设置页不回显。
+
+### 不使用隧道（自建反向代理，可选）
+
+已经自建了反向代理（Nginx / Caddy / frp 等）、把流量指到本机代理端口（默认 3081）的话，完全不需要 cloudflared 的随机域名：设置页公网区块把「地址模式」切到「**不使用隧道**」即可（issue #268）——在跑的隧道会立即停掉、开机也不再自动恢复。该模式下「开启公网访问」按钮的交互与原版一致：点一下（仍弹免责声明）= 允许自定义域名（你的反向代理域名）访问，按钮变为「关闭公网」；再点一下切断（代理开始拒绝公网域名请求）。公网密码依然生效（fail closed：任何陌生域名都按公网处理、强制公网密码，见下方安全节）。
 
 ## ⚠️ 安全（必读）
 

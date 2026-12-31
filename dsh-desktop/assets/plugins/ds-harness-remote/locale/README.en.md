@@ -14,6 +14,9 @@ Use **direct P2P connections** to continue using DeepSeek Harness on your work c
 - Multiple clients can use the same host at once. Each connection has its own RPC calls and data streams.
 - **Direct P2P connections first**: devices exchange data directly, with no relay server carrying session data once connected; no public IP or inbound port required on the host.
 - **End-to-end encryption throughout**: automatically fall back to TURN or Relay when a direct connection is unavailable. Relay servers cannot decrypt session content.
+- **Hive collaboration (experimental)**. Use DSH Go to bring Agents on multiple devices into group chats and assign tasks.
+- **Third-party plugin integration**. Expose Remote RPC capabilities to other plugins for calls across devices.
+- **Agent sharing**. Use [Agent Share](https://github.com/AkaraChen/agent-share) to share Agents with other devices or users.
 
 ## Get started
 
@@ -21,6 +24,10 @@ Use **direct P2P connections** to continue using DeepSeek Harness on your work c
 2. Sign in to the same account through Remote on another computer, the [browser client](https://dsh.r2049.cn/app), the [iOS app (beta)](https://github.com/liguobao/ds-harness-remote/issues/20), the [Android app](https://github.com/liguobao/ds-harness-remote/releases/latest), or [DSH Go](https://github.com/ccch1mneyyy/dsh-go).
 3. Select an online host and workspace to continue. Keep your work computer running and connected to the internet.
 
+## Recommended companions
+
 [DSH Go](https://github.com/ccch1mneyyy/dsh-go) is a third-party DeepSeek Harness Android client. It can run DSH locally on your phone or connect to DSH on your computer through this plugin.
+
+[Agent Share](https://github.com/AkaraChen/agent-share) supports sandbox isolation for Agents and works with Remote to share them with other devices or users.
 
 [Full guide](https://github.com/liguobao/ds-harness-remote/blob/main/README.md) · [Self-hosting](https://github.com/liguobao/ds-harness-remote/blob/main/apps/server/README.md) · [Report an issue](https://github.com/liguobao/ds-harness-remote/issues)

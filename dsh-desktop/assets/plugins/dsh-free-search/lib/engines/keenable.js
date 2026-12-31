@@ -15,12 +15,22 @@ export function formatKeenableRelative(days) {
 
 function extractKeenableSources(text, maxResults) {
   const sources = [];
-  const blocks = String(text).split(/\n(?=Title:)/);
+  // #229：Keenable MCP 的结果块首行现在带 `[srh_…N] ` 前缀，例如
+  // `[srh_abc1] Title: ...`。分块和字段匹配都允许可选前缀，并在提取前统一换行符。
+  const normalized = String(text).replace(/\r\n?/g, "\n");
+  const blocks = normalized.split(/\n(?=(?:\[[^\]]+\]\s*)?Title:)/);
   for (const block of blocks) {
-    const title = block.match(/^Title: (.+)$/m)?.[1];
-    const url = block.match(/^URL: (\S+)$/m)?.[1];
-    const published = block.match(/^Published: (.+)$/m)?.[1] ?? block.match(/^Acquired: (.+)$/m)?.[1];
-    const snippets = block.split(/^Snippets:$/m)[1]?.split("\n").filter((l) => l.trim()).slice(0, 3).join(" ");
+    const title = block.match(/^(?:\[[^\]]+\]\s*)?Title: (.+)$/m)?.[1]?.trim();
+    const url = block.match(/^(?:\[[^\]]+\]\s*)?URL: (\S+)$/m)?.[1];
+    const published =
+      block.match(/^(?:\[[^\]]+\]\s*)?Published: (.+)$/m)?.[1] ??
+      block.match(/^(?:\[[^\]]+\]\s*)?Acquired: (.+)$/m)?.[1];
+    const snippets = block
+      .split(/^(?:\[[^\]]+\]\s*)?Snippets:$/m)[1]
+      ?.split("\n")
+      .filter((l) => l.trim())
+      .slice(0, 3)
+      .join(" ");
     if (!url) continue;
     sources.push({
       url,

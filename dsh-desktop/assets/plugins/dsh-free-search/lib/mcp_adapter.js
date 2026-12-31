@@ -1,6 +1,9 @@
 // MCP JSON-RPC 适配器（方案 v4.3 §2.7）：知乎开放平台等 streamable-http MCP 引擎共用。
-// 零新依赖：网络只用 node 标准库（node:https；http:// 端点仅为本地单测保留——
-// 不用 undici/fetch，部分网关按指纹拦 undici，见 research.js #crawl4ai 注记）。
+// 零新依赖：直连时仍走 node:https（http:// 端点仅为本地单测保留——不用 undici/fetch，
+// 部分网关按指纹拦 undici，见 research.js #crawl4ai 注记）。
+// 配置了搜索代理（searchProxy）或环境代理（HTTP(S)_PROXY/NO_PROXY）时，复用
+// proxy_fetch / proxy.js 的代理逻辑：支持 http/https CONNECT 与 socks5，和普通
+// 搜索引擎走同一套代理判定；未配置代理时保持原来的 node:https 直连行为。
 // 协议要求全部落地：
 //  - JSON 与 SSE（text/event-stream 的 data: 行）双响应格式解析；
 //  - JSON-RPC error（envelope.error）与工具级 isError（result.isError）区分并各自抛错；
@@ -14,6 +17,8 @@
 
 import https from "node:https";
 import http from "node:http";
+import { proxyFetch, getActiveSearchProxy } from "./proxy_fetch.js";
+import { proxyForTarget, readProxyEnv } from "./proxy.js";
 
 /**
  * 解析 MCP 响应体：先按纯 JSON 解析，失败再按 SSE 帧提取。
@@ -85,11 +90,15 @@ export async function mcpCall(endpoint, headers = {}, method, params, options = 
     ...(params !== undefined ? { params } : {}),
   });
 
-  const rawText = await httpsPost(endpoint, body, {
+  const requestHeaders = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
     ...headers,
-  }, { timeoutMs, signal, label });
+  };
+  const proxyOptions = proxyOptionsFor(endpoint);
+  const rawText = proxyOptions
+    ? await proxiedPost(endpoint, body, requestHeaders, { timeoutMs, signal, label, proxyOptions })
+    : await httpsPost(endpoint, body, requestHeaders, { timeoutMs, signal, label });
 
   const envelope = parseMcpResponseText(rawText);
   if (!envelope) {
@@ -132,6 +141,67 @@ function transportFor(endpoint) {
     return new URL(endpoint).protocol === "http:" ? http : https;
   } catch {
     return https;
+  }
+}
+
+// 与普通搜索引擎一致：设置页的 searchProxy 优先；没有时再看环境代理（并遵守
+// no_proxy / 回环直连）。都没有时返回 null，继续走下面的 node:https 直连。
+function proxyOptionsFor(endpoint) {
+  const configured = getActiveSearchProxy();
+  if (configured !== "") return { searchProxy: configured };
+  try {
+    const envProxy = proxyForTarget(endpoint, readProxyEnv());
+    if (envProxy !== "") return { proxy: envProxy };
+  } catch {
+    // 非法 URL 交给下面的直连路径按原有方式报错
+  }
+  return null;
+}
+
+// 走代理时复用 proxyFetch（与普通引擎同一实现：CONNECT / SOCKS5 / no_proxy）。
+// 超时、取消和错误消息仍保持 mcpCall 原有的分类约定。
+async function proxiedPost(endpoint, body, headers, { timeoutMs, signal, label, proxyOptions }) {
+  if (signal?.aborted) throw new Error(`${label} MCP request aborted`);
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer = null;
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    timer.unref?.();
+  }
+  try {
+    const response = await proxyFetch(endpoint, {
+      method: "POST",
+      headers,
+      body,
+      signal: controller.signal,
+      redirect: "manual",
+      // 给 proxyFetch 的内部超时留一点余量，让上面的计时器决定错误文案。
+      timeoutMs: timeoutMs > 0 ? timeoutMs + 1000 : 24 * 60 * 60 * 1000,
+      ...proxyOptions,
+    });
+    const status = response.status ?? 0;
+    const text = await response.text();
+    if (status === 401 || status === 403) {
+      throw new Error(`${label} MCP authentication failed (HTTP ${status}) - check the API key`);
+    }
+    if (status < 200 || status >= 300) {
+      throw new Error(`${label} MCP HTTP ${status}: ${text.slice(0, 200)}`);
+    }
+    return text;
+  } catch (error) {
+    if (timedOut) throw new Error(`${label} MCP request timed out after ${timeoutMs}ms (timeout)`);
+    if (signal?.aborted) throw new Error(`${label} MCP request aborted`);
+    if (error instanceof Error && /MCP/.test(error.message ?? "")) throw error;
+    throw new Error(`${label} MCP request failed: ${error?.message ?? String(error)}`);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 

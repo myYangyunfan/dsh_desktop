@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { readFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
+import { Service } from "@deepseek-ai/cordis";
 import { TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import { applyRemoteMethods } from "./remote-wiring.js";
 // 包身份、让位检测的判据与更新提示都住这里（R6 第 2 步从本文件整块搬出）。
@@ -30,27 +31,31 @@ import { expressionText } from "./mcp-value-schema.js";
 import { collectImportLocations, missingEnvNames, resolveImportLocation } from "./mcp-import-sources.js";
 import { deriveMcpPhase, formatMcpLog, sanitizeMcpLog } from "./mcp-observability.js";
 import { allMcpEntries, entriesForName, projectToolSchema, revisionOf } from "./mcp-registry.js";
-import { invocationOf, listSkillViews, resolveSkillReference, resolveTargetReference, skillRowKey, skillTargetsView } from "./skills-registry.js";
+import { invocationOf, listSkillViews, resolveSkillImportTarget, resolveSkillMutationTarget, resolveSkillReference, revalidateInstalledSkillTarget, skillRowKey, skillTargetsView } from "./skills-registry.js";
 import { importSkill, readHubSource, readSkillDocument, removeSkill, scanDisabledSkills, setSkillEnabled, setSkillModelInvocable, setSkillUserInvocable, writeHubSource } from "./skills-file-ops.js";
 import { downloadHubArchive, hubCategories, hubSkillDetail, searchHubSkills } from "./skillhub.js";
 import { setOwn } from "./own-property.js";
 import { commitProfilePatches, composedRowVisible, ProfileMutationError, profileSources } from "./profile-composition.js";
 import { WHATS_NEW } from "./whats-new.js";
 import { evaluateEnvExpression, jsExpressionToTemplate, specToMcpEntry, toMcpClientConfig } from "./workspace-config.js";
-import { canonicalWorkspacePath, assertRegisteredWorkspace, knownGlobalMcpNames, loaderEntryActive, globalToolSchemas, installAgentRuntime, listWorkspaceRecords, toolsGenerationOf, liveWorkspaceAgentCount, projectConnectionsView, readWorkspaceConfigCached, reconcileWorkspaceRestricts, reconnectWorkspaceServer, resyncAgentProjections, resyncAllLiveAgents, setToolSearchDeferralProvider, setToolVisibility, toolInventoryOf, toolSearchDeniedNamesFor, workspaceConnectionDefinitions, workspaceExcludedToolNamesFor, withRegisteredWorkspaceWrite, workspaceConnectionStatus, workspaceMountErrorsView, workspaceRestrictErrorView, workspaceScopeErrorsView, workspaceToolSchemas } from "./workspace-runtime.js";
+import { agentRuntimeReady, canonicalWorkspacePath, assertRegisteredWorkspace, knownGlobalMcpNames, loaderEntryActive, globalToolSchemas, installAgentRuntime, listWorkspaceRecords, nativeToolCandidates, refreshToolSearchEvidence, toolsGenerationOf, liveWorkspaceAgentCount, projectConnectionsView, readWorkspaceConfigCached, reconcileWorkspaceRestricts, reconnectWorkspaceServer, resyncAgentProjections, resyncAllLiveAgents, setToolSearchRuntimeProvider, setToolVisibility, toolInventoryOf, withRegisteredWorkspaceWrite, workspaceConnectionStatus, workspaceMountErrorsView, workspaceRestrictErrorView, workspaceScopeErrorsView, workspaceToolSchemas } from "./workspace-runtime.js";
+import { selectRegisteredWorkspacePaths } from "./workspace-registry.js";
 import { installToolSearchRuntime, uniqueOwner } from "./tool-search-runtime.js";
 import { agentWorkspace, deferServersOf, residentServersOf, serverDeferTable, serverNamesOf, toolSearchDisabled } from "./tool-search-config.js";
-import { groupPolicyOf, normalizePolicyConfig, protectedToolNames, resolveToolLoadingPolicy, validatePolicyConfig, writablePolicy } from "./tool-loading-policy.js";
-import { readToolLoadingView } from "./tool-loading-view.js";
-import { CUSTOM_GROUPS_CONFIG_KEY, TOOL_LOADING_CONFIG_KEY, TOOL_SEARCH_CONFIG_KEY, ToolSearchConfigSchema, assertToolSearchSettingsPayload, effectiveToolSearchSettings, normalizeToolSearchSettings, pluginPatchIdentity, readCustomGroupsFromPatch, readToolLoadingPolicy, readToolSearchSettings, setCustomGroupsInPatch, setToolLoadingPolicyInPatch, setToolSearchSettingsInPatch } from "./tool-search-settings.js";
+import { groupPolicyOf, normalizePolicyConfig, protectedToolNames, resolveToolLoadingPolicy, runtimeSearchToolName, validatePolicyConfig, writablePolicy } from "./tool-loading-policy.js";
+import { readToolLoadingView, readToolSearchDiagnostics } from "./tool-loading-view.js";
+import { CUSTOM_GROUPS_CONFIG_KEY, TOOL_LOADING_CONFIG_KEY, TOOL_SEARCH_CONFIG_KEY, assertToolSearchSettingsPayload, effectiveToolSearchSettings, normalizeToolSearchSettings, pluginPatchIdentity, readCustomGroupsFromPatch, readToolLoadingPolicy, readToolSearchSettings, setCustomGroupsInPatch, setToolLoadingPolicyInPatch, setToolSearchSettingsInPatch } from "./tool-search-settings.js";
+import { TOOL_SEARCH_LIMITS } from "./tool-search-limits.js";
+import { ToolboxConfigSchema } from "./toolbox-config.js";
+import { OutputCompactorGateway } from "./compactor/index.js";
 import { normalizeCustomGroups, validateCustomGroups } from "./tool-grouping.js";
-import { agentToolLoadingPolicy, liveAgents, setAgentToolLoadingPolicy } from "./workspace-runtime.js";
+import { agentToolLoadingPolicy, liveAgentsForHost, setAgentToolLoadingPolicy } from "./workspace-runtime.js";
 // wire 上的方法名与顺序只来自这两张表（与 lib/typert.js / client descriptor 同一份定义）。
 // 导入写法逐字母一致不是风格问题：`test/package-contract.test.mjs` 按这个形状读装配点。
 import { MCP_METHODS, MCP_SERVICE, SKILL_METHODS } from "./rpc-contract.js";
 // 上下文面的数据组装（纯函数，不碰 ctx）：见 lib/context-report.js 顶部那张分工表。
 import { buildContextReport, foldRequestContext, foldRequestHeader, foldSessionMeta } from "./context-report.js";
-import { toolCatalogFor } from "./tool-catalog.js";
+import { catalogAvailability, toolCatalogFor } from "./tool-catalog.js";
 import { detectHostGeneration, TOOLS_SHAPE } from "./host-generation.js";
 
 var __runInitializers = function(thisArg, initializers, value) {
@@ -109,44 +114,28 @@ var __esDecorate = function(ctor, descriptorIn, decorators, contextIn, initializ
  */
 function toolCandidatesFor(ctx, agent, step, mode) {
 	const catalog = toolCatalogFor(ctx);
-	const shape = catalog.facts().shape;
-	// 0.2.2：作用域解析（definitions(agent, step)）精确包含全局 + Preset + 已注册项目工具，
-	// 并天然遵守 exclude/restrict/`when:false`；不再用无作用域的 definitions(undefined) 全集。
-	if (shape === TOOLS_SHAPE.DEFINITIONS) return [...catalog.definitions(agent, step)];
-	if (shape !== TOOLS_SHAPE.REGISTRY) return [];
+	const facts = catalog.facts();
+	if (facts.shape !== TOOLS_SHAPE.REGISTRY) return { status: 'unsupported', reason: 'tools-shape-not-registry' };
+	const availability = catalogAvailability(facts);
+	if (availability !== 'ready') {
+		return availability === 'failed'
+			? { status: 'failed', reason: 'tool-catalog-initialization-failed' }
+			: { status: 'waiting', reason: 'tool-catalog-not-ready' };
+	}
 	// 0.3 PTC：绑定集合与目录 scope 的 definitions(agent) 精确相等（不扣留项目注册、不挂 restrict）。
 	if (mode === 'ptc') {
-		const definitions = [...catalog.definitions(agent)];
-		// 目录尚未就绪（无 loader 的旧替身/降级宿主）：按 fail-open 补齐全局注册面，
-		// 避免把 PTC 绑定集合读成只剩 run_code（真实宿主在 agent/created 前已预热并就绪）。
-		if (!catalog.facts().hasScope) {
-			const seen = new Set(definitions.map((definition) => definition.name));
-			for (const definition of catalog.definitions(undefined)) {
-				if (!seen.has(definition.name)) { seen.add(definition.name); definitions.push(definition); }
-			}
-		}
-		return definitions;
-	}
-	// 0.3 Native：Agent 作用域可见集（已遵守宿主/Preset restrict、exclude、条件工具）
-	// ∪ 本插件自己隐藏/未注册的项目定义 ∪ 仍有效且未被 exclude 的继承层 denied 定义。
-	const byName = new Map();
-	for (const definition of catalog.definitions(agent)) byName.set(definition.name, definition);
-	const wsPath = agentWorkspace(agent);
-	for (const definition of workspaceConnectionDefinitions(ctx, wsPath)) {
-		if (!byName.has(definition.name)) byName.set(definition.name, definition);
-	}
-	const denied = toolSearchDeniedNamesFor(agent);
-	if (denied.size > 0) {
-		const excluded = workspaceExcludedToolNamesFor(agent);
-		const inherited = catalog.inheritedDefinitions(agent);
-		if (Array.isArray(inherited)) {
-			for (const definition of inherited) {
-				if (!denied.has(definition.name) || excluded.has(definition.name) || byName.has(definition.name)) continue;
-				byName.set(definition.name, definition);
-			}
+		try {
+			const definitions = catalog.definitions(agent);
+			if (!Array.isArray(definitions)) return { status: 'failed', reason: 'ptc-definitions-not-array' };
+			return { status: 'ready', definitions: [...definitions] };
+		} catch (error) {
+			return { status: 'failed', reason: 'ptc-definitions-failed', error: String(error?.message ?? error) };
 		}
 	}
-	return [...byName.values()];
+	// 0.3 Native：所选 root 的真实准入集（已遵守宿主/Preset restrict、root allow、exclude、
+	// 条件工具）＋ 本插件主动隐藏且仍被 root 准入的继承项 ＋ 可证明被 root 接受的项目定义。
+	// 独立目录 scope 看不到 root 的 allow 过滤，不能直接当候选集。
+	return nativeToolCandidates(ctx, agent);
 }
 
 function installToolSearch(ctx, settings, policyFor) {
@@ -167,6 +156,10 @@ function installToolSearch(ctx, settings, policyFor) {
 		onDiscoveryCommitted: (agent) => resyncAllLiveAgents(ctx, { agent }),
 		// 发现集投影就绪后补一次对齐（迟到的恢复种子/注册与 restrict 集合靠它补齐）。
 		onProjectionReady: () => resyncAllLiveAgents(ctx),
+		// 准入判定变化（例如完整 persona 丢掉引导段或恢复）时立刻把本会话的限制/投射对齐。
+		onEntryAdmissionChanged: (agent) => resyncAllLiveAgents(ctx, { agent }),
+		// 搜索入口在候选证据过期时先补一次完整可见性事务；恢复后同一请求继续。
+		refreshToolSearchEvidence: (agent) => refreshToolSearchEvidence(ctx, agent),
 		...settings,
 	});
 }
@@ -175,7 +168,7 @@ function installToolSearchIsolated(ctx, settings, policyFor) {
 	try {
 		const dispose = installToolSearch(ctx, settings, policyFor);
 		// `ready` 只等待会话投影就绪；能力状态仍由运行时如实报告降级或失败。
-		return { settings, dispose, ready: dispose.ready, status: () => dispose.status?.(), catalog: () => dispose.catalog?.() ?? null, searches: () => dispose.searches?.() ?? [], isVisibleFor: (agent, name) => dispose.isVisibleFor?.(agent, name) ?? true, nativeDeferralFor: (agent) => dispose.nativeDeferralFor?.(agent), error: undefined };
+		return { settings, dispose, ready: dispose.ready, status: () => dispose.status?.(), catalog: () => dispose.catalog?.() ?? null, searches: () => dispose.searches?.() ?? [], isVisibleFor: (agent, name) => dispose.isVisibleFor?.(agent, name) ?? true, nativeDeferralFor: (agent) => dispose.nativeDeferralFor?.(agent), loadStateFor: (agent, step) => dispose.loadStateFor?.(agent, step), syncCuaGuidanceFor: (agent) => dispose.syncCuaGuidanceFor?.(agent), error: undefined, get toolName() { return dispose.toolName ?? null } };
 	} catch (error) {
 		const message = `mcp-manager: ToolSearch 初始化失败，MCP 与 skills 管理仍保持可用：${error?.message ?? error}`;
 		ctx.logger?.error?.(message);
@@ -190,6 +183,9 @@ function installToolSearchIsolated(ctx, settings, policyFor) {
 			isVisibleFor: () => true,
 			// 失败时报告"没有按需隐藏"，让 0.3 Native 的 restrict 同步释放而非残留。
 			nativeDeferralFor: () => ({ mode: "native", deferred: new Set() }),
+			loadStateFor: () => ({ state: "runtime-initialization-failed", runtime: { generation: null, instance: null, retired: true }, projection: "unavailable", stepMatches: null }),
+			syncCuaGuidanceFor: () => {},
+			toolName: null,
 			status: () => ({
 				presentation: { state: "failed", reason: message },
 				nativeDeclaration: { state: "failed", reason: message },
@@ -301,15 +297,10 @@ function serviceOf(ctx, name) {
 	}
 }
 
-function hostLiveAgents(ctx, localAgents) {
-	const agents = new Set([...liveAgents(), ...(localAgents ?? [])]);
-	try {
-		const registry = serviceOf(ctx, 'agents');
-		for (const agent of registry?.list?.() ?? []) {
-			if (agent) agents.add(agent);
-		}
-	} catch { /* 注册表不可用时保留已跟踪的会话，不影响其余来源 */ }
-	return [...agents];
+function importSourceContext(ctx, payload) {
+	const requested = payload?.wsPath ? String(payload.wsPath) : "";
+	assertSourceLayer(sourceContext(requested).layer, payload?.scope);
+	return sourceContext(requested ? assertRegisteredWorkspace(ctx, requested) : "");
 }
 
 /**
@@ -353,7 +344,7 @@ function workspaceNameOf(cwd) {
  * 投影只回答**它自己那部分**状态，而本面板要的是逐事件的"谁占了多大"——那正是 snapshot
  * 的语义。它也**不复制**：宿主对整段快照做了缓存，直到下一次 append 才重算。
  */
-async function contextReportFor(ctx, payload) {
+async function contextReportFor(ctx, payload, selection = {}) {
 	const wanted = typeof payload?.sessionId === 'string' && payload.sessionId !== '' ? payload.sessionId : null;
 	// ── ① 收集活会话 ──────────────────────────────────────────────────────────
 	// ⚠️ 必须走 `ctx.get(...)`，**不能**写 `ctx.sessions`：Cordis 的属性式服务访问要求该服务
@@ -361,12 +352,16 @@ async function contextReportFor(ctx, payload) {
 	// （真机实测原话）。也不能把 'sessions' 加进主 gateway 的 inject：`inject` 是**激活条件**，
 	// 服务缺失时整个 fiber 保持不激活——为一个只读面板把 MCP 面一起拖下水不值。
 	const live = [];
-	const pushLive = (session) => {
+	const pushLive = (session, agent) => {
 		if (!session || typeof session !== 'object') return;
 		const id = typeof session.id === 'string' ? session.id : null;
 		if (id === null) return;
-		if (live.some((entry) => entry.id === id)) return;
-		live.push({ id, session });
+		const existing = live.find((entry) => entry.id === id);
+		if (existing !== undefined) {
+			if (existing.agent === undefined && agent !== undefined) existing.agent = agent;
+			return;
+		}
+		live.push({ id, session, agent });
 	};
 	// agents 先行：有 agent 才说明这个会话在被用；sessions 里可能有已加载但没人用的对象。
 	//
@@ -379,7 +374,7 @@ async function contextReportFor(ctx, payload) {
 		throw new Error('宿主没有提供会话服务（agents / sessions 都取不到），读不到任何上下文');
 	}
 	try {
-		for (const agent of hostLiveAgents(ctx, null)) pushLive(agent?.session);
+		for (const agent of liveAgentsForHost(ctx).agents) pushLive(agent?.session, agent);
 	} catch { /* agents 不可用时退回 sessions */ }
 	try {
 		for (const session of sessionsService?.list?.() ?? []) pushLive(session);
@@ -421,6 +416,7 @@ async function contextReportFor(ctx, payload) {
 		return {
 			id: entry.id,
 			session: entry.session,
+			agent: entry.agent,
 			events,
 			meta,
 			cwd: typeof entry.session?.header?.cwd === 'string' ? entry.session.header.cwd : meta.cwd,
@@ -439,6 +435,7 @@ async function contextReportFor(ctx, payload) {
 	});
 	const chosen = (wanted !== null && candidates.find((entry) => entry.id === wanted)) || ranked[0];
 	const session = chosen.session;
+	selection.agent = chosen.agent;
 
 	// ── ② 价格与压力 ──────────────────────────────────────────────────────────
 	let measurement = null;
@@ -564,13 +561,12 @@ let McpManagerGateway = (() => {
 		static inject = ["loader", "tools"];
 		// C2：插件配置面。**这是本插件第一次有 Config**——所以 schema 必须接受 `undefined`
 		// （存量 profile 的 patch 行没有 config），否则升级即等于面板消失。
-		static Config = ToolSearchConfigSchema;
+		static Config = ToolboxConfigSchema;
 		constructor(ctx, config) {
 			super(ctx, MCP_SERVICE);
 			ensureLogCapture(ctx);
 			// 装配期预热工具目录：越早创建越不会漏掉启动早期的 tools/change，也尽量早于首读就绪。
 			toolCatalogFor(ctx);
-			installAgentRuntime(ctx);
 			// MCP ToolSearch：按服务器延迟加载工具定义（docs/mcp-tool-search-design.md）。
 			// 配置走**函数**形态（活配置）：用户在面板改 defer 开关、或 loader 条目变化后，
 			// 下一次组装即生效，不重装本功能。总开关
@@ -592,17 +588,6 @@ let McpManagerGateway = (() => {
 			const toolSearchSettings = effectiveToolSearchSettings(readToolSearchSettings(config));
 			// 统一加载策略：全局这一份随插件 config 一起进内存，项目那一份由挂载路径带进会话状态。
 			// 策略是**活值**（每次视图重建重新合成），所以改完不需要重装运行时。
-			// 会话清单必须**独立于项目 MCP 挂载**地维护：没有项目配置的工作区一样有会话，
-			// 而 DSH 0.2 把大量模型可见工具放在 agent 作用域里——不记这些 agent，面板就只能看到全局那几个。
-			this.liveAgents = new Set();
-			ctx.on("agent/created", (payload) => {
-				const agent = payload?.agent;
-				if (agent) this.liveAgents.add(agent);
-			});
-			ctx.on("agent/disposed", (payload) => {
-				const agent = payload?.agent;
-				if (agent) this.liveAgents.delete(agent);
-			});
 			this.globalToolLoading = readToolLoadingPolicy(config);
 			// 自定义分组是**兄弟键**（config.customGroups）：写 toolLoading 的路径碰不到它，
 			// 反之亦然。诊断留一份，面板能如实说"有几个分组读不出来"。
@@ -615,7 +600,10 @@ let McpManagerGateway = (() => {
 			this.toolSearchRuntime = installToolSearchIsolated(ctx, toolSearchSettings, policyFor);
 			// 0.3 Native 的继承层隐藏由 per-agent `tools.restrict({ deny })` 承担：把"受管且未发现"
 			// 的延迟事实交给 workspace-runtime 同步。闭包读最新运行时，重装后自动生效。
-			setToolSearchDeferralProvider(ctx, (agent) => this.toolSearchRuntime.nativeDeferralFor?.(agent));
+			setToolSearchRuntimeProvider(ctx, {
+				nativeDeferralFor: (agent) => this.toolSearchRuntime.nativeDeferralFor?.(agent),
+				syncCuaGuidanceFor: (agent) => this.toolSearchRuntime.syncCuaGuidanceFor?.(agent),
+			});
 			// 只有 0.3（REGISTRY）才挂注册级可见性钩子：0.2.2 的隐藏完全由 assemble-decorator +
 			// tools:sdk 裁剪 + tools.guard 承担，挂了会把已连上的项目工具自己跳过注册 → 永久死锁。
 			if (detectHostGeneration(ctx).shape === TOOLS_SHAPE.REGISTRY) {
@@ -624,12 +612,16 @@ let McpManagerGateway = (() => {
 			}
 			// 闭包读 this.toolSearchRuntime：重装之后 teardown 拿到的才是最新那份 disposer。
 			ctx.effect(() => () => this.toolSearchRuntime.dispose(), "mcp-manager.toolSearch");
-			// 技能服务作为**子插件**在同一个 patch 条目内挂载（SPEC 约束 15）：
-			// cordis.patch.yml 只有一条 `- id: mcp-manager-ui / name: <包名>`，而package-contract
-			// 断言该 id 与 name 各出现恰好 1 次，所以不得为 skills 新增 patch 条目。
-			// 子插件自带 inject=["skills"]，未挂载 dsh-skill 时它只保持不激活，不影响本服务。
-			ctx.plugin(SkillsManagerGateway, {});
+			// 最后接管存活 Agent：此时策略、目录、发现投影 provider、原生可见性钩子都已就位。
+			// installAgentRuntime 先订阅再枚举；Service.init 等待首次接管及 ToolSearch 投影就绪，
+			// 让插件更新完成后存活会话的首个新请求快照仍受当前策略约束。
+			installAgentRuntime(ctx);
 			__runInitializers(this, _instanceExtraInitializers);
+		}
+		async [Service.init]() {
+			// 首次接管与工具目录都就绪后才算服务激活：否则调用方拿到服务后立即触发的
+			// 守卫/候选读取会落在目录初始化窗口里，只能降级等待。
+			await Promise.all([this.toolSearchRuntime.ready, agentRuntimeReady(this.ctx), toolCatalogFor(this.ctx).ready]);
 		}
 		async list() {
 			return listMcpServers(this.ctx, deferStateResolver(this));
@@ -727,7 +719,7 @@ let McpManagerGateway = (() => {
 			const value = String(payload?.name ?? "");
 			const rawPath = payload?.wsPath;
 			if (rawPath !== undefined) {
-				const wsPath = canonicalWorkspacePath(rawPath);
+				const wsPath = assertRegisteredWorkspace(this.ctx, rawPath);
 				return { tools: workspaceToolSchemas(this.ctx, value, wsPath).map(projectToolSchema), ambiguous: false };
 			}
 			const inventory = toolInventoryOf(this.ctx);
@@ -911,6 +903,7 @@ let McpManagerGateway = (() => {
 			const next = payload?.defer === true;
 			const requested = typeof payload?.wsPath === "string" ? payload.wsPath.trim() : "";
 			const wsPath = requested ? canonicalWorkspacePath(requested) : "";
+			if (wsPath) assertRegisteredWorkspace(this.ctx, wsPath);
 			// 作用域必须先判：只有全局（!wsPath）才拒绝宿主管辖服务器；项目里同名的合法项目 MCP
 			// 写的是项目自己的 .dsh/mcp.json，不得被宿主同名误拒。
 			if (!wsPath) {
@@ -963,7 +956,7 @@ let McpManagerGateway = (() => {
 				projectPolicy: options.projectPolicy ?? (agent === undefined ? undefined : agentToolLoadingPolicy(agent)),
 				legacyDeferServers: options.legacyDeferServers ?? deferServersOf(this.ctx, agent),
 				legacyResidentServers: options.legacyResidentServers ?? residentServersOf(this.ctx, agent),
-				protectedNames: protectedToolNames(this.toolSearchRuntime?.settings?.toolName),
+				protectedNames: protectedToolNames(runtimeSearchToolName(this.toolSearchRuntime)),
 				// 总开关在所有策略路径上统一生效（全局/项目/旧 defer/逐工具覆盖），且**不删偏好**：
 				// 关掉再看，用户设置还在。只放在 deferServersOf 里是不够的——统一策略不经过它。
 				masterSwitch: toolSearchDisabled() ? "off" : "on",
@@ -979,6 +972,7 @@ let McpManagerGateway = (() => {
 			return {
 				settings: { ...this.toolSearchRuntime.settings },
 				defaults: effectiveToolSearchSettings({}),
+				limits: TOOL_SEARCH_LIMITS,
 				configKey: TOOL_SEARCH_CONFIG_KEY,
 			};
 		}
@@ -1036,8 +1030,11 @@ let McpManagerGateway = (() => {
 				}
 			}
 		}
-		for (const agent of hostLiveAgents(this.ctx, this.liveAgents)) {
+		for (const agent of liveAgentsForHost(this.ctx).agents) {
 			if (wsPath !== undefined && agentWorkspace(agent) !== wsPath) continue;
+			// 子代理会话里的临时协议工具（例如一次性 structured_output）不属于用户的全局加载设置；
+			// 用公开的 SessionHeader.origin 区分，不按工具名字猜测来源。
+			if (agent?.session?.header?.origin === 'subagent') continue;
 			try {
 				collectScope(agent?.ctx, agent);
 			} catch (error) {
@@ -1274,6 +1271,7 @@ let McpManagerGateway = (() => {
 				diagnostics: outcome.diagnostics ?? [],
 				settings: { ...next },
 				defaults: effectiveToolSearchSettings({}),
+				limits: TOOL_SEARCH_LIMITS,
 				configKey: TOOL_SEARCH_CONFIG_KEY,
 				changed: changedLive || outcome.persisted === "applied",
 				note: changedLive || outcome.persisted === "applied"
@@ -1343,13 +1341,13 @@ let McpManagerGateway = (() => {
 			return applyManagedImport(this.ctx, admittedImport(json), mode);
 		}
 		async scanImportSources(payload) {
-			const context = sourceContext(payload?.wsPath ? canonicalWorkspacePath(String(payload.wsPath)) : "");
+			const wsPath = payload?.wsPath ? assertRegisteredWorkspace(this.ctx, String(payload.wsPath)) : "";
+			const context = sourceContext(wsPath);
 			const rows = await collectImportLocations(context, readSourceText, context.layer);
 			return { sources: rows.map(projectSourceRow) };
 		}
 		async previewImportSource(payload) {
-			const context = sourceContext(payload?.wsPath ? canonicalWorkspacePath(String(payload.wsPath)) : "");
-			assertSourceLayer(context.layer, payload?.scope);
+			const context = importSourceContext(this.ctx, payload);
 			const row = await resolveImportLocation(context, payload || {}, readSourceText);
 			if (!row.exists) throw new Error(`来源文件不存在：${row.displayPath}`);
 			if (row.error) throw new Error(row.error);
@@ -1366,9 +1364,8 @@ let McpManagerGateway = (() => {
 			return { preview, contentHash: row.contentHash, source: { label: row.label, scope: row.scope, displayPath: row.displayPath } };
 		}
 		async importSource(payload) {
-			const context = sourceContext(payload?.wsPath ? canonicalWorkspacePath(String(payload.wsPath)) : "");
+			const context = importSourceContext(this.ctx, payload);
 			const mode = payload?.mode === "replace" ? "replace" : "merge";
-			assertSourceLayer(context.layer, payload?.scope);
 			const row = await resolveImportLocation(context, payload || {}, readSourceText);
 			if (!row.exists) throw new Error(`来源文件不存在：${row.displayPath}`);
 			if (row.error) throw new Error(row.error);
@@ -1379,22 +1376,32 @@ let McpManagerGateway = (() => {
 			return context.cwd ? applyWorkspaceImport(this.ctx, context.cwd, selected, mode) : applyManagedImport(this.ctx, selected, mode);
 		}
 		async listWorkspaces() {
-			const records = await listWorkspaceRecords(this.ctx);
+			const registry = await listWorkspaceRecords(this.ctx);
+			if (!registry.ok) {
+				return {
+					ok: false,
+					workspaces: [],
+					revision: revisionOf({ ok: false, error: registry.error }),
+					error: registry.error,
+				};
+			}
 			const workspaces = [];
-			for (const record of records) {
+			for (const record of registry.records) {
 				const config = await readWorkspaceConfigCached(this.ctx, record.path);
 				workspaces.push({
+					key: record.key,
 					path: record.path,
 					name: record.title || basename(record.path),
+					sharedConfig: record.sharedConfig,
 					serverCount: config.servers.length,
 					excluded: config.exclude,
 					error: config.error || "",
 				});
 			}
-			return { workspaces, revision: revisionOf(workspaces) };
+			return { ok: true, workspaces, revision: revisionOf(workspaces) };
 		}
 		async getWorkspaceView(payload) {
-			const wsPath = canonicalWorkspacePath(String(payload?.wsPath ?? (payload?.path || "")));
+			const wsPath = assertRegisteredWorkspace(this.ctx, String(payload?.wsPath ?? (payload?.path || "")));
 			const config = await readWorkspaceConfigCached(this.ctx, wsPath);
 			// 诊断只描述**当前配置会去挂载的条目**。记录表本身没有寿命：清除者只有「同一条目再次
 			// 挂载成功」，而删除与禁用都不会再走到那条路（挂载循环直接跳过 disabled 的条目），
@@ -1432,7 +1439,7 @@ let McpManagerGateway = (() => {
 				if (!restrictError.deny.some((tool) => globalNames.some((name) => tool.startsWith(`mcp__${name}__`)))) restrictError = null;
 			}
 			const scopeErrors = currentOnly(workspaceScopeErrorsView(wsPath));
-			const liveAgents = liveWorkspaceAgentCount(wsPath);
+			const liveAgents = liveWorkspaceAgentCount(this.ctx, wsPath);
 			return {
 				path: wsPath,
 				name: basename(wsPath),
@@ -1503,6 +1510,7 @@ let McpManagerGateway = (() => {
 		//（README 明写）；项目 MCP 又不是常驻服务，所以这个终态几乎必然出现，必须有出口。
 		async reconnectWorkspaceServer(payload) {
 			const wsPath = canonicalWorkspacePath(String(payload?.wsPath || ""));
+			assertRegisteredWorkspace(this.ctx, wsPath);
 			const name = String(payload?.name || "");
 			if (!name) throw new Error("缺少 serverName");
 			const result = await reconnectWorkspaceServer(this.ctx, wsPath, name);
@@ -1561,7 +1569,7 @@ let McpManagerGateway = (() => {
 			return mutationResult("applied", diagnostics.length ? "failed" : "applied", { note: result.note, diagnostics });
 		}
 		async previewWorkspaceImport(payload) {
-			const wsPath = canonicalWorkspacePath(String(payload?.wsPath || ""));
+			const wsPath = assertRegisteredWorkspace(this.ctx, String(payload?.wsPath || ""));
 			const json = typeof payload?.json === "string" ? JSON.parse(payload.json) : payload?.json;
 			const config = await readWorkspaceConfigCached(this.ctx, wsPath);
 			if (config.error) throw new Error(config.error);
@@ -1610,7 +1618,7 @@ let McpManagerGateway = (() => {
 		// 粘贴导入吃回去，也能直接当 `.dsh/mcp.json` 放到另一个工作区。
 		// 代价写清楚：字面值（URL 里的 token、字面 header/env）会原样出现在导出结果里，界面上必须提示。
 		async exportWorkspaceJson(payload) {
-			const wsPath = canonicalWorkspacePath(String(payload?.wsPath || ""));
+			const wsPath = assertRegisteredWorkspace(this.ctx, String(payload?.wsPath || ""));
 			const config = await readWorkspaceConfigCached(this.ctx, wsPath);
 			if (config.error) throw new Error(config.error);
 			const mcpServers = {};
@@ -1653,7 +1661,7 @@ let McpManagerGateway = (() => {
 			};
 		}
 		async revealWorkspaceServer(payload) {
-			const wsPath = canonicalWorkspacePath(String(payload?.wsPath || ""));
+			const wsPath = assertRegisteredWorkspace(this.ctx, String(payload?.wsPath || ""));
 			const name = String(payload?.name || "");
 			const field = String(payload?.field || "");
 			const key = payload?.key === undefined ? undefined : String(payload.key);
@@ -1685,7 +1693,8 @@ let McpManagerGateway = (() => {
 		return { current: pluginVersion(), entries: WHATS_NEW };
 	}
 	async contextReport(payload) {
-		const report = await contextReportFor(this.ctx, payload);
+			const selection = {};
+			const report = await contextReportFor(this.ctx, payload, selection);
 		if (report.view === "overview") return report;
 		// 工具目录的状态（多少台按需、目录多大、被截了多少）是**观测**，所以跟上下文一起出，
 		// 不留在工具页。工具页只负责配置——用户的原话是"既然都有专门显示这个上下文的页面，
@@ -1705,7 +1714,8 @@ let McpManagerGateway = (() => {
 			// 目录状态取不到不影响上下文本身：面板只是不显示那一行。
 			this.ctx?.logger?.warn?.(`dsh-toolbox-ui: 目录状态读取失败：${error?.message ?? error}`);
 		}
-		return { ...report, catalog };
+			const toolSearch = readToolSearchDiagnostics(this.ctx, this.toolSearchRuntime, selection.agent);
+		return { ...report, catalog, toolSearch };
 	}
 	};
 })();
@@ -1743,8 +1753,13 @@ let SkillsManagerGateway = (() => {
 			__runInitializers(this, _instanceExtraInitializers);
 		}
 		async list(payload) {
-			const workspaces = Array.isArray(payload?.workspaces) ? payload.workspaces.map(String) : [];
-			const rows = await listSkillViews(this.ctx, { workspaces });
+			const requested = Array.isArray(payload?.workspaces) ? payload.workspaces.map(String) : [];
+			const selection = selectRegisteredWorkspacePaths(this.ctx, requested);
+			const workspaces = selection.paths;
+			const rows = await listSkillViews(this.ctx, {
+				workspaces,
+				registrySnapshot: selection.snapshot,
+			});
 			// ⚠️ 「已停用」不再是**另一个数组**，而是行上的派生态（enabled）。
 			//
 			// 旧版这里是 `{ skills, disabled }` 两组：停用 = 把 SKILL.md 改名成 .disabled，
@@ -1765,7 +1780,10 @@ let SkillsManagerGateway = (() => {
 			//
 			// 待扫的根必须来自**能力**（skillTargetsView），不能从可见行反推：某个根里的技能
 			// 全被旧机制停用时，可见行里根本没有那个根 → 它永远不被扫 → 面板零显示、也救不回来。
-			const { targets } = await skillTargetsView(this.ctx, { workspaces });
+			const { targets } = await skillTargetsView(this.ctx, {
+				workspaces,
+				registrySnapshot: selection.snapshot,
+			});
 			const migrated = [];
 			const seenKeys = new Set(skills.map((row) => row.key));
 			for (const target of targets) {
@@ -1871,16 +1889,16 @@ let SkillsManagerGateway = (() => {
 			};
 		}
 		async setEnabled(payload) {
-			const resolved = await resolveSkillReference(this.ctx, payload);
-			const result = await setSkillEnabled(resolved, payload?.enabled !== false);
+			const { target: resolved, recheck } = await resolveSkillMutationTarget(this.ctx, payload);
+			const result = await setSkillEnabled(resolved, payload?.enabled !== false, { recheck });
 			return mutationResult("applied", refreshSkillCatalog(this.ctx), result);
 		}
 		async setModelInvocable(payload) {
 			// 「允许模型自动调用」的开关：写技能文件的 disable-model-invocation。纪律与 setEnabled
 			// 完全一致——wire 只送引用、服务端核对自己算出来的目标、只读根拒绝；改写的形状规则在
 			// lib/skills-frontmatter.js，读不准时那个错误原样上抛给用户。
-			const resolved = await resolveSkillReference(this.ctx, payload);
-			const result = await setSkillModelInvocable(resolved, payload?.modelInvocable !== false);
+			const { target: resolved, recheck } = await resolveSkillMutationTarget(this.ctx, payload);
+			const result = await setSkillModelInvocable(resolved, payload?.modelInvocable !== false, { recheck });
 			return mutationResult("applied", refreshSkillCatalog(this.ctx), result);
 		}
 		async setUserInvocable(payload) {
@@ -1890,13 +1908,13 @@ let SkillsManagerGateway = (() => {
 			// 「停用」= 两个都关这一种组合。只暴露一个面的话，用户在面板里拨不回「仅手动可调用」
 			// 那一档——只能去编辑文件。补上之后面板与文件是 1:1 的，`setEnabled` 退回快捷动作。
 			// 与 setModelInvocable 共用同一个实现（setSkillInvocationFace），差别只在写哪个字段。
-			const resolved = await resolveSkillReference(this.ctx, payload);
-			const result = await setSkillUserInvocable(resolved, payload?.userInvocable !== false);
+			const { target: resolved, recheck } = await resolveSkillMutationTarget(this.ctx, payload);
+			const result = await setSkillUserInvocable(resolved, payload?.userInvocable !== false, { recheck });
 			return mutationResult("applied", refreshSkillCatalog(this.ctx), result);
 		}
 		async removeSkill(payload) {
-			const resolved = await resolveSkillReference(this.ctx, payload);
-			const result = await removeSkill(resolved);
+			const { target: resolved, recheck } = await resolveSkillMutationTarget(this.ctx, payload);
+			const result = await removeSkill(resolved, { recheck });
 			return mutationResult("applied", refreshSkillCatalog(this.ctx), result);
 		}
 		async importSkill(payload) {
@@ -1907,11 +1925,7 @@ let SkillsManagerGateway = (() => {
 			//   \`content\` / \`archiveBase64\` —— **浏览器上传**（浏览器拿不到宿主机路径，只能给内容）。
 			// 后者比前者**更窄**：客户端因此拿不到"读宿主任意文件"的能力。详情见 lib/skills-file-ops.js
 			// 的 importSkill（内容会先落到 system tmp 再走同一条导入路径）。
-			const target = await resolveTargetReference(this.ctx, {
-				source: payload?.source,
-				root: payload?.root,
-				projectPath: payload?.projectPath,
-			});
+			const { target, recheck } = await resolveSkillImportTarget(this.ctx, payload);
 			if (target.writable === false) throw new Error("该位置是只读的（bundled），不能写入");
 			const upload = typeof payload?.archiveBase64 === "string"
 				? { type: "archive", archiveBase64: payload.archiveBase64 }
@@ -1922,6 +1936,7 @@ let SkillsManagerGateway = (() => {
 				root: target.root,
 				scope: target.scope,
 				writable: true,
+				recheck,
 				source: upload,
 			});
 			return mutationResult("applied", refreshSkillCatalog(this.ctx), result);
@@ -1970,21 +1985,20 @@ let SkillsManagerGateway = (() => {
 			if (payload?.acknowledged !== true) {
 				throw new Error("安装外部源技能需要一次显式确认（acknowledged）");
 			}
-			const target = await resolveTargetReference(this.ctx, {
-				source: payload?.source,
-				root: payload?.root,
-				projectPath: payload?.projectPath,
-			});
+			const { target, recheck } = await resolveSkillImportTarget(this.ctx, payload);
 			if (target.writable === false) throw new Error("该位置是只读的（bundled），不能写入");
 			const slug = String(payload?.slug ?? "");
 			if (slug === "") throw new Error("缺少 slug");
 			const staging = await mkdtemp(join(tmpdir(), "dsh-skillhub-"));
 			try {
+				await recheck("hub-download-start");
 				const archive = await downloadHubArchive(slug, { version: payload?.version, dir: staging });
+				await recheck("hub-download-complete");
 				const result = await importSkill({
 					root: target.root,
 					scope: target.scope,
 					writable: true,
+					recheck,
 					source: { type: "archive", path: archive.path },
 				});
 				// R14：把"从哪来、哪个版本"落盘。**技能已经落盘了**，所以这里失败不能把整次安装
@@ -1993,7 +2007,12 @@ let SkillsManagerGateway = (() => {
 				let hub = null;
 				let hubError = "";
 				try {
-					hub = await writeHubSource(result, { slug, version: payload?.version, pageUrl: payload?.pageUrl });
+					const recheckInstalled = (stage) => revalidateInstalledSkillTarget(this.ctx, target, result, stage);
+					hub = await writeHubSource(
+						result,
+						{ slug, version: payload?.version, pageUrl: payload?.pageUrl },
+						{ recheck: recheckInstalled },
+					);
 				} catch (error) {
 					hubError = String(error?.message ?? error);
 				}
@@ -2049,9 +2068,25 @@ let SkillsManagerGateway = (() => {
 	};
 })();
 
-export { checkForUpdate, McpManagerGateway, McpManagerGateway as default, SkillsManagerGateway, summarizeWorkspaceRow };
+async function ToolboxPlugin(ctx, config = {}) {
+	const mcp = ctx.plugin(McpManagerGateway, config);
+	ctx.plugin(SkillsManagerGateway, {});
+	ctx.plugin(OutputCompactorGateway, config);
+	// MCP 的 Service.init 等待发现投影与首次接管；默认入口必须把这份就绪承诺传出去，
+	// 否则 await ctx.plugin(ToolboxPlugin) 返回时 toolboxMcp 仍可能未激活。兄弟插件保持独立。
+	await mcp.await();
+}
+ToolboxPlugin.Config = ToolboxConfigSchema;
 
-
+export {
+	checkForUpdate,
+	McpManagerGateway,
+	OutputCompactorGateway,
+	SkillsManagerGateway,
+	summarizeWorkspaceRow,
+	ToolboxPlugin,
+	ToolboxPlugin as default,
+};
 
 
 

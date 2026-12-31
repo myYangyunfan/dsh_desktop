@@ -33,7 +33,7 @@ use updater_live::{download_to_temp, ReleaseAsset, UpdaterError};
 fn sha256_hex(data: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(data);
-    format!("{:x}", h.finalize())
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
 }
 
 fn asset(name: &str, url: String, size: u64) -> ReleaseAsset {

@@ -1,6 +1,9 @@
 'use strict';
 
 const { websocketMask, websocketUnmask } = require('http');
+const {
+  types: { isAnyArrayBuffer }
+} = require('util');
 
 const { EMPTY_BUFFER } = require('./constants');
 
@@ -28,6 +31,46 @@ function concat(list, totalLength) {
   }
 
   if (offset < totalLength) {
+    return new FastBuffer(target.buffer, target.byteOffset, offset);
+  }
+
+  return target;
+}
+
+/**
+ * Merges an array of buffers into a new unpooled buffer.
+ *
+ * @param {Buffer[]} list The array of buffers to concat
+ * @param {Number} totalLength The total length of buffers in the list
+ * @return {Buffer} The resulting buffer
+ * @public
+ */
+function concatSlow(list, totalLength) {
+  if (list.length === 0) return EMPTY_BUFFER;
+  if (list.length === 1) {
+    const buf = list[0];
+
+    if (buf.length === buf.buffer.byteLength) return buf;
+
+    const target = Buffer.allocUnsafeSlow(buf.length);
+    target.set(buf);
+    return target;
+  }
+
+  const target = Buffer.allocUnsafeSlow(totalLength);
+  let offset = 0;
+
+  for (let i = 0; i < list.length; i++) {
+    const buf = list[i];
+    target.set(buf, offset);
+    offset += buf.length;
+  }
+
+  if (offset < totalLength) {
+    //
+    // Guard against exposing uninitialized memory if `totalLength` is larger
+    // than the actual data written. Normally unreachable.
+    //
     return new FastBuffer(target.buffer, target.byteOffset, offset);
   }
 
@@ -93,7 +136,7 @@ function toBuffer(data) {
 
   let buf;
 
-  if (data instanceof ArrayBuffer) {
+  if (isAnyArrayBuffer(data)) {
     buf = new FastBuffer(data);
   } else if (ArrayBuffer.isView(data)) {
     buf = new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
@@ -107,12 +150,14 @@ function toBuffer(data) {
 
 module.exports = {
   concat,
+  concatSlow,
   mask: _mask,
   toArrayBuffer,
   toBuffer,
   unmask: _unmask
 };
 
+/* istanbul ignore else */
 if (websocketMask) {
   module.exports.mask = function (source, mask, output, offset, length) {
     if (length < 24) _mask(source, mask, output, offset, length);
@@ -123,7 +168,7 @@ if (websocketMask) {
     if (buffer.length < 24) _unmask(buffer, mask);
     else websocketUnmask(buffer, mask);
   };
-} /* istanbul ignore else  */ else if (!process.env.WS_NO_BUFFER_UTIL) {
+} else if (!process.env.WS_NO_BUFFER_UTIL) {
   try {
     const bufferUtil = require('bufferutil');
 

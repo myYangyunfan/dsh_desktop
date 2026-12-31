@@ -56,45 +56,53 @@ const { useState, useEffect, useLayoutEffect, useSyncExternalStore, useCallback,
    - 等宽字体是 --ds-font-family-code（ui-theme/src/styles/base.css 的 :root 里定义的就是
      它，官方 51 处用它）。别用 --dsw-font-mono：那个名字全仓没有定义，只是个约定俗成的
      引用目标，用上它等于永远命中 fallback，等宽字形跟宿主代码块对不上。 */
-const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(--dsw-alias-state-success-primary);--mcp-err:var(--dsw-alias-state-error-primary);--mcp-warn:var(--dsw-alias-state-warn-primary);--mcp-info:var(--dsw-alias-state-business-primary);--mcp-mut:var(--dsw-alias-label-secondary);--mcp-bg-1:var(--dsw-alias-bg-layer-1);--mcp-bg-2:var(--dsw-alias-bg-layer-2);--mcp-bg-3:var(--dsw-alias-bg-layer-3);--mcp-line:var(--dsw-alias-border-l2);--mcp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--mcp-r-xs:var(--dsw-radius-xs);--mcp-r-sm:var(--dsw-radius-sm);--mcp-r-md:var(--dsw-radius-md);--mcp-r-lg:var(--dsw-radius-lg);--mcp-r-xl:var(--dsw-radius-xl);--mcp-r-panel:var(--dsw-radius-panel);--mcp-kind-system:var(--dsw-alias-label-secondary);--mcp-kind-attachment:color-mix(in srgb,var(--dsw-alias-brand-primary) 46%,var(--dsw-alias-state-error-primary))}
+const MCP_CSS = `body{--tb-rail:#EFF2F7;--tb-canvas:#F7F8FB;--tb-surface:#FFFFFF;--tb-surface-2:#F1F4F9;--tb-surface-hover:#E8EDF5;--tb-ink:#0F172A;--tb-ink-2:#475569;--tb-ink-3:#5B6B80;--tb-border:#DCE2EC;--tb-border-strong:#C2CDE0;--tb-border-soft:#E9EEF5;--tb-accent:#2563EB;--tb-accent-hover:#1D4ED8;--tb-accent-fg:#FFFFFF;--tb-accent-soft:rgba(37,99,235,.10);--tb-accent-ring:rgba(37,99,235,.22);--tb-ok:#16A34A;--tb-ok-soft:rgba(22,163,74,.11);--tb-warn:#d97706;--tb-warn-soft:rgba(217,119,6,.12);--tb-err:#DC2626;--tb-err-soft:rgba(220,38,38,.10);--tb-violet:#7C3AED;--tb-violet-soft:rgba(124,58,237,.11);--tb-shadow-card:0 1px 2px rgba(15,23,42,.04),0 4px 14px -4px rgba(15,23,42,.06);--tb-shadow-card-hover:0 6px 20px -6px rgba(15,23,42,.12),0 1px 3px rgba(15,23,42,.06);--tb-shadow-btn:0 1px 2px rgba(15,23,42,.05);--tb-specular:inset 0 1px 0 rgba(255,255,255,.9);--tb-brand-bg:linear-gradient(135deg,#2563EB,#4F46E5);--tb-rail-glow:radial-gradient(240px 180px at 0% 0%,rgba(37,99,235,.08),transparent 72%);--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(--tb-ok);--mcp-err:var(--tb-err);--mcp-warn:var(--tb-warn);--mcp-info:var(--tb-accent);--mcp-violet:var(--tb-violet);--mcp-mut:var(--tb-ink-2);--mcp-rail:var(--tb-rail);--mcp-surface:var(--tb-surface);--mcp-surface-hover:var(--tb-surface-hover);--mcp-well:var(--tb-surface-2);--mcp-bg-1:var(--tb-surface);--mcp-bg-2:var(--tb-surface-2);--mcp-bg-3:var(--tb-surface-hover);--mcp-line:var(--tb-border);--mcp-line-soft:var(--tb-border-soft);--mcp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--mcp-r-xs:var(--dsw-radius-xs);--mcp-r-sm:var(--dsw-radius-sm);--mcp-r-md:var(--dsw-radius-md);--mcp-r-lg:var(--dsw-radius-lg);--mcp-r-xl:var(--dsw-radius-xl);--mcp-r-panel:var(--dsw-radius-panel);--mcp-kind-system:var(--tb-ink-2);--mcp-kind-attachment:color-mix(in srgb,var(--tb-violet) 68%,var(--tb-err))}
+body[data-ds-dark-theme]{--tb-rail:#0B0E14;--tb-canvas:#10141D;--tb-surface:#161C28;--tb-surface-2:#1D2434;--tb-surface-hover:#242D40;--tb-ink:#F1F5F9;--tb-ink-2:#AFBDD0;--tb-ink-3:#9AAAC2;--tb-border:rgba(148,163,184,.16);--tb-border-strong:rgba(148,163,184,.30);--tb-border-soft:rgba(148,163,184,.09);--tb-accent:#5B8DEF;--tb-accent-hover:#74A1F7;--tb-accent-fg:#081120;--tb-accent-soft:rgba(91,141,239,.16);--tb-accent-ring:rgba(91,141,239,.30);--tb-ok:#34D399;--tb-ok-soft:rgba(52,211,153,.14);--tb-warn:#FBBF24;--tb-warn-soft:rgba(251,191,36,.14);--tb-err:#F87171;--tb-err-soft:rgba(248,113,113,.15);--tb-violet:#A78BFA;--tb-violet-soft:rgba(167,139,250,.15);--tb-shadow-card:inset 0 1px 0 rgba(255,255,255,.05),0 8px 24px -12px rgba(0,0,0,.72);--tb-shadow-card-hover:inset 0 1px 0 rgba(255,255,255,.09),0 12px 30px -10px rgba(0,0,0,.85);--tb-shadow-btn:inset 0 1px 0 rgba(255,255,255,.07),0 1px 2px rgba(0,0,0,.40);--tb-specular:inset 0 1px 0 rgba(255,255,255,.06);--tb-brand-bg:linear-gradient(135deg,#3B82F6,#6366F1);--tb-rail-glow:radial-gradient(260px 200px at 0% 0%,rgba(91,141,239,.16),transparent 72%)}
 .dsh-mcp-wrap,.dsh-mcp-panel-overlay,.dsh-mcp-overlay,.dsh-mcp-fab,.dsh-mcp-footer-action,.dsh-mcp-toast{color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit)}
-.dsh-mcp-wrap{box-sizing:border-box;display:flex;flex-direction:column;height:100%;min-height:0;gap:16px;padding:0;font-size:12.5px;-webkit-font-smoothing:antialiased}
+.dsh-mcp-wrap{box-sizing:border-box;display:flex;flex-direction:row;height:100%;min-height:0;gap:0;padding:0;font-size:13px;color:var(--tb-ink);background:var(--tb-canvas);-webkit-font-smoothing:antialiased}
 .dsh-mcp-wrap ::-webkit-scrollbar{width:8px;height:8px}
 .dsh-mcp-wrap ::-webkit-scrollbar-thumb{background:var(--dsw-alias-scrollbar-bg-l2);border-radius:999px;corner-shape:round;border:2px solid transparent;background-clip:padding-box}
 .dsh-mcp-wrap ::-webkit-scrollbar-thumb:hover{background:var(--dsw-alias-scrollbar-hover-l2);border:2px solid transparent;background-clip:padding-box}
 .dsh-mcp-wrap ::-webkit-scrollbar-track{background:transparent}
-/* 标题栏四列钉死：标题 | 能力层 | 操作区（占满剩余，**内容右对齐**）| 关闭。
-   原型就是这样排的：能力层贴着标题在左，功能按钮贴右，中间那列吃掉空白。
-   曾经两个错法各来过一次：
-     · flex + space-between：关闭跟着操作区宽度走，MCP 面 6 个按钮、技能面 1 个，
-       一切面「关闭」横移几百像素（用户原话：「切换之后这个位置来回换位置」）；
-     · 能力层与按钮组塞进同一列且左对齐：整排按钮挤在标题旁边，中间空一大块，
-       与原型明显不同（用户第二次指出：「顶部这个你不还是在左边」）。
-   现在四列各自锚定：切面只让第三列的内容变化，关闭永远在第四列。 */
-.dsh-mcp-head{flex:none;display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:12px}
-.dsh-mcp-title{flex:none;white-space:nowrap;font-size:15px;font-weight:600;line-height:1.35;letter-spacing:.1px;display:flex;align-items:center;gap:8px}
-.dsh-mcp-title::before{content:"";width:3px;height:14px;border-radius:1.5px;background:var(--mcp-accent)}
+/* ── 左侧工作室导航导轨（App-Shell Rail）与右侧主画布（Stage）─────────────── */
+.dsh-mcp-rail{flex:none;width:216px;box-sizing:border-box;display:flex;flex-direction:column;gap:16px;padding:20px 12px 14px;background-color:var(--tb-rail);background-image:var(--tb-rail-glow);border-right:1px solid var(--tb-border);min-height:0}
+.dsh-mcp-brand{display:flex;align-items:center;gap:11px;padding:2px 8px 6px}
+.dsh-mcp-brand-mark{width:30px;height:30px;flex:none;border-radius:var(--mcp-r-sm);background:var(--tb-brand-bg);color:var(--tb-accent-fg);display:inline-flex;align-items:center;justify-content:center;box-shadow:var(--tb-shadow-btn)}
+.dsh-mcp-rail-nav{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column}
+.dsh-mcp-rail-nav .dsh-mcp-seg{display:flex;flex-direction:column;gap:4px;padding:0;background:transparent;border:0;border-radius:0;width:100%}
+.dsh-mcp-rail-nav .dsh-mcp-seg .dsh-mcp-btn{position:relative;box-sizing:border-box;width:100%;height:38px;padding:0 12px;justify-content:flex-start;gap:10px;border:1px solid transparent;border-radius:var(--mcp-r-md);background:transparent;box-shadow:none;color:var(--tb-ink-2);font-size:13px;font-weight:500;transition:background .15s,color .15s,border-color .15s,box-shadow .15s}
+.dsh-mcp-rail-nav .dsh-mcp-seg .dsh-mcp-btn:hover{background:var(--tb-surface-2);color:var(--tb-ink)}
+.dsh-mcp-rail-nav .dsh-mcp-seg .dsh-mcp-btn.sel{background:var(--tb-surface);color:var(--tb-ink);font-weight:600;border-color:var(--tb-border);box-shadow:var(--tb-shadow-btn)}
+.dsh-mcp-rail-nav .dsh-mcp-seg .dsh-mcp-btn.sel::before{content:"";position:absolute;left:-1px;top:9px;bottom:9px;width:3px;border-radius:2px;background:var(--tb-accent)}
+.dsh-mcp-rail-nav .dsh-mcp-seg .dsh-mcp-btn.sel .dsh-mcp-nav-ico{color:var(--tb-accent)}
+.dsh-mcp-rail-nav .dsh-mcp-seg .dsh-mcp-seg-count{margin-left:auto;padding:1px 7px;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;background:var(--tb-surface-2);color:var(--tb-ink-2);border:1px solid var(--tb-border-soft)}
+.dsh-mcp-rail-nav .dsh-mcp-seg .dsh-mcp-btn.sel .dsh-mcp-seg-count{background:var(--tb-accent-soft);color:var(--tb-accent);border-color:transparent}
+.dsh-mcp-nav-ico{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--tb-ink-3);transition:color .15s}
+.dsh-mcp-rail-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:12px;border-top:1px solid var(--tb-border-soft)}
+.dsh-mcp-rail-foot .dsh-mcp-entry{width:100%}
+.dsh-mcp-rail-foot .dsh-mcp-entry>.dsh-mcp-btn{width:100%;height:34px;justify-content:flex-start;background:transparent;border-color:transparent;box-shadow:none;color:var(--tb-ink-2)}
+.dsh-mcp-rail-foot .dsh-mcp-entry>.dsh-mcp-btn:hover{background:var(--tb-surface-2);color:var(--tb-ink)}
+.dsh-mcp-rail-foot .dsh-mcp-entry-pop{top:auto;bottom:calc(100% + 6px);left:0;right:auto}
+.dsh-mcp-stage{flex:1;min-width:0;min-height:0;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;padding:16px 24px 20px;background:var(--tb-canvas);overflow:hidden}
+/* 标题栏三列钉死：当前能力标题 | 操作区（右对齐）| 关闭按钮（固定最右）。 */
+.dsh-mcp-head{flex:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin:-16px -24px 0;padding:14px 24px;background:var(--tb-surface);border-bottom:1px solid var(--tb-border);box-shadow:var(--tb-specular)}
+.dsh-mcp-title{flex:none;white-space:nowrap;font-size:15px;font-weight:700;line-height:1.25;letter-spacing:-.015em;color:var(--tb-ink)}
+.dsh-mcp-stage-title{display:inline-flex;align-items:center;gap:10px;min-width:0}
+.dsh-mcp-stage-ico{width:30px;height:30px;flex:none;border-radius:var(--mcp-r-sm);background:var(--tb-accent-soft);border:1px solid var(--tb-accent-ring);color:var(--tb-accent);display:inline-flex;align-items:center;justify-content:center}
+.dsh-mcp-stage-name{font-size:17px;font-weight:700;line-height:1.25;letter-spacing:-.02em;color:var(--tb-ink);white-space:nowrap}
 .dsh-mcp-head-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
-/* 按钮高度统一：32px 主按钮、28px 次按钮/图标按钮。原 30px 图标按钮与 7/13px 主按钮
-   混排，同一行里永远对不齐——这是「不优雅」最显眼的来源。 */
-.dsh-mcp-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-sm);padding:0 12px;height:32px;background:var(--dsw-alias-button-elevated-fill);color:var(--dsw-alias-label-primary);font-size:12.5px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background .1s,border-color .1s}
-.dsh-mcp-btn:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}
-.dsh-mcp-btn:active{background:var(--dsw-alias-interactive-bg-active)}
-.dsh-mcp-btn:disabled{opacity:.4;cursor:not-allowed;transform:none;box-shadow:none}
-.dsh-mcp-btn.primary{background:var(--dsw-alias-button-primary-fill);border-color:transparent;color:var(--dsw-alias-label-primary-inverted)}
-.dsh-mcp-btn.primary:hover{background:var(--dsw-alias-button-primary-hover)}
-.dsh-mcp-btn.danger{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
-.dsh-mcp-btn.danger:hover{background:var(--dsw-alias-interactive-bg-hover-danger);border-color:var(--dsw-alias-state-error-primary)}
-/* 尺寸/形态修饰。放在 .dsh-mcp-btn 之后、且都是 (0,2,0)：与基础规则冲突的那些属性
-   （padding / border-color / background）在这里一次性定死，别在别处再补一条同名的。 */
+/* 按钮体系：32px 主规格、28px 紧凑规格，带微高光与清晰轮廓，彻底告别塑料平块。 */
+.dsh-mcp-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-sm);padding:0 12px;height:32px;background:var(--tb-surface);color:var(--tb-ink);font-size:12.5px;font-weight:500;white-space:nowrap;cursor:pointer;box-shadow:var(--tb-shadow-btn);transition:background .13s,border-color .13s,color .13s,box-shadow .13s}
+.dsh-mcp-btn:hover{background:var(--tb-surface-2);border-color:var(--tb-border-strong)}
+.dsh-mcp-btn:active{background:var(--tb-surface-hover)}
+.dsh-mcp-btn:disabled{opacity:.42;cursor:not-allowed;transform:none;box-shadow:none}
+.dsh-mcp-btn.primary{background:var(--tb-accent);border-color:transparent;color:var(--tb-accent-fg);font-weight:600;box-shadow:var(--tb-specular),0 1px 2px var(--tb-accent-ring)}
+.dsh-mcp-btn.primary:hover{background:var(--tb-accent-hover)}
 .dsh-mcp-btn.icon{width:28px;height:28px;padding:0}
-.dsh-mcp-btn.sm{padding:0 8px;height:28px;font-size:11px}
-.dsh-mcp-btn.ghost{border-color:transparent;background:transparent}
-.dsh-mcp-btn.ghost:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:transparent}
-.dsh-mcp-btn.sel{background:var(--dsw-alias-interactive-bg-hover-accent);border-color:var(--mcp-accent);color:var(--dsw-alias-label-primary)}
-/* 键盘焦点统一一条：按钮族、分段控件、开关、入口行都要有可见轮廓（WCAG 2.4.7）。
-   逐个原语各写一份的写法已经漏了十几处——补齐的唯一办法是集中列一遍；
-   2px + offset 2px 是"能看见但不糊住描边"的那一档（与详情页 tab 的 2px 一致）。 */
+.dsh-mcp-btn.sm{padding:0 10px;height:28px;font-size:12px}
+.dsh-mcp-btn.ghost{border-color:transparent;background:transparent;box-shadow:none;color:var(--tb-ink-2)}
+.dsh-mcp-btn.ghost:hover{background:var(--tb-surface-2);border-color:transparent;color:var(--tb-ink)}
+.dsh-mcp-btn.sel{background:var(--tb-accent-soft);border-color:var(--tb-accent);color:var(--tb-ink)}
 .dsh-mcp-btn:focus-visible,
 .dsh-mcp-toggle:focus-visible,
 .dsh-mcp-eye:focus-visible,
@@ -107,18 +115,16 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 .dsh-mcp-tool-filter button:focus-visible,
 .dsh-mcp-tool-section-toggle:focus-visible,
 .dsh-mcp-tool-group-toggle:focus-visible,
-.dsh-mcp-source-tabs button:focus-visible{outline:2px solid var(--mcp-accent);outline-offset:2px}
+.dsh-mcp-source-tabs button:focus-visible,
+.dsh-mcp-compactor-mode:focus-visible{outline:2px solid var(--tb-accent);outline-offset:2px}
 
-/* 分段控件：浅槽 + 选中项填实。能力层与模式层共用同一个控件、同一套尺寸——
-   「切换管哪个能力」和「切换看到哪一面」是同一类决定，长得一样才不用重新学。
-   它压过 .dsh-mcp-btn 的边框/内边距，特异性 (0,2,0)，位置在此之后。 */
-/* 分段控件：32px 高，与主按钮同高，同一行里不再一高一矮。 */
-.dsh-mcp-seg{display:inline-flex;gap:2px;padding:2px;flex:none;border-radius:var(--mcp-r-md);background:var(--mcp-bg-2)}
-.dsh-mcp-seg .dsh-mcp-btn{border-color:transparent;background:transparent;padding:0 12px;height:28px;font-size:12.5px;border-radius:var(--mcp-r-sm)}
-.dsh-mcp-seg .dsh-mcp-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.dsh-mcp-seg .dsh-mcp-btn.sel{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-inverted);font-weight:600}
-.dsh-mcp-seg-count{font-size:10px;font-weight:500;padding:0 4px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover);color:var(--mcp-mut);line-height:14px}
-.dsh-mcp-seg .dsh-mcp-btn.sel .dsh-mcp-seg-count{background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--dsw-alias-label-primary-inverted)}
+/* 分段控件：精密切槽 + 抬升滑块卡片（iOS / Linear 分段手感）。 */
+.dsh-mcp-seg{display:inline-flex;gap:2px;padding:3px;flex:none;border-radius:var(--mcp-r-md);background:var(--tb-surface-2);border:1px solid var(--tb-border)}
+.dsh-mcp-seg .dsh-mcp-btn{border-color:transparent;background:transparent;box-shadow:none;padding:0 12px;height:26px;font-size:12.5px;border-radius:var(--mcp-r-sm);color:var(--tb-ink-2)}
+.dsh-mcp-seg .dsh-mcp-btn:hover{background:var(--tb-surface-hover);color:var(--tb-ink)}
+.dsh-mcp-seg .dsh-mcp-btn.sel{background:var(--tb-surface);color:var(--tb-ink);font-weight:600;border-color:var(--tb-border);box-shadow:var(--tb-shadow-btn)}
+.dsh-mcp-seg-count{font-size:12px;font-weight:600;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--tb-surface-hover);color:var(--tb-ink-2);line-height:18px}
+.dsh-mcp-seg .dsh-mcp-btn.sel .dsh-mcp-seg-count{background:var(--tb-accent-soft);color:var(--tb-accent)}
 
 /* ── 第二行：模式分段 | 作用域药丸 | 连接状态 ─────────────────────────────
    两个能力面共用这一条、共用这个三列节奏（与标题栏同款 grid）。
@@ -137,14 +143,14 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
      后面的 CSS 全被当成 JS 解析，真机表现是「插件加载失败：mcp is not defined」。
      有 test/panel-css-invariants 的用例守着：样式常量正文里不得出现反引号。） */
 .dsh-mcp-sub-scope .dsh-mcp-tabs-wrap{flex:1 1 auto;min-width:0}
-.dsh-mcp-runtime{display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
+.dsh-mcp-runtime{display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 .dsh-mcp-runtime svg{color:var(--mcp-ok)}
 .dsh-mcp-runtime.err{color:var(--mcp-err)}
 .dsh-mcp-runtime.err svg{color:var(--mcp-err)}
 
 /* ── 列表底栏：统计文本 + 排序/刷新图标组 ────────────────────────────────
    原型的「批量」要一个多选启停的 Host RPC，这一版不做——画一个点了没反应的按钮更糟。 */
-.dsh-mcp-side-foot{flex:none;display:flex;align-items:center;gap:6px;border-top:1px solid var(--mcp-line);padding-top:8px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.dsh-mcp-side-foot{flex:none;display:flex;align-items:center;gap:6px;border-top:1px solid var(--mcp-line);padding-top:8px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 .dsh-mcp-foot-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .dsh-mcp-foot-spacer{flex:1}
 .dsh-mcp-foot-btn{box-sizing:border-box;width:24px;height:24px;flex:none;padding:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:var(--mcp-r-sm);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:background .12s,color .12s}
@@ -153,32 +159,52 @@ const MCP_CSS = `body{--mcp-accent:var(--dsw-alias-brand-primary);--mcp-ok:var(-
 
 /* 下拉菜单：「⋯ 更多」与底栏排序共用一个原语。 */
 .dsh-mcp-dd{position:relative;display:inline-flex}
-.dsh-mcp-dd-pop{position:absolute;top:calc(100% + 5px);right:0;z-index:60;display:flex;flex-direction:column;gap:2px;min-width:186px;padding:6px;border-radius:var(--mcp-r-lg);background:var(--mcp-bg-2);box-shadow:var(--dsw-elevation-panel)}
-.dsh-mcp-dd-pop .dsh-mcp-btn{box-sizing:border-box;width:100%;justify-content:flex-start;border-color:transparent;background:transparent}
-.dsh-mcp-dd-pop .dsh-mcp-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.dsh-mcp-dd-pop .dsh-mcp-btn.sel{background:var(--dsw-alias-interactive-bg-hover-accent);border-color:transparent;color:var(--dsw-alias-label-primary);font-weight:600}
-.dsh-mcp-dd-pop .dsh-mcp-btn.danger{color:var(--mcp-err)}
-.dsh-mcp-dd-pop .dsh-mcp-btn.danger:hover{background:var(--dsw-alias-interactive-bg-hover-danger)}
-.dsh-mcp-dd-sep{height:1px;margin:4px 2px;background:var(--mcp-line)}
+.dsh-mcp-dd-pop{position:absolute;top:calc(100% + 5px);right:0;z-index:60;display:flex;flex-direction:column;gap:2px;min-width:136px;width:max-content;max-width:240px;padding:5px;border-radius:var(--mcp-r-lg);background:var(--tb-surface);border:1px solid var(--tb-border);box-shadow:var(--tb-shadow-card-hover);animation:mcpFade .12s ease-out}
+.dsh-mcp-dd-item{box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:var(--mcp-r-sm);background:transparent;color:var(--tb-ink);font:inherit;font-size:12px;font-weight:500;line-height:1.35;text-align:left;white-space:nowrap;cursor:pointer;transition:background .12s,color .12s}
+.dsh-mcp-dd-item:hover:not(:disabled),.dsh-mcp-dd-item:focus-visible{background:var(--tb-surface-2);outline:none}
+.dsh-mcp-dd-item.sel{color:var(--tb-accent);font-weight:600}
+.dsh-mcp-dd-item.danger{color:var(--tb-err)}
+.dsh-mcp-dd-item.danger:hover:not(:disabled),.dsh-mcp-dd-item.danger:focus-visible{background:var(--tb-err-soft);color:var(--tb-err)}
+.dsh-mcp-dd-item:disabled{opacity:.42;cursor:not-allowed}
+.dsh-mcp-dd-item svg{flex:none}
+.dsh-mcp-dd-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dsh-mcp-dd-sep{height:1px;margin:3px 2px;background:var(--tb-border-soft)}
+/* 自定义下拉选择器：替代原生 select，消除系统默认箭头与白底蓝高亮弹层。 */
+.dsh-mcp-select{position:relative;display:inline-flex;min-width:0;max-width:100%}
+.dsh-mcp-select-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:0;height:32px;padding:0 9px 0 11px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-sm);background:var(--tb-surface);color:var(--tb-ink);font:inherit;font-size:12px;line-height:1.2;text-align:left;cursor:pointer;box-shadow:var(--tb-shadow-btn);transition:border-color .12s,background .12s,box-shadow .12s}
+.dsh-mcp-select-btn:hover:not(:disabled){border-color:var(--tb-border-strong);background:var(--tb-surface-2)}
+.dsh-mcp-select.open .dsh-mcp-select-btn,.dsh-mcp-select-btn:focus-visible{border-color:var(--tb-accent);box-shadow:0 0 0 2px var(--tb-accent-ring);outline:none}
+.dsh-mcp-select-btn:disabled{opacity:.45;cursor:not-allowed}
+.dsh-mcp-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-mcp-select-label.is-placeholder{color:var(--tb-ink-3)}
+.dsh-mcp-select-chev{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--tb-ink-3);transition:transform .14s}
+.dsh-mcp-select.open .dsh-mcp-select-chev{transform:rotate(180deg);color:var(--tb-accent)}
+.dsh-mcp-select-pop{position:absolute;top:calc(100% + 4px);left:0;z-index:70;display:flex;flex-direction:column;gap:2px;min-width:100%;width:max-content;max-width:320px;max-height:260px;overflow-y:auto;padding:4px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-md);background:var(--tb-surface);box-shadow:var(--tb-shadow-card-hover);animation:mcpFade .12s ease-out}
+.dsh-mcp-select-pop.align-right{left:auto;right:0}
+.dsh-mcp-select-opt{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:7px 10px;border:0;border-radius:var(--mcp-r-sm);background:transparent;color:var(--tb-ink-2);font:inherit;font-size:12px;line-height:1.35;text-align:left;white-space:nowrap;cursor:pointer;transition:background .1s,color .1s}
+.dsh-mcp-select-opt:hover,.dsh-mcp-select-opt.active{background:var(--tb-surface-2);color:var(--tb-ink)}
+.dsh-mcp-select-opt.sel{background:var(--tb-accent-soft);color:var(--tb-ink);font-weight:600}
+.dsh-mcp-select-opt-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dsh-mcp-select-check{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--tb-accent)}
 /* 底栏的排序按钮在最左，弹层右对齐会跑出卡片外。 */
 .dsh-mcp-foot-dd .dsh-mcp-btn.icon{width:24px;height:24px;border-color:transparent;background:transparent;color:var(--dsw-alias-label-tertiary)}
 .dsh-mcp-foot-dd .dsh-mcp-btn.icon:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsh-mcp-foot-dd .dsh-mcp-dd-pop{top:auto;bottom:calc(100% + 8px);right:0;left:auto}
 /* 详情操作栏的「⋯」：靠右，与主/次行为同高。 */
 .dsh-mcp-d-more{flex:none}
-.dsh-mcp-body{display:flex;gap:14px;flex:1;min-height:0}
-.dsh-mcp-side{width:292px;min-width:248px;min-height:0;display:flex;flex-direction:column;gap:12px;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:var(--mcp-bg-2);padding:12px;overflow:hidden}
-.dsh-mcp-side.embedded{width:auto;min-width:0;flex:1 1 auto;border:0;border-radius:0;background:transparent;padding:0;overflow:visible}
+.dsh-mcp-body{display:flex;gap:16px;flex:1;min-height:0}
+.dsh-mcp-side{width:316px;min-width:264px;min-height:0;display:flex;flex-direction:column;gap:10px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-lg);background:var(--tb-surface);box-shadow:var(--tb-shadow-card);padding:14px;overflow:hidden}
+.dsh-mcp-side.embedded{width:auto;min-width:0;flex:1 1 auto;border:0;border-radius:0;background:transparent;box-shadow:none;padding:0;overflow:visible}
 .dsh-mcp-search{position:relative;flex:none;min-width:0}
-.dsh-mcp-search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.5}
-.dsh-mcp-search input{width:100%;box-sizing:border-box;padding:0 10px 0 30px;height:32px;border-radius:var(--mcp-r-md);border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font-size:12px;outline:none;transition:border-color .1s,box-shadow .1s}
-.dsh-mcp-search input::placeholder{color:var(--mcp-mut)}
-.dsh-mcp-search input:focus{border-color:var(--mcp-accent);box-shadow:none}
+.dsh-mcp-search svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--tb-ink-3)}
+.dsh-mcp-search input{width:100%;box-sizing:border-box;padding:0 11px 0 34px;height:34px;border-radius:var(--mcp-r-md);border:1px solid var(--tb-border);background:var(--tb-surface-2);color:var(--tb-ink);font-size:12.5px;outline:none;transition:border-color .14s,box-shadow .14s,background .14s}
+.dsh-mcp-search input::placeholder{color:var(--tb-ink-3)}
+.dsh-mcp-search input:focus{background:var(--tb-surface);border-color:var(--tb-accent);box-shadow:0 0 0 3px var(--tb-accent-ring)}
 .dsh-mcp-list{flex:1 1 auto;min-height:52px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;margin:0 -4px;padding:0 4px}
-.dsh-mcp-item{position:relative;flex:none;display:flex;align-items:center;gap:10px;padding:12px;border-radius:var(--mcp-r-md);cursor:pointer;border:1px solid transparent;transition:background .1s,border-color .1s}
-.dsh-mcp-item:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}
-.dsh-mcp-item.sel{background:var(--dsw-alias-interactive-bg-hover-accent);border-color:transparent}
-.dsh-mcp-item.sel::before{content:"";position:absolute;left:-1px;top:20%;bottom:20%;width:2px;border-radius:1px;background:var(--mcp-accent)}
+.dsh-mcp-item{position:relative;flex:none;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--mcp-r-md);cursor:pointer;border:1px solid transparent;transition:background .13s,border-color .13s,box-shadow .13s}
+.dsh-mcp-item:hover{background:var(--tb-surface-2);border-color:var(--tb-border-soft)}
+.dsh-mcp-item.sel{background:var(--tb-accent-soft);border-color:var(--tb-accent-ring)}
+.dsh-mcp-item.sel::before{content:"";position:absolute;left:0;top:18%;bottom:18%;width:3px;border-radius:2px;background:var(--tb-accent)}
 .dsh-mcp-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--mcp-mut);box-shadow:none;corner-shape:round}
 .dsh-mcp-dot.connected{background:var(--mcp-ok);box-shadow:0 0 4px color-mix(in srgb,var(--mcp-ok) 55%,transparent)}
 .dsh-mcp-dot.failed{background:var(--mcp-err);box-shadow:0 0 6px color-mix(in srgb,var(--mcp-err) 55%,transparent)}
@@ -193,7 +219,7 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-skills-local-import>input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 /* 状态文本是这一行里唯一会变长的东西：让它自己省略，别去挤芯片。 */
 .dsh-mcp-item-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-mcp-item-sub{font-size:10.5px;color:var(--mcp-mut);display:flex;gap:6px;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;flex-wrap:wrap;row-gap:4px}
+.dsh-mcp-item-sub{font-size:12px;color:var(--mcp-mut);display:flex;gap:6px;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;flex-wrap:wrap;row-gap:4px}
 /* 状态芯片**不收缩**：窄面板下让它自己换行，而不是把 "HTTP" 挤成半截、被后一个芯片盖住。 */
 .dsh-mcp-item-sub>.dsh-mcp-chip{flex:none}
 /* ⚠️ 子行必须有 min-width:0 + overflow:hidden：它在 flex 列里（.dsh-mcp-item-main 是
@@ -201,7 +227,7 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    它就会撑破 185px 的单元格并**没有省略号地**硬裁——显示成半截字，看起来像渲染坏了。
    .dsh-mcp-item-name 早就有 ellipsis，子行此前漏了。 */
 .dsh-mcp-item-sub>*{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
-.dsh-mcp-badge{display:inline-flex;align-items:center;padding:1.5px 7px;border-radius:999px;font-size:10.5px;font-weight:500;line-height:16px;border:1px solid var(--mcp-line);color:var(--mcp-mut);background:var(--mcp-bg-1);corner-shape:round}
+.dsh-mcp-badge{display:inline-flex;align-items:center;padding:1.5px 7px;border-radius:999px;font-size:12px;font-weight:500;line-height:18px;border:1px solid var(--mcp-line);color:var(--mcp-mut);background:var(--mcp-bg-1);corner-shape:round}
 .dsh-mcp-badge.dot::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;margin-right:5px;opacity:.85;corner-shape:round}
 .dsh-mcp-badge.t-http{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-tertiary)}
 .dsh-mcp-badge.t-stdio{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-state-warn-primary);background:var(--dsw-alias-state-warn-tertiary)}
@@ -217,12 +243,12 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    .sel = 已延迟（accent 边框 + accent 底），与市场里"选中的筛选项"同一套视觉。
    ⚠️ 这段是模板字符串：注释里**不能出现反引号**，否则会提前终止字符串（踩过，整份 CSS 变
    TypeError）。 */
-.dsh-mcp-chip.sm{padding:2px 8px;font-size:10.5px;line-height:16px;gap:4px}
+.dsh-mcp-chip.sm{padding:2px 8px;font-size:12px;line-height:18px;gap:4px}
 .dsh-mcp-chip.ro{cursor:default}
 .dsh-mcp-chip.ro:hover{background:var(--mcp-bg-1);border-color:var(--mcp-line)}
 .dsh-mcp-chip.ro.sel:hover{background:var(--dsw-alias-interactive-bg-hover-accent);border-color:var(--mcp-accent)}
 .dsh-mcp-chip:focus-visible{outline:1px solid var(--mcp-accent);outline-offset:1px}
-.dsh-mcp-detail{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:var(--mcp-bg-2);padding:16px;overflow:hidden}
+.dsh-mcp-detail{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:14px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-lg);background:var(--tb-surface);box-shadow:var(--tb-shadow-card);padding:20px 24px;overflow:hidden}
 /* 只有正文滚：头与 Tab 行 flex:none，操作栏不再随内容滑走。
    之前 .dsh-mcp-detail 自己 overflow-y:auto，头、操作按钮、Tab 与正文一起滚，
    卡片一多就「滚动一下按钮就没了」。 */
@@ -243,7 +269,7 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-d-empty{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:var(--mcp-mut);font-size:13px;gap:4px;padding:24px 16px}
 .dsh-mcp-d-empty>.dsh-mcp-d-actions{margin-top:14px;justify-content:center}
 .dsh-mcp-d-empty b{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}
-.dsh-mcp-d-empty span{font-size:11.5px;line-height:18px;color:var(--mcp-mut);max-width:320px}
+.dsh-mcp-d-empty span{font-size:12px;line-height:18px;color:var(--mcp-mut);max-width:320px}
 .dsh-mcp-d-empty::before{content:"";width:26px;height:26px;border-radius:var(--mcp-r-md);background:var(--dsw-alias-interactive-bg-hover)}
 .dsh-mcp-d-head{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
 /* 详情里的 Tab 行复用作用域那套 .dsh-mcp-tab 原语，但**必须换行而不是横滚**。
@@ -252,48 +278,49 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    「诊断」会静默跑到屏幕外且没有任何提示。换行则三项永远都在。 */
 .dsh-mcp-detail>.dsh-mcp-tabs{flex:none;gap:20px;flex-wrap:wrap;overflow:visible;border-bottom:1px solid var(--mcp-line);padding:0}
 .dsh-mcp-detail>.dsh-mcp-tabs>.dsh-mcp-tab{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:8px 0 10px}
-.dsh-mcp-detail>.dsh-mcp-tabs>.dsh-mcp-tab.sel{border-bottom-color:var(--mcp-accent);background:transparent}
-.dsh-mcp-d-name{font-size:17px;font-weight:600;line-height:1.3;letter-spacing:.1px;display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
-.dsh-mcp-d-meta{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
-.dsh-mcp-d-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.dsh-mcp-d-scope-hint{font-size:11.5px;color:var(--mcp-mut)}
-.dsh-mcp-d-desc{margin:6px 0 0;font-size:12px;line-height:1.6;color:var(--mcp-mut);max-width:72ch;max-height:3.2em;overflow:hidden}
-.dsh-mcp-d-description{font-size:12px;line-height:1.65;color:var(--mcp-mut);white-space:pre-wrap;overflow-wrap:anywhere}
-/* 头部左侧标题列：占满 d-head 减掉操作列之后的宽度，长名字换行而不是把按钮挤下去。 */
+.dsh-mcp-detail>.dsh-mcp-tabs>.dsh-mcp-tab.sel{border-bottom-color:var(--mcp-info);background:transparent}
+.dsh-mcp-d-name{font-size:19px;font-weight:700;line-height:1.28;letter-spacing:-.02em;color:var(--tb-ink);display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+.dsh-mcp-d-meta{display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.dsh-mcp-d-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.dsh-mcp-d-scope-hint{font-size:12px;color:var(--tb-ink-2)}
+.dsh-mcp-d-desc{margin:6px 0 0;font-size:12.5px;line-height:1.6;color:var(--tb-ink-2);max-width:72ch;max-height:3.2em;overflow:hidden}
+.dsh-mcp-d-description{font-size:12.5px;line-height:1.65;color:var(--tb-ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
 .dsh-mcp-d-title{flex:1;min-width:0}
-.dsh-mcp-card{border:1px solid var(--mcp-line);border-radius:var(--mcp-r-lg);padding:16px;background:var(--mcp-bg-1)}
-.dsh-mcp-card h4{margin:0 0 10px;font-size:11px;font-weight:600;color:var(--mcp-mut);letter-spacing:.2px;display:flex;align-items:center;gap:6px}
-.dsh-mcp-card h4::after{content:"";flex:1;height:1px;background:var(--mcp-line);margin-left:2px}
-.dsh-mcp-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 14px;font-size:12px;word-break:break-all}
+/* 详情内部分区不再套第二层重边框卡片：用干净的区块排版 + 细分割线，消除「框套框」玩具感。 */
+.dsh-mcp-card{border:1px solid var(--tb-border-soft);border-radius:var(--mcp-r-md);padding:16px 18px;background:var(--tb-surface-2)}
+.dsh-mcp-card h4{margin:0 0 12px;font-size:12px;font-weight:700;color:var(--tb-ink-3);letter-spacing:.05em;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+.dsh-mcp-card h4::after{content:"";flex:1;height:1px;background:var(--tb-border);margin-left:2px}
+.dsh-mcp-kv{display:grid;grid-template-columns:minmax(104px,auto) minmax(0,1fr);gap:10px 18px;font-size:12.5px;line-height:1.55;word-break:break-all}
 .dsh-mcp-kv>*{min-width:0}
 .dsh-mcp-kv b{color:var(--mcp-mut);font-weight:500;white-space:normal;overflow-wrap:anywhere}
 .dsh-mcp-tools{display:flex;flex-direction:column;gap:5px}
 .dsh-mcp-tool{display:flex;gap:9px;padding:7px 9px;border-radius:var(--mcp-r-sm);background:var(--mcp-bg-1);border:1px solid transparent;transition:background .12s,border-color .12s}
 .dsh-mcp-tool:hover{border-color:var(--mcp-line);background:var(--dsw-alias-interactive-bg-hover)}
-.dsh-mcp-tool-name{font-family:var(--mcp-mono);font-size:11.5px;color:var(--dsw-alias-brand-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46%}
-.dsh-mcp-tool-desc{font-size:11.5px;color:var(--mcp-mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-mcp-empty-list{display:flex;align-items:center;justify-content:center;min-height:120px;padding:24px 16px;text-align:center;color:var(--mcp-mut);font-size:11.5px;line-height:1.65}
+.dsh-mcp-tool-name{font-family:var(--mcp-mono);font-size:12px;color:var(--dsw-alias-brand-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46%}
+.dsh-mcp-tool-desc{font-size:12px;color:var(--mcp-mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-mcp-empty-list{display:flex;align-items:center;justify-content:center;min-height:120px;padding:24px 16px;text-align:center;color:var(--mcp-mut);font-size:12px;line-height:1.65}
 /* 遮罩与 DSH 原生弹窗对齐用 --dsw-alias-bg-mask-1（浅色 / 深色主题各自定义透明度），
    --dsw-alias-bg-overlay 在 DSH 里是无透明度的实色，直接拿来铺满全屏会变成不透明蒙版。
    这里只换遮罩背景，面板/对话框本身仍用各自的 --mcp-bg-*，不受影响。 */
 .dsh-mcp-overlay{position:fixed;inset:0;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:center;justify-content:center;z-index:200;padding:12px;animation:mcpFade .15s ease-out}
-.dsh-mcp-whatsnew{box-sizing:border-box;width:min(460px,92vw);background:var(--mcp-bg-2);border:0;border-radius:var(--mcp-r-panel);padding:20px;box-shadow:var(--dsw-elevation-prominent);animation:mcpPop .2s cubic-bezier(.2,0,0,1)}
-.dsh-mcp-whatsnew-head{display:flex;flex-direction:column;gap:2px;margin-bottom:12px}
-.dsh-mcp-whatsnew-head b{font-size:15px;font-weight:650}
-.dsh-mcp-whatsnew-head span{font-size:12px;color:var(--mcp-mut)}
+.dsh-mcp-whatsnew{box-sizing:border-box;width:min(500px,92vw);background:var(--tb-surface);color:var(--tb-ink);border:0;border-radius:var(--mcp-r-panel);padding:24px;box-shadow:var(--dsw-elevation-prominent);animation:mcpPop .2s cubic-bezier(.2,0,0,1)}
+.dsh-mcp-whatsnew-head{display:flex;flex-direction:column;gap:4px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--tb-border-soft)}
+.dsh-mcp-whatsnew-head b{font-size:16.5px;font-weight:700;letter-spacing:-.015em;color:var(--tb-ink)}
+.dsh-mcp-whatsnew-head span{font-size:12.5px;color:var(--tb-ink-2)}
 .dsh-mcp-whatsnew-body{display:flex;flex-direction:column;gap:12px;max-height:52vh;overflow-y:auto}
-.dsh-mcp-whatsnew-entry{display:flex;flex-direction:column;gap:6px}
-.dsh-mcp-whatsnew-ver{font-size:11px;font-weight:650;color:var(--mcp-accent)}
-.dsh-mcp-whatsnew-item{display:flex;gap:8px;font-size:12.5px;line-height:1.6}
-.dsh-mcp-whatsnew-dot{flex:none;color:var(--mcp-accent)}
-.dsh-mcp-whatsnew-where{display:block;margin-top:3px;width:fit-content;padding:0 6px;border-radius:999px;background:var(--mcp-line);color:var(--mcp-mut);font-size:11px;line-height:17px;white-space:nowrap;corner-shape:round}
-.dsh-mcp-whatsnew-foot{display:flex;justify-content:flex-end;margin-top:14px}
-.dsh-mcp-modal{box-sizing:border-box;display:flex;flex-direction:column;width:560px;max-width:92vw;max-height:88dvh;overflow:hidden;background:var(--mcp-bg-2);border:0;border-radius:var(--mcp-r-panel);padding:0;box-shadow:var(--dsw-elevation-prominent);animation:mcpPop .2s cubic-bezier(.2,0,0,1)}
-.dsh-mcp-modal-head{display:flex;align-items:flex-start;gap:12px;flex:none;padding:20px 20px 16px}
-.dsh-mcp-modal h3{flex:1;min-width:0;margin:0;font-size:15px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
-.dsh-mcp-modal-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 20px 20px}
+.dsh-mcp-whatsnew-entry{display:flex;flex-direction:column;gap:8px}
+.dsh-mcp-whatsnew-ver{font-size:12px;font-weight:700;color:var(--tb-accent);letter-spacing:.03em}
+.dsh-mcp-whatsnew-item{display:flex;gap:10px;font-size:13px;line-height:1.65;color:var(--tb-ink)}
+.dsh-mcp-whatsnew-code{padding:1px 6px;border-radius:var(--mcp-r-xs);background:var(--tb-surface-2);border:1px solid var(--tb-border);font-family:var(--mcp-mono);font-size:12px;color:var(--tb-ink)}
+.dsh-mcp-whatsnew-dot{flex:none;color:var(--tb-accent);font-weight:700}
+.dsh-mcp-whatsnew-where{display:block;margin-top:4px;width:fit-content;padding:1px 8px;border-radius:999px;background:var(--tb-surface-2);border:1px solid var(--tb-border-soft);color:var(--tb-ink-2);font-size:12px;line-height:18px;white-space:nowrap;corner-shape:round}
+.dsh-mcp-whatsnew-foot{display:flex;justify-content:flex-end;margin-top:18px;padding-top:14px;border-top:1px solid var(--tb-border-soft)}
+.dsh-mcp-modal{box-sizing:border-box;display:flex;flex-direction:column;width:580px;max-width:92vw;max-height:88dvh;overflow:hidden;background:var(--tb-surface);color:var(--tb-ink);border:0;border-radius:var(--mcp-r-panel);padding:0;box-shadow:var(--dsw-elevation-prominent);animation:mcpPop .2s cubic-bezier(.2,0,0,1)}
+.dsh-mcp-modal-head{display:flex;align-items:center;gap:12px;flex:none;padding:18px 22px 14px;border-bottom:1px solid var(--tb-border-soft);background:var(--tb-surface-2)}
+.dsh-mcp-modal h3{flex:1;min-width:0;margin:0;font-size:15.5px;line-height:1.4;font-weight:700;letter-spacing:-.015em;color:var(--tb-ink);overflow-wrap:anywhere}
+.dsh-mcp-modal-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 22px 20px}
 .dsh-mcp-field{margin-bottom:14px}
-.dsh-mcp-field>label{display:block;font-size:11.5px;color:var(--mcp-mut);margin-bottom:6px;font-weight:500}
+.dsh-mcp-field>label{display:block;font-size:12px;color:var(--mcp-mut);margin-bottom:6px;font-weight:500}
 /* Note: 布局与滚动边界见 .agents/notes/implemented/2026-11-05-extension-center-workbench.md；控制边界见 2026-11-04-compact-tool-preview.md
    -- 工具加载工作区 -----------------------------------------------------------
    这是一个工作台，不是设置卡片堆：顶部给上下文，正文给决策，底部给提交。
@@ -311,50 +338,50 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 /* 概览条：一排小胶囊。第一版是四张大卡，占掉首屏却只回答四个数；页面真正要回答的是
    “哪台服务器的哪些工具该常驻”，所以数字压成一行，把高度还给列表。 */
 .dsh-mcp-tool-overview{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 2px}
-.dsh-mcp-tool-stat{display:inline-flex;align-items:center;gap:7px;min-width:0;padding:5px 10px;border:.5px solid var(--mcp-line);border-radius:999px;corner-shape:round;background:var(--mcp-bg-2)}
+.dsh-mcp-tool-stat{display:inline-flex;align-items:center;gap:6px;min-width:0;padding:4px 11px;border:1px solid var(--mcp-line);border-radius:999px;corner-shape:round;background:var(--mcp-well)}
 .dsh-mcp-tool-stat-mark{width:7px;height:7px;flex:none;border-radius:50%;corner-shape:round;background:var(--mcp-mut)}
 .dsh-mcp-tool-stat-mark.resident{background:var(--mcp-ok)}
 .dsh-mcp-tool-stat-mark.deferred{background:var(--mcp-accent)}
 .dsh-mcp-tool-stat-mark.protected{background:var(--mcp-warn)}
 .dsh-mcp-tool-stat-value{font-size:13px;font-weight:680;line-height:1.1;font-variant-numeric:tabular-nums}
 .dsh-mcp-tool-stat-copy{min-width:0;display:inline-flex;align-items:center;gap:5px}
-.dsh-mcp-tool-stat-label{color:var(--dsw-alias-label-primary);font-size:11px;font-weight:600;line-height:1.3;white-space:nowrap}
+.dsh-mcp-tool-stat-label{color:var(--dsw-alias-label-primary);font-size:12px;font-weight:600;line-height:1.3;white-space:nowrap}
 .dsh-mcp-tool-stat-note{display:none}
 /* 搜索参数固定在顶部：它是 ToolSearch 的核心配置（一次返回几条、目录多大、已发现集能留多久），
    默认可见、不折叠。它管的是 tool_search 本身，不是“这个工具要不要常驻”。 */
-.dsh-mcp-tool-params{padding:0 0 12px;border-bottom:.5px solid var(--mcp-line)}
-.dsh-mcp-tool-params-title{margin:0 0 10px;font-size:13px;font-weight:600;line-height:1.35}
-.dsh-mcp-tool-params-note{color:var(--mcp-mut);font-size:10.5px;line-height:1.4}
-.dsh-mcp-tool-params-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.dsh-mcp-tool-params{padding:14px 16px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-lg);background:var(--tb-surface);box-shadow:var(--tb-shadow-card);margin-bottom:4px}
+.dsh-mcp-tool-params-title{margin:0 0 10px;font-size:13px;font-weight:650;line-height:1.35}
+.dsh-mcp-tool-params-note{color:var(--mcp-mut);font-size:12px;line-height:1.4}
+.dsh-mcp-tool-params-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
 /* 体检是一段要读的文字，不跟控件挤一格：单独占一行，用一条细分隔线跟控件区开。 */
 .dsh-mcp-tool-facts{margin-top:14px;padding-top:10px;border-top:.5px solid var(--mcp-line);display:grid;gap:3px}
-/* 参数一格：**标签与输入同一行**（原先是标签一行、输入一行，三个参数就是 6 行高）。
-   搜索设置是这页的核心配置、必须常驻可见（不折叠），所以省高度的办法只能是排得更紧，
-   而不是把它藏起来。 */
-.dsh-mcp-tool-param{display:flex;flex-direction:row;align-items:center;gap:8px;min-width:0}
-.dsh-mcp-tool-param-label{display:flex;align-items:center;gap:5px;flex:1 1 0;min-width:0;white-space:normal;color:var(--dsw-alias-label-primary);font-size:11.5px;font-weight:600;line-height:1.35}
-.dsh-mcp-tool-param-inline{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}
-.dsh-mcp-tool-param-inline input{flex:1;min-width:0}
-.dsh-mcp-tool-param input[type='number']{flex:1 1 auto;width:auto;min-width:72px;box-sizing:border-box;padding:0 10px;height:32px;border:0.5px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1.35;outline:none}
-.dsh-mcp-tool-param input[type='number']:focus{border-color:var(--mcp-accent);box-shadow:0 0 0 2px var(--dsw-alias-interactive-bg-hover-accent)}
-.dsh-mcp-tool-param input:disabled{opacity:.55;cursor:not-allowed}
-.dsh-mcp-tool-param-saved{margin:8px 0 0;color:var(--mcp-ok);font-size:11px;line-height:1.4}
+/* 参数一格：**标签在上、控件在下**（竖排保证标签永远单行不挤压）；
+   三个参数平铺三列，保证卡片高度紧凑。 */
+.dsh-mcp-tool-param{display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0}
+.dsh-mcp-tool-param-label{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;white-space:nowrap;color:var(--tb-ink);font-size:12px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis}
+.dsh-mcp-tool-param-inline{display:flex;align-items:center;gap:8px;width:100%;min-width:0}
+.dsh-mcp-tool-param-inline input{flex:1 1 0;min-width:64px}
+.dsh-mcp-tool-param input[type='number']{width:100%;min-width:0;box-sizing:border-box;padding:0 10px;height:32px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-md);background:var(--tb-surface-2);color:var(--tb-ink);font:inherit;font-size:12px;line-height:1.35;outline:none;font-variant-numeric:tabular-nums;transition:border-color .12s,box-shadow .12s,background .12s}
+.dsh-mcp-tool-param input[type='number']:hover:not(:disabled){border-color:var(--tb-border-strong)}
+.dsh-mcp-tool-param input[type='number']:focus{background:var(--tb-surface);border-color:var(--tb-accent);box-shadow:0 0 0 2px var(--tb-accent-ring)}
+.dsh-mcp-tool-param input:disabled{opacity:.5;cursor:not-allowed}
+.dsh-mcp-tool-param-saved{margin:8px 0 0;color:var(--mcp-ok);font-size:12px;line-height:1.4}
 /* 工具条：搜索 + 分段筛选。筛选用与顶栏能力层同一形态的浅槽分段控件——
    「看到哪一面」在面板里已经长这样，工具页不再发明第二种筛选长相。 */
 .dsh-mcp-tool-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0 10px}
 .dsh-mcp-tool-toolbar .dsh-mcp-search{flex:1;min-width:180px}
 .dsh-mcp-tool-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
-.dsh-mcp-tool-filter-label{color:var(--mcp-mut);font-size:10.5px;font-weight:600}
+.dsh-mcp-tool-filter-label{color:var(--mcp-mut);font-size:12px;font-weight:600}
 .dsh-mcp-tool-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 2px 6px;border-bottom:.5px solid var(--mcp-line);margin-bottom:8px}
 .dsh-mcp-tool-section-toggle{display:flex;align-items:center;gap:6px;min-width:0;border:0;background:transparent;color:inherit;font:inherit;padding:0;cursor:pointer}
 .dsh-mcp-tool-section-toggle:hover h4{color:var(--mcp-accent)}
 .dsh-mcp-tool-section-toggle h4{pointer-events:none}
 .dsh-mcp-tool-section-head:first-child{padding-top:2px}
 .dsh-mcp-tool-section-head h4{margin:0;font-size:12px;font-weight:650;line-height:1.35;letter-spacing:.1px}
-.dsh-mcp-tool-banner{margin:8px 0 0;padding:7px 10px;border:.5px solid var(--dsw-alias-state-warn-primary);border-radius:var(--mcp-r-md);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-label-primary);font-size:11px;line-height:1.5}
-.dsh-mcp-tool-hint{color:var(--mcp-mut);font-size:10.5px;line-height:1.4;padding:0 0 6px}
-.dsh-mcp-tool-filter{display:inline-flex;gap:2px;flex:none;padding:3px;border-radius:var(--mcp-r-lg);background:var(--mcp-bg-2)}
-.dsh-mcp-tool-filter button{display:inline-flex;align-items:center;gap:5px;border:0;border-radius:var(--mcp-r-md);background:transparent;color:var(--mcp-mut);font:inherit;font-size:11.5px;line-height:1.3;padding:5px 11px;cursor:pointer;white-space:nowrap}
+.dsh-mcp-tool-banner{margin:8px 0 0;padding:7px 10px;border:.5px solid var(--dsw-alias-state-warn-primary);border-radius:var(--mcp-r-md);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.5}
+.dsh-mcp-tool-hint{color:var(--mcp-mut);font-size:12px;line-height:1.4;padding:0 0 6px}
+.dsh-mcp-tool-filter{display:inline-flex;gap:2px;flex:none;padding:3px;border-radius:var(--mcp-r-lg);background:var(--mcp-well);border:.5px solid var(--mcp-line)}
+.dsh-mcp-tool-filter button{display:inline-flex;align-items:center;gap:5px;border:0;border-radius:var(--mcp-r-md);background:transparent;color:var(--mcp-mut);font:inherit;font-size:12px;line-height:1.3;padding:5px 11px;cursor:pointer;white-space:nowrap}
 .dsh-mcp-tool-filter button[aria-pressed='true']{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-inverted);font-weight:650}
 /* 卡片网格：每张卡自带边框与底色，行间不再用发丝线分隔——线上排名字曾是
    「密密麻麻一整片」观感的来源；卡片之间的 8px 空隙就是分组。 */
@@ -362,15 +389,15 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 /* 组：一台服务器一张卡包住它的工具。组头常驻在滚动区顶部（sticky），滚到 700 行时
    仍能看见“这是哪台服务器 + 整台默认是什么”。 */
 .dsh-mcp-tool-groups{display:flex;flex-direction:column;gap:10px}
-.dsh-mcp-tool-group{border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:var(--mcp-bg-1);overflow:clip}
-.dsh-mcp-tool-group-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--mcp-bg-2)}
+.dsh-mcp-tool-group{border:1px solid var(--tb-border);border-radius:var(--mcp-r-lg);background:var(--tb-surface);box-shadow:var(--tb-shadow-card);overflow:clip}
+.dsh-mcp-tool-group-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--tb-surface-2)}
 .dsh-mcp-tool-group.open .dsh-mcp-tool-group-head{border-bottom:.5px solid var(--mcp-line)}
 .dsh-mcp-tool-group-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;padding:0}
 .dsh-mcp-tool-group-name{overflow:hidden;font-size:12px;font-weight:650;line-height:1.4;white-space:nowrap;text-overflow:ellipsis}
-.dsh-mcp-tool-group-count{flex:none;padding:0 7px;border-radius:999px;corner-shape:round;background:var(--mcp-line);color:var(--mcp-mut);font-size:10px;font-weight:650;line-height:16px;font-variant-numeric:tabular-nums}
-.dsh-mcp-tool-group-summary{min-width:0;overflow:hidden;color:var(--mcp-mut);font-size:10.5px;white-space:nowrap;text-overflow:ellipsis}
-.dsh-mcp-tool-group-only{flex:none;border:0;background:transparent;color:var(--mcp-mut);font:inherit;font-size:10.5px;line-height:1.4;padding:2px 4px;cursor:pointer;white-space:nowrap}
-.dsh-mcp-tool-group-default{flex:none;color:var(--mcp-mut);font-size:10.5px;line-height:1.4;white-space:nowrap}
+.dsh-mcp-tool-group-count{flex:none;padding:0 7px;border-radius:999px;corner-shape:round;background:var(--mcp-line);color:var(--mcp-mut);font-size:12px;font-weight:650;line-height:18px;font-variant-numeric:tabular-nums}
+.dsh-mcp-tool-group-summary{min-width:0;overflow:hidden;color:var(--mcp-mut);font-size:12px;white-space:nowrap;text-overflow:ellipsis}
+.dsh-mcp-tool-group-only{flex:none;border:0;background:transparent;color:var(--mcp-mut);font:inherit;font-size:12px;line-height:1.4;padding:2px 4px;cursor:pointer;white-space:nowrap}
+.dsh-mcp-tool-group-default{flex:none;color:var(--mcp-mut);font-size:12px;line-height:1.4;white-space:nowrap}
 .dsh-mcp-tool-group-only:hover{color:var(--mcp-accent)}
 .dsh-mcp-tool-group .dsh-mcp-tool-list{padding:8px 10px 10px}
 .dsh-mcp-tool-group .dsh-mcp-tool-row{content-visibility:auto;contain-intrinsic-size:auto 92px}
@@ -380,11 +407,11 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-tool-row.is-selected{border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent)}
 /* 动作条固定在滚动区上方：长列表里选完半屏看不到动作条等于没有。 */
 .dsh-mcp-tool-batch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-2)}
-.dsh-mcp-tool-batch-count{flex:none;color:var(--mcp-mut);font-size:11.5px;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}
+.dsh-mcp-tool-batch-count{flex:none;color:var(--mcp-mut);font-size:12px;line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}
 .dsh-mcp-tool-batch-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
-.dsh-mcp-tool-join{height:28px;padding:0 8px;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:11.5px;cursor:pointer}
+.dsh-mcp-tool-join .dsh-mcp-select-btn{height:28px;padding:0 8px 0 10px;font-size:12px;border-radius:var(--mcp-r-md)}
 /* "N 个在自定义分组里"：少了的工具要有去处，不能凭空消失。 */
-.dsh-mcp-tool-group-moved{flex:none;color:var(--mcp-mut);font-size:10.5px;line-height:1.4;white-space:nowrap;border-bottom:1px dotted var(--mcp-line)}
+.dsh-mcp-tool-group-moved{flex:none;color:var(--mcp-mut);font-size:12px;line-height:1.4;white-space:nowrap;border-bottom:1px dotted var(--mcp-line)}
 .dsh-mcp-tool-empty{padding:8px 2px;color:var(--mcp-mut);font-size:12px;line-height:1.5}
 .dsh-mcp-tool-section-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 @media (max-width:480px){
@@ -392,9 +419,9 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
   .dsh-mcp-tool-batch-actions{margin-left:0;width:100%}
 }
 .dsh-mcp-tool-scope{display:flex;align-items:center;gap:8px;min-width:0;padding:0 0 8px}
-.dsh-mcp-tool-scope-label{flex:none;color:var(--mcp-mut);font-size:10.5px;font-weight:600}
+.dsh-mcp-tool-scope-label{flex:none;color:var(--mcp-mut);font-size:12px;font-weight:600}
 .dsh-mcp-tool-scope .dsh-mcp-tabs-wrap{flex:1;min-width:0}
-.dsh-mcp-tool-focus{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 10px;border:.5px solid var(--mcp-accent);border-radius:var(--mcp-r-md);background:var(--dsw-alias-interactive-bg-hover-accent);font-size:11px;line-height:1.4}
+.dsh-mcp-tool-focus{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 10px;border:.5px solid var(--mcp-accent);border-radius:var(--mcp-r-md);background:var(--dsw-alias-interactive-bg-hover-accent);font-size:12px;line-height:1.4}
 .dsh-mcp-tool-focus span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-mcp-tools-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 /* 行 = 卡片：第 1 行 名称+中文短名+ⓘ | 常驻/按需分段；第 2 行 说明（截断，全文在 title）。
@@ -404,15 +431,15 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-tool-row.is-changed{border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent)}
 .dsh-mcp-tool-row.is-overridden{border-color:var(--dsw-alias-border-l3)}
 .dsh-mcp-tool-head{display:flex;align-items:center;gap:8px;justify-content:space-between}
-.dsh-mcp-tool-override{flex:none;padding:1px 6px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--mcp-accent);font-size:9.5px;font-weight:650;line-height:15px}
+.dsh-mcp-tool-override{flex:none;padding:1px 6px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--mcp-accent);font-size:12px;font-weight:650;line-height:18px}
 .dsh-mcp-tool-info{display:flex;align-items:center;gap:6px;min-width:0;flex:1}
 .dsh-mcp-tool-row .dsh-mcp-tool-name{flex:0 1 auto;max-width:100%;min-width:0;overflow:hidden;color:var(--dsw-alias-label-primary);font-family:var(--mcp-mono);font-size:12px;font-weight:650;line-height:1.4;text-overflow:ellipsis;white-space:nowrap}
-.dsh-mcp-tool-alias{min-width:0;overflow:hidden;color:var(--mcp-mut);font-size:11px;line-height:1.4;text-overflow:ellipsis;white-space:nowrap}
-.dsh-mcp-tool-desc{display:-webkit-box;overflow:hidden;color:var(--mcp-mut);font-size:10.5px;line-height:1.45;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.dsh-mcp-tool-alias{min-width:0;overflow:hidden;color:var(--mcp-mut);font-size:12px;line-height:1.4;text-overflow:ellipsis;white-space:nowrap}
+.dsh-mcp-tool-desc{display:-webkit-box;overflow:hidden;color:var(--mcp-mut);font-size:12px;line-height:1.45;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 /* 常驻/按需：行内的选择控件与工具条的筛选分段同形同尺寸，差别只在选中色——
    常驻读语义绿、按需读 accent，与概览条的两个圆点一一对应。 */
-.dsh-mcp-tool-pick{display:inline-flex;gap:2px;flex:none;padding:2px;border-radius:var(--mcp-r-md);background:var(--mcp-bg-2)}
-.dsh-mcp-tool-pick button{border:0;border-radius:var(--mcp-r-sm);background:transparent;color:var(--mcp-mut);font:inherit;font-size:11px;line-height:1.3;padding:4px 10px;cursor:pointer;white-space:nowrap}
+.dsh-mcp-tool-pick{display:inline-flex;gap:2px;flex:none;padding:2px;border-radius:var(--mcp-r-md);background:var(--mcp-well);border:.5px solid var(--mcp-line-soft)}
+.dsh-mcp-tool-pick button{border:0;border-radius:var(--mcp-r-sm);background:transparent;color:var(--mcp-mut);font:inherit;font-size:12px;line-height:1.3;padding:4px 10px;cursor:pointer;white-space:nowrap}
 .dsh-mcp-tool-pick button:disabled{opacity:.55;cursor:not-allowed}
 .dsh-mcp-tool-pick button[aria-pressed='true']{font-weight:650}
 .dsh-mcp-tool-pick button[aria-pressed='true'].is-resident{background:var(--dsw-alias-state-success-tertiary);color:var(--dsw-alias-state-success-primary)}
@@ -422,8 +449,8 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 /* 保存栏常驻底栏：左边一句话说清「改了几个/改完何时生效」，右边放弃+保存。
    改动徽标与脏行卡片同色同圆点——底部 promised 的改动数与列表里高亮的卡互相对得上。 */
 .dsh-mcp-tool-save{display:flex;align-items:center;gap:10px;flex:none;margin-top:2px;padding:10px 12px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-2)}
-.dsh-mcp-tool-save-hint{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;font-size:11px;line-height:1.4;color:var(--mcp-mut)}
-.dsh-mcp-tool-save-dirty{display:inline-flex;align-items:center;gap:5px;flex:none;padding:1.5px 8px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--mcp-accent);font-size:10.5px;font-weight:650;line-height:16px;font-variant-numeric:tabular-nums}
+.dsh-mcp-tool-save-hint{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;font-size:12px;line-height:1.4;color:var(--mcp-mut)}
+.dsh-mcp-tool-save-dirty{display:inline-flex;align-items:center;gap:5px;flex:none;padding:1.5px 8px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--mcp-accent);font-size:12px;font-weight:650;line-height:18px;font-variant-numeric:tabular-nums}
 .dsh-mcp-tool-save-spacer{flex:1}
 .dsh-mcp-tool-save-actions{display:flex;align-items:center;gap:8px;flex:none}
 .dsh-mcp-tool-loading-page .dsh-mcp-d-err{margin:12px 0 0}
@@ -451,10 +478,7 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
   .dsh-mcp-tool-info{flex-basis:100%}
   .dsh-mcp-tool-stat-value{font-size:12px}
   .dsh-mcp-tool-params-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-  /* Long locale labels (notably Russian) get their own row before the input on phone widths. */
-  .dsh-mcp-tool-param{flex-direction:column;align-items:stretch}
-  .dsh-mcp-tool-param-label{flex:1 1 auto;width:100%;font-size:10.5px}
-  .dsh-mcp-tool-param input[type='number']{width:100%;min-width:0}
+  .dsh-mcp-tool-param-label{font-size:12px}
   .dsh-mcp-tool-param:last-child{grid-column:1 / -1}
   .dsh-mcp-tool-toolbar{align-items:stretch;flex-direction:column}
   .dsh-mcp-tool-toolbar .dsh-mcp-search{width:100%}
@@ -465,23 +489,27 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
   .dsh-mcp-tool-save-spacer{display:none}
   .dsh-mcp-tool-save-actions{justify-content:flex-end}
 }
-/* 参数说明标记（C2）：label 是 block，标记用 inline-flex 挂在文字后面，不进流布局。 */
-.dsh-mcp-hint{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-left:6px;color:var(--mcp-mut);vertical-align:middle;cursor:help;border-radius:50%;corner-shape:round}
-.dsh-mcp-hint:hover,.dsh-mcp-hint:focus-visible{color:var(--mcp-accent)}
-.dsh-mcp-hint:focus-visible{outline:1px solid var(--mcp-accent);outline-offset:1px}
+/* 参数说明标记（C2）：短标签旁挂一个「?」，悬停/聚焦展示完整说明。 */
+.dsh-mcp-hint{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;padding:0;margin-left:5px;flex:none;color:var(--tb-ink-3);vertical-align:middle;cursor:help;border-radius:50%;corner-shape:round;background:var(--tb-surface-2);border:1px solid var(--tb-border-soft);font:inherit;appearance:none;transition:color .12s,background .12s,border-color .12s}
+.dsh-mcp-hint:hover,.dsh-mcp-hint:focus-visible{color:var(--tb-accent);background:var(--tb-accent-soft);border-color:var(--tb-accent-ring)}
+.dsh-mcp-hint:focus-visible{outline:1px solid var(--tb-accent);outline-offset:1px}
+.dsh-mcp-hint-popover{position:fixed;z-index:1200;box-sizing:border-box;max-width:min(280px,calc(100vw - 24px));padding:7px 9px;border:1px solid var(--tb-border-strong);border-radius:var(--mcp-r-md);background:var(--tb-surface);color:var(--tb-ink);box-shadow:var(--tb-shadow-card);font-size:12px;font-weight:400;line-height:1.45;white-space:normal;pointer-events:none}
 /* 开关关掉时输入框置灰（disabled）：可见、不可改、不生效——不卸载，避免表单跳动。 */
 .dsh-mcp-field input:disabled{opacity:.45;cursor:not-allowed}
-.dsh-mcp-field input,.dsh-mcp-field select,.dsh-mcp-field textarea{width:100%;box-sizing:border-box;padding:0 11px;height:32px;border-radius:var(--mcp-r-md);border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;outline:none;transition:border-color .1s,box-shadow .1s}
+.dsh-mcp-field input,.dsh-mcp-field textarea{width:100%;box-sizing:border-box;padding:0 11px;height:32px;border-radius:var(--mcp-r-md);border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;outline:none;transition:border-color .1s,box-shadow .1s}
+.dsh-mcp-field .dsh-mcp-select{width:100%}
+.dsh-mcp-field .dsh-mcp-select-btn{width:100%;height:32px;font-size:12.5px}
 .dsh-mcp-field textarea{padding:8px 11px;height:auto;min-height:72px}
 .dsh-mcp-field input::placeholder{color:var(--mcp-mut)}
-.dsh-mcp-field input:focus,.dsh-mcp-field select:focus,.dsh-mcp-field textarea:focus{border-color:var(--mcp-accent);box-shadow:0 0 0 2px var(--dsw-alias-interactive-bg-hover-accent)}
+.dsh-mcp-field input:focus,.dsh-mcp-field textarea:focus{border-color:var(--mcp-accent);box-shadow:0 0 0 2px var(--dsw-alias-interactive-bg-hover-accent)}
 .dsh-mcp-radio-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.dsh-mcp-radio-row label{display:flex;align-items:center;gap:8px;margin:0;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-md);padding:9px 12px;background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);cursor:pointer;font-size:12.5px;transition:border-color .12s,background .12s}
-.dsh-mcp-radio-row label:hover{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}
-.dsh-mcp-radio-row label.sel{border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent)}
-.dsh-mcp-radio-row input[type='radio']{width:15px;height:15px;flex:none;margin:0;padding:0;appearance:none;-webkit-appearance:none;border:1.5px solid var(--dsw-alias-border-l3);border-radius:50%;background:transparent;position:relative;cursor:pointer;transition:border-color .12s,background .12s;corner-shape:round}
-.dsh-mcp-radio-row input[type='radio']:checked{border-color:var(--mcp-accent);background:radial-gradient(circle,var(--dsw-alias-label-primary-inverted) 0 4px,var(--mcp-accent) 4.5px)}
-.dsh-mcp-radio-row input[type='radio']:hover{border-color:var(--mcp-accent)}
+.dsh-mcp-radio-row label{display:flex;align-items:center;gap:8px;margin:0;border:1px solid var(--tb-border);border-radius:var(--mcp-r-md);padding:9px 12px;background:var(--tb-surface);color:var(--tb-ink);cursor:pointer;font-size:12.5px;transition:border-color .12s,background .12s,box-shadow .12s}
+.dsh-mcp-radio-row label:hover{border-color:var(--tb-border-strong);background:var(--tb-surface-2)}
+.dsh-mcp-radio-row label.sel{border-color:var(--tb-accent);background:var(--tb-accent-soft);box-shadow:0 0 0 1px var(--tb-accent-ring)}
+.dsh-mcp-radio-row input[type='radio']{width:15px;height:15px;flex:none;margin:0;padding:0;appearance:none;-webkit-appearance:none;border:1.5px solid var(--tb-border-strong);border-radius:50%;background:var(--tb-surface);position:relative;cursor:pointer;transition:border-color .12s,background .12s,box-shadow .12s;corner-shape:round}
+.dsh-mcp-radio-row input[type='radio']:checked{border-color:var(--tb-accent);background:var(--tb-accent);box-shadow:inset 0 0 0 3px var(--tb-surface)}
+.dsh-mcp-radio-row input[type='radio']:hover{border-color:var(--tb-accent)}
+.dsh-mcp-radio-row input[type='radio']:focus-visible{outline:2px solid var(--tb-accent-ring);outline-offset:2px}
 .dsh-mcp-kv-edit{display:grid;grid-template-columns:38% 1fr auto;gap:8px;margin-bottom:8px;align-items:center}
 .dsh-mcp-kv-edit input{width:100%;min-width:0;box-sizing:border-box}
 .dsh-mcp-input-action{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}.dsh-mcp-input-action textarea{min-width:0}.dsh-mcp-kv-row-actions{display:flex;gap:5px;align-items:center;height:34px}.dsh-mcp-inline-icon{box-sizing:border-box;width:34px!important;height:34px!important;padding:0!important;flex:none}
@@ -497,10 +525,11 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-check-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .dsh-mcp-check-row input{width:auto;flex:none;margin:0}
 .dsh-mcp-check-name{font-weight:600;overflow-wrap:anywhere}
-.dsh-mcp-check-meta{margin-left:auto;flex:none;font-size:11px;color:var(--mcp-mut)}
-.dsh-mcp-check-toolbar{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:11px;color:var(--mcp-mut)}
-.dsh-mcp-copy-target{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px}
-.dsh-mcp-source-box{margin:0 0 14px;flex:none}.dsh-mcp-source-list{display:flex;flex-direction:column;gap:6px;max-height:186px;overflow-y:auto;margin-top:7px}.dsh-mcp-source-row{box-sizing:border-box;display:flex;flex-direction:column;gap:3px;width:100%;padding:8px 10px;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1.45;text-align:left;cursor:pointer;transition:border-color .12s,background .12s}.dsh-mcp-source-row:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}.dsh-mcp-source-row.sel{border-color:var(--mcp-accent);background:var(--mcp-bg-2)}.dsh-mcp-source-row:disabled{cursor:default;opacity:.7}.dsh-mcp-source-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.dsh-mcp-source-name{font-weight:600}.dsh-mcp-source-path{font-family:var(--mcp-mono);font-size:10.5px;color:var(--dsw-alias-brand-text);overflow-wrap:anywhere}.dsh-mcp-source-detail{font-size:11px;color:var(--mcp-mut);overflow-wrap:anywhere}.dsh-mcp-source-note{font-size:10.5px;color:var(--mcp-mut)}.dsh-mcp-source-warn{font-size:10.5px;color:var(--mcp-warn)}
+.dsh-mcp-check-meta{margin-left:auto;flex:none;font-size:12px;color:var(--mcp-mut)}
+.dsh-mcp-check-toolbar{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:12px;color:var(--mcp-mut)}
+.dsh-mcp-copy-target{width:100%}
+.dsh-mcp-copy-target .dsh-mcp-select-btn{width:100%;height:34px;font-size:12.5px}
+.dsh-mcp-source-box{margin:0 0 14px;flex:none}.dsh-mcp-source-list{display:flex;flex-direction:column;gap:6px;max-height:186px;overflow-y:auto;margin-top:7px}.dsh-mcp-source-row{box-sizing:border-box;display:flex;flex-direction:column;gap:3px;width:100%;padding:8px 10px;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1.45;text-align:left;cursor:pointer;transition:border-color .12s,background .12s}.dsh-mcp-source-row:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}.dsh-mcp-source-row.sel{border-color:var(--mcp-accent);background:var(--mcp-bg-2)}.dsh-mcp-source-row:disabled{cursor:default;opacity:.7}.dsh-mcp-source-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.dsh-mcp-source-name{font-weight:600}.dsh-mcp-source-path{font-family:var(--mcp-mono);font-size:12px;color:var(--dsw-alias-brand-text);overflow-wrap:anywhere}.dsh-mcp-source-detail{font-size:12px;color:var(--mcp-mut);overflow-wrap:anywhere}.dsh-mcp-source-note{font-size:12px;color:var(--mcp-mut)}.dsh-mcp-source-warn{font-size:12px;color:var(--mcp-warn)}
 .dsh-mcp-toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--dsw-alias-toast-bg);backdrop-filter:blur(10px);border:0;color:var(--dsw-alias-label-primary);padding:10px 18px;border-radius:var(--mcp-r-lg);font-size:12.5px;z-index:300;box-shadow:var(--dsw-shadow-lv3);max-width:70vw;animation:mcpPop .16s ease-out}
 .dsh-mcp-toast.err{border:1px solid var(--dsw-alias-state-error-primary)}
 .dsh-mcp-toast.ok{border:1px solid var(--dsw-alias-state-success-primary)}
@@ -520,11 +549,11 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-fab:hover{transform:translateY(-2px);background:var(--dsw-alias-button-primary-hover);box-shadow:var(--dsw-elevation-prominent)}
 .dsh-mcp-fab:active{transform:translateY(0)}
 .dsh-mcp-fab svg{width:20px;height:20px}
-.dsh-mcp-panel-overlay{position:fixed;inset:0;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:center;justify-content:center;z-index:180;padding:26px;pointer-events:auto;animation:mcpFade .14s ease-out}
-.dsh-mcp-panel{box-sizing:border-box;width:min(1180px,95vw);height:min(920px,90vh);background:var(--mcp-bg-1);border:0;border-radius:var(--mcp-r-panel);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column;overflow:hidden;animation:mcpPop .2s cubic-bezier(.2,0,0,1)}
+.dsh-mcp-panel-overlay{position:fixed;inset:0;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:center;justify-content:center;z-index:180;padding:20px;pointer-events:auto;animation:mcpFade .14s ease-out}
+.dsh-mcp-panel{box-sizing:border-box;width:min(1340px,95vw);height:min(900px,91vh);background:var(--tb-canvas);border:0;border-radius:var(--mcp-r-panel);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column;overflow:hidden;animation:mcpPop .2s cubic-bezier(.2,0,0,1)}
 .dsh-mcp-panel:focus{outline:none}
 .dsh-mcp-modal:focus{outline:none}
-.dsh-mcp-panel .dsh-mcp-wrap{height:100%;min-height:0;padding:20px}
+.dsh-mcp-panel .dsh-mcp-wrap{height:100%;min-height:0;padding:0}
 .dsh-mcp-filters{flex:none;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center}
 /* 控件收起、只剩一键动作时（项目作用域条目 ≤6）：单列 + 靠右，与有 select 时按钮的位置一致。 */
 .dsh-mcp-filters.bare{grid-template-columns:auto;justify-content:end}
@@ -535,12 +564,13 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    它原来是实心品牌色，与顶栏「新增 MCP」、详情页「启用/停用」抢同一个主视觉权重——
    一屏里三个实心主按钮，读者反而不知道哪个是这一步该做的。操作没变，只是不再抢焦点；
    悬停时才填一层浅品牌底，点击反馈仍然明确。 */
-.dsh-mcp-defer-all{display:inline-flex;align-items:center;gap:5px;padding:0 11px;height:32px;border-radius:var(--mcp-r-sm);border:1px solid var(--mcp-accent);background:transparent;color:var(--mcp-accent);font:inherit;font-size:11.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .12s,opacity .1s}
+.dsh-mcp-defer-all{display:inline-flex;align-items:center;gap:5px;padding:0 11px;height:32px;border-radius:var(--mcp-r-sm);border:1px solid var(--mcp-accent);background:transparent;color:var(--mcp-accent);font:inherit;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .12s,opacity .1s}
 .dsh-mcp-defer-all:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-accent)}
 .dsh-mcp-defer-all:disabled{opacity:.45;cursor:not-allowed}
 .dsh-mcp-defer-all svg{width:12px;height:12px;flex:none}
-.dsh-mcp-filters select{width:100%;box-sizing:border-box;padding:0 24px 0 8px;height:32px;border-radius:var(--mcp-r-sm);border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:11.5px;outline:none;transition:border-color .1s;appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--mcp-mut) 50%),linear-gradient(135deg,var(--mcp-mut) 50%,transparent 50%);background-position:calc(100% - 13px) 50%,calc(100% - 9px) 50%;background-size:4px 4px,4px 4px;background-repeat:no-repeat}
-.dsh-mcp-filters select:focus{border-color:var(--mcp-accent)}
+.dsh-mcp-filters .dsh-mcp-select{width:100%}
+.dsh-mcp-filters .dsh-mcp-select-btn{height:32px;padding:0 8px 0 10px;font-size:12px;border-radius:var(--mcp-r-md);background:var(--tb-surface-2);box-shadow:none}
+.dsh-mcp-filters .dsh-mcp-select-btn:hover:not(:disabled){background:var(--tb-surface)}
 .dsh-mcp-tool{flex-direction:column;padding:0;gap:0}
 .dsh-mcp-tool-head{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:var(--mcp-r-sm)}
 .dsh-mcp-tool-head.interactive{cursor:pointer}
@@ -550,15 +580,15 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-params{display:flex;flex-direction:column;gap:6px}
 .dsh-mcp-param{border:1px solid var(--mcp-line);border-radius:var(--mcp-r-md);padding:7px 9px;background:var(--mcp-bg-1)}
 .dsh-mcp-param-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.dsh-mcp-param-name{font-family:var(--mcp-mono);font-size:11.5px;color:var(--dsw-alias-brand-text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.dsh-mcp-param-type{font-size:10px;color:var(--mcp-mut);border:1px solid var(--mcp-line);border-radius:var(--mcp-r-xs);padding:1px 5px;font-family:var(--mcp-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
-.dsh-mcp-req{font-size:10px;color:var(--dsw-alias-state-warn-primary);border:1px solid var(--dsw-alias-state-warn-primary);border-radius:var(--mcp-r-xs);padding:1px 5px}
-.dsh-mcp-opt{font-size:10px;color:var(--mcp-mut);border:1px solid var(--mcp-line);border-radius:var(--mcp-r-xs);padding:1px 5px}
-.dsh-mcp-param-desc{font-size:11px;color:var(--mcp-mut);margin-top:4px;line-height:1.5;white-space:normal;word-break:break-word}
-.dsh-mcp-param-enum{font-size:10.5px;color:var(--mcp-mut);margin-top:3px;font-family:var(--mcp-mono);word-break:break-all}
-.dsh-mcp-tool-rawbtn{align-self:flex-start;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-sm);background:var(--dsw-alias-button-elevated-fill);color:var(--mcp-mut);font-size:11px;padding:4px 9px;cursor:pointer;transition:color .12s,border-color .12s}
+.dsh-mcp-param-name{font-family:var(--mcp-mono);font-size:12px;color:var(--dsw-alias-brand-text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.dsh-mcp-param-type{font-size:12px;color:var(--mcp-mut);border:1px solid var(--mcp-line);border-radius:var(--mcp-r-xs);padding:1px 5px;font-family:var(--mcp-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
+.dsh-mcp-req{font-size:12px;color:var(--dsw-alias-state-warn-primary);border:1px solid var(--dsw-alias-state-warn-primary);border-radius:var(--mcp-r-xs);padding:1px 5px}
+.dsh-mcp-opt{font-size:12px;color:var(--mcp-mut);border:1px solid var(--mcp-line);border-radius:var(--mcp-r-xs);padding:1px 5px}
+.dsh-mcp-param-desc{font-size:12px;color:var(--mcp-mut);margin-top:4px;line-height:1.5;white-space:normal;word-break:break-word}
+.dsh-mcp-param-enum{font-size:12px;color:var(--mcp-mut);margin-top:3px;font-family:var(--mcp-mono);word-break:break-all}
+.dsh-mcp-tool-rawbtn{align-self:flex-start;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-sm);background:var(--dsw-alias-button-elevated-fill);color:var(--mcp-mut);font-size:12px;padding:4px 9px;cursor:pointer;transition:color .12s,border-color .12s}
 .dsh-mcp-tool-rawbtn:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l3)}
-.dsh-mcp-json{font-family:var(--mcp-mono);font-size:11px;line-height:1.5;background:var(--mcp-bg-1);border:1px solid var(--mcp-line);border-radius:var(--mcp-r-lg);padding:9px;overflow:auto;white-space:pre;max-height:260px;color:var(--dsw-alias-label-primary);margin:0}
+.dsh-mcp-json{font-family:var(--mcp-mono);font-size:12px;line-height:1.5;background:var(--mcp-bg-1);border:1px solid var(--mcp-line);border-radius:var(--mcp-r-lg);padding:9px;overflow:auto;white-space:pre;max-height:260px;color:var(--dsw-alias-label-primary);margin:0}
 /* ── 发现市场（两个能力面共用的**内联**视图）─────────────────────────────
    曾经它是 .dsh-mcp-modal.dsh-mcp-market——一个 1080×820 的浮层；而技能面的市场是内联的。
    于是同一个「发现市场」在两个能力面里是两种形态：MCP 面按「市场」弹窗、技能面按「市场」换页。
@@ -574,7 +604,7 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    分类药丸是 .dsh-mcp-market-head 的兄弟节点，只钉 head 的话药丸仍会从下面滑过去；
    ② 必须给不透明背景，否则卡片会从工具栏下面透出来；③ top:0 相对滚动容器的 padding 盒，
    本容器的 padding 只有右侧 2px，所以 0 就对。 */
-.dsh-mcp-market-toolbar{position:sticky;top:0;z-index:1;flex:none;display:flex;flex-direction:column;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--mcp-line);background:var(--mcp-bg-1)}
+.dsh-mcp-market-toolbar{position:sticky;top:0;z-index:2;flex:none;display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-lg);background:var(--tb-surface);box-shadow:var(--tb-shadow-card)}
 .dsh-mcp-market-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:none}
 /* 右侧一组：搜索 + 「安装到」。原型是同一条横排（药丸 | 搜索 | 安装到），这里靠
    flex-wrap 实现——分类药丸会先占满一行，工具组整块换到下一行，窄屏也不会把选择器压扁。 */
@@ -582,13 +612,13 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-market-tools .dsh-mcp-search{flex:1 1 auto;min-width:160px}
 /* 「安装到」：市场模式下唯一的作用域入口。刻意做成带文字的标签 + 原生 select
    （而不是又一个图标按钮）——「装到哪」是**有后果**的选择，不能只用一个图标暗示。 */
-.dsh-mcp-market-scope{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
-.dsh-mcp-market-scope select{max-width:220px;box-sizing:border-box;padding:6px 24px 6px 9px;border-radius:var(--mcp-r-sm);border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;outline:none;appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--mcp-mut) 50%),linear-gradient(135deg,var(--mcp-mut) 50%,transparent 50%);background-position:calc(100% - 13px) 50%,calc(100% - 9px) 50%;background-size:4px 4px,4px 4px;background-repeat:no-repeat;cursor:pointer}
-.dsh-mcp-market-scope select:focus{border-color:var(--mcp-accent)}
+.dsh-mcp-market-scope{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.dsh-mcp-market-scope .dsh-mcp-select{max-width:220px}
+.dsh-mcp-market-scope .dsh-mcp-select-btn{height:30px;padding:0 8px 0 10px;font-size:12px}
 .dsh-mcp-market-head .dsh-mcp-search{flex:1 1 180px;min-width:0}
 .dsh-mcp-market-section{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;flex:none}
 .dsh-mcp-market-section b{font-size:13px;font-weight:650}
-.dsh-mcp-market-section span{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
+.dsh-mcp-market-section span{font-size:12px;color:var(--dsw-alias-label-tertiary)}
 /* 分类药丸：**换行**，不横滚。
    横滚 + 隐藏滚动条 = 最后一个药丸被裁掉一半，而且没有任何线索说明它还能滚
    （真机上就是「文件与…」被切在右边缘，用户第一反应是「没处理好」——对）。
@@ -603,25 +633,31 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 /* 不可用的来源（宿主没提供那个接口）：明确变灰且不接受点击，而不是给一个点开就报错的入口。 */
 .dsh-mcp-chip:disabled{opacity:.45;cursor:not-allowed;text-decoration:line-through}
 .dsh-mcp-chip:disabled:hover{background:var(--mcp-bg-1);border-color:var(--mcp-line)}
-.dsh-mcp-chip.sel{color:var(--dsw-alias-label-primary);border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent);font-weight:600}
-.dsh-mcp-chip-count{font-size:10px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--mcp-line);color:var(--mcp-mut);line-height:15px}
-.dsh-mcp-chip.sel .dsh-mcp-chip-count{background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--mcp-accent)}
+.dsh-mcp-chip.sel{color:var(--dsw-alias-label-primary);border-color:var(--mcp-info);background:color-mix(in srgb,var(--mcp-info) 12%,transparent);font-weight:600}
+.dsh-mcp-chip-count{font-size:12px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--mcp-line-soft);color:var(--mcp-mut);line-height:18px}
+.dsh-mcp-chip.sel .dsh-mcp-chip-count{background:var(--dsw-alias-state-business-tertiary);color:var(--mcp-info)}
 .dsh-mcp-market-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:none;font-size:12px;color:var(--mcp-mut)}
-.dsh-mcp-market-filters select{padding:5px 22px 5px 9px;border-radius:var(--mcp-r-sm);border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;outline:none;appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--mcp-mut) 50%),linear-gradient(135deg,var(--mcp-mut) 50%,transparent 50%);background-position:calc(100% - 12px) 50%,calc(100% - 8px) 50%;background-size:4px 4px,4px 4px;background-repeat:no-repeat;cursor:pointer}
-.dsh-mcp-market-filters select:focus{border-color:var(--mcp-accent)}
+.dsh-mcp-market-filters .dsh-mcp-select-btn{height:28px;padding:0 8px 0 10px;font-size:12px}
 .dsh-mcp-market-filters label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.dsh-mcp-market-sort{display:inline-flex;align-items:center;gap:6px;color:var(--tb-ink-2);font-size:12px}
 .dsh-mcp-market-filters input[type='checkbox']{width:14px;height:14px;margin:0;accent-color:var(--mcp-accent);cursor:pointer}
 /* grid-auto-rows:1fr 让所有隐式行等高，否则行高 = 该行最高那张卡，跨行看就是「大小不一」。
    必须与 .dsh-mcp-mcard-desc 的截断一起用：不截断时最矮的卡会留出大片空白。 */
-.dsh-mcp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(268px,100%),1fr));gap:10px;align-content:start;grid-auto-rows:1fr}
-.dsh-mcp-mcard{min-width:0;flex:none;box-sizing:border-box;display:flex;flex-direction:column;gap:9px;padding:13px 14px;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:var(--mcp-bg-1);transition:border-color .13s,background .13s}
-.dsh-mcp-mcard:hover{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}
-.dsh-mcp-mcard.installed{border-color:var(--dsw-alias-state-success-primary)}
-.dsh-mcp-mcard-top{display:flex;align-items:flex-start;gap:9px}
-.dsh-mcp-mcard-icon{width:30px;height:30px;flex:none;border-radius:var(--mcp-r-sm);background:var(--dsw-alias-interactive-bg-hover);color:var(--mcp-mut);display:flex;align-items:center;justify-content:center}
+.dsh-mcp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:14px;align-content:start}
+.dsh-mcp-mcard{min-width:0;flex:none;box-sizing:border-box;display:flex;flex-direction:column;gap:9px;padding:15px 16px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-lg);background:var(--tb-surface);box-shadow:var(--tb-shadow-card);transition:border-color .16s,box-shadow .16s,transform .16s}
+.dsh-mcp-mcard:hover{border-color:var(--tb-border-strong);box-shadow:var(--tb-shadow-card-hover);transform:translateY(-1px)}
+.dsh-mcp-mcard.installed{border-color:color-mix(in srgb,var(--tb-ok) 55%,var(--tb-border))}
+.dsh-mcp-mcard-top{display:flex;align-items:flex-start;gap:11px}
+.dsh-mcp-mcard-icon{width:36px;height:36px;flex:none;border-radius:var(--mcp-r-md);background:var(--tb-surface-2);color:var(--tb-ink-2);display:flex;align-items:center;justify-content:center;border:1px solid var(--tb-border-soft);box-shadow:var(--tb-specular)}
+.dsh-mcp-mcard-icon.tone-info{background:var(--tb-accent-soft);color:var(--tb-accent);border-color:var(--tb-accent-ring)}
+.dsh-mcp-mcard-icon.tone-ok{background:var(--tb-ok-soft);color:var(--tb-ok);border-color:color-mix(in srgb,var(--tb-ok) 32%,transparent)}
+.dsh-mcp-mcard-icon.tone-warn{background:var(--tb-warn-soft);color:var(--tb-warn);border-color:color-mix(in srgb,var(--tb-warn) 32%,transparent)}
+.dsh-mcp-mcard-icon.tone-accent{background:var(--tb-accent-soft);color:var(--tb-accent);border-color:var(--tb-accent-ring)}
+.dsh-mcp-mcard-icon.tone-violet{background:var(--tb-violet-soft);color:var(--tb-violet);border-color:color-mix(in srgb,var(--tb-violet) 32%,transparent)}
+.dsh-mcp-mcard-icon.tone-neutral{background:var(--tb-surface-2);color:var(--tb-ink-2);border-color:var(--tb-border-soft)}
 .dsh-mcp-mcard-main{flex:1;min-width:0}
-.dsh-mcp-mcard-name{font-size:13px;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
-.dsh-mcp-mcard-meta{font-size:10.5px;color:var(--dsw-alias-label-tertiary);margin-top:2px;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.dsh-mcp-mcard-name{font-size:14px;font-weight:650;letter-spacing:-.01em;line-height:1.35;color:var(--tb-ink);overflow-wrap:anywhere}
+.dsh-mcp-mcard-meta{font-size:12px;color:var(--dsw-alias-label-tertiary);margin-top:2px;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 /* 截断到 3 行（上游 summary 长度不受控，几千像素高的行就是这么来的）。
    ⚠️ **这里不能用 -webkit-line-clamp**：本元素是 .dsh-mcp-mcard（display:flex）的 flex item，
    Chrome 会把 flex item 上的 display:-webkit-box 块化成 flow-root，line-clamp 随之完全失效
@@ -631,19 +667,19 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    全文出口由调用点的 title 提供，不能只截不留路。
    ⚠️ 本段在 MCP_CSS 这个**模板字符串**里：注释里不得出现反引号（会直接把字符串截断，
    详见本文件上方那条同类记录），类名与属性一律不加引号。 */
-.dsh-mcp-mcard-desc{font-size:12px;line-height:1.55;color:var(--mcp-mut);flex:1 1 auto;max-height:calc(1.55em * 3);overflow:hidden}
+.dsh-mcp-mcard-desc{font-size:12px;line-height:1.5;color:var(--mcp-mut);flex:0 0 auto;max-height:calc(1.5em * 2);overflow:hidden}
 .dsh-mcp-mcard-tags{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.dsh-mcp-mcard-access{font-size:10.5px;color:var(--mcp-mut);line-height:1.45;overflow-wrap:anywhere}
-.dsh-mcp-mcard-note{font-size:10.5px;line-height:1.45;color:var(--mcp-warn);overflow-wrap:anywhere}
-.dsh-mcp-mcard-vars{display:flex;flex-direction:column;gap:2px;font-size:10.5px;line-height:1.45;color:var(--dsw-alias-brand-text);overflow-wrap:anywhere}
-.dsh-mcp-mcard-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--mcp-line);padding-top:9px}
-.dsh-mcp-mcard-stat{font-size:10.5px;color:var(--dsw-alias-label-tertiary)}
+.dsh-mcp-mcard-access{font-size:12px;color:var(--mcp-mut);line-height:1.45;max-height:calc(1.45em * 2);overflow:hidden;overflow-wrap:anywhere}
+.dsh-mcp-mcard-note{font-size:12px;line-height:1.45;color:var(--mcp-warn);overflow-wrap:anywhere}
+.dsh-mcp-mcard-vars{display:flex;flex-direction:column;gap:2px;font-size:12px;line-height:1.45;color:var(--dsw-alias-brand-text);overflow-wrap:anywhere}
+.dsh-mcp-mcard-foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--mcp-line-soft);padding-top:9px}
+.dsh-mcp-mcard-stat{font-size:12px;color:var(--dsw-alias-label-tertiary)}
 .dsh-mcp-mcard-stat.err{color:var(--mcp-err)}
 .dsh-mcp-mcard-actions{display:flex;gap:7px;align-items:center;flex:none}
 .dsh-mcp-market-empty{grid-column:1 / -1;padding:40px 20px;text-align:center;color:var(--mcp-mut);font-size:13px}
 @keyframes mcpPop{from{opacity:0;transform:scale(.98) translateY(4px)}to{opacity:1;transform:scale(1) translateY(0)}}
 @keyframes mcpFade{from{opacity:0}to{opacity:1}}
-.dsh-mcp-tabs-wrap{position:relative;flex:none;min-width:0}.dsh-mcp-tabs{display:flex;gap:6px;align-items:center;overflow-x:auto;scrollbar-width:none;padding:2px 0}.dsh-mcp-tabs::-webkit-scrollbar{display:none}.dsh-mcp-tab{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;corner-shape:round;border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--mcp-mut);font-size:12px;cursor:pointer;flex:none;white-space:nowrap;transition:background .13s,border-color .13s,color .13s;line-height:1.4}.dsh-mcp-tab:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}.dsh-mcp-tab.sel{color:var(--dsw-alias-label-primary);border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent);font-weight:600}.dsh-mcp-tab-count{font-size:10px;font-weight:500;padding:0 6px;border-radius:999px;background:var(--mcp-line);color:var(--mcp-mut);line-height:15px;corner-shape:round}.dsh-mcp-tab.more.open{color:var(--dsw-alias-label-primary);border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent)}.dsh-mcp-tab-pop{position:absolute;top:calc(100% + 5px);right:0;z-index:60;background:var(--mcp-bg-2);border:0;border-radius:var(--mcp-r-lg);box-shadow:var(--dsw-elevation-panel);padding:6px;display:flex;flex-direction:column;gap:2px;min-width:170px}
+.dsh-mcp-tabs-wrap{position:relative;flex:none;min-width:0}.dsh-mcp-tabs{display:flex;gap:6px;align-items:center;overflow-x:auto;scrollbar-width:none;padding:2px 0}.dsh-mcp-tabs::-webkit-scrollbar{display:none}.dsh-mcp-tab{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;corner-shape:round;border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--mcp-mut);font-size:12px;cursor:pointer;flex:none;white-space:nowrap;transition:background .13s,border-color .13s,color .13s;line-height:1.4}.dsh-mcp-tab:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}.dsh-mcp-tab.sel{color:var(--dsw-alias-label-primary);border-color:var(--mcp-info);background:color-mix(in srgb,var(--mcp-info) 12%,transparent);font-weight:600}.dsh-mcp-tab-count{font-size:12px;font-weight:500;padding:0 6px;border-radius:999px;background:var(--mcp-line);color:var(--mcp-mut);line-height:18px;corner-shape:round}.dsh-mcp-tab.more.open{color:var(--dsw-alias-label-primary);border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent)}.dsh-mcp-tab-pop{position:absolute;top:calc(100% + 5px);right:0;z-index:60;background:var(--mcp-bg-2);border:0;border-radius:var(--mcp-r-lg);box-shadow:var(--dsw-elevation-panel);padding:6px;display:flex;flex-direction:column;gap:2px;min-width:170px}
 /* 弹层里的行复用 .dsh-mcp-tab，但它自带 padding+border 且是 content-box：width:100%
    会把内边距和边框再加一遍，整行比弹层宽出一圈而溢出（与下面 .dsh-mcp-entry-item 同一个坑）。 */
 .dsh-mcp-tab-pop .dsh-mcp-tab{box-sizing:border-box;width:100%}.dsh-mcp-entry{position:relative;display:inline-flex}.dsh-mcp-entry-pop{left:auto;right:0;min-width:196px}
@@ -651,18 +687,18 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    会把内边距和边框再加一遍，整行比弹层宽出一圈而溢出。行自己的盒模型必须 border-box。 */
 .dsh-mcp-entry-item{box-sizing:border-box;display:flex;align-items:center;width:100%;padding:7px 10px;border:1px solid transparent;border-radius:var(--mcp-r-sm);background:transparent;color:var(--mcp-mut);font-family:inherit;font-size:12px;line-height:1.4;text-align:left;white-space:nowrap;cursor:pointer;transition:background .13s,border-color .13s,color .13s}
 .dsh-mcp-entry-item:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.dsh-mcp-entry-item.sel{border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--dsw-alias-label-primary);font-weight:600}.dsh-mcp-ws-body{width:288px;min-width:248px;min-height:0;display:flex;flex-direction:column;gap:12px;overflow:hidden}.dsh-mcp-section{display:flex;flex-direction:column;gap:8px;min-height:0;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:var(--mcp-bg-2);padding:12px;overflow:hidden}.dsh-mcp-section.local{flex:1 1 auto;min-height:124px;max-height:none;border-color:var(--mcp-line)}.dsh-mcp-section-actions{display:flex;justify-content:flex-end;gap:4px;flex:none}.dsh-mcp-global-list{flex:1;display:flex;flex-direction:column;gap:3px;overflow-y:auto;min-height:52px;margin:0 -4px;padding:0 4px}
+.dsh-mcp-entry-item.sel{border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--dsw-alias-label-primary);font-weight:600}.dsh-mcp-ws-body{width:308px;min-width:256px;min-height:0;display:flex;flex-direction:column;gap:10px;overflow:hidden}.dsh-mcp-section{display:flex;flex-direction:column;gap:8px;min-height:0;border:1px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:var(--mcp-surface);padding:12px;overflow:hidden}.dsh-mcp-section.local{flex:1 1 auto;min-height:124px;max-height:none;border-color:var(--mcp-line)}.dsh-mcp-section-actions{display:flex;justify-content:flex-end;gap:4px;flex:none}.dsh-mcp-global-list{flex:1;display:flex;flex-direction:column;gap:3px;overflow-y:auto;min-height:52px;margin:0 -4px;padding:0 4px}
 .dsh-mcp-item.muted{opacity:.52}
 .dsh-mcp-item.muted:hover{opacity:.85}
 .dsh-mcp-global-search{position:relative;flex:none}
 .dsh-mcp-global-search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.5}
-.dsh-mcp-global-search input{width:100%;box-sizing:border-box;padding:7px 10px 7px 30px;border-radius:var(--mcp-r-sm);border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font-size:11.5px;outline:none;transition:border-color .15s}
+.dsh-mcp-global-search input{width:100%;box-sizing:border-box;padding:7px 10px 7px 30px;border-radius:var(--mcp-r-sm);border:1px solid var(--mcp-line);background:var(--mcp-bg-1);color:var(--dsw-alias-label-primary);font-size:12px;outline:none;transition:border-color .15s}
 .dsh-mcp-global-search input::placeholder{color:var(--mcp-mut)}
 /* 项目 / 全局共享是来源导航，和右侧概览 / 工具页签使用同一条下划线语言。 */
 .dsh-mcp-source-tabs{display:flex;gap:14px;flex:none;border-bottom:1px solid var(--mcp-line)}
 .dsh-mcp-source-tabs button{display:flex;align-items:center;gap:6px;flex:1;justify-content:center;padding:6px 0 10px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--mcp-mut);font:inherit;font-size:12px;cursor:pointer}
-.dsh-mcp-source-tabs button[aria-selected='true']{color:var(--dsw-alias-label-primary);font-weight:600;border-bottom-color:var(--mcp-accent)}
-.dsh-mcp-source-tabs button span{font-size:10.5px;color:var(--mcp-mut);font-variant-numeric:tabular-nums}
+.dsh-mcp-source-tabs button[aria-selected='true']{color:var(--dsw-alias-label-primary);font-weight:600;border-bottom-color:var(--mcp-info)}
+.dsh-mcp-source-tabs button span{font-size:12px;color:var(--mcp-mut);font-variant-numeric:tabular-nums}
 .dsh-mcp-source-tabs button:focus-visible{outline:1px solid var(--mcp-accent);outline-offset:-2px}
 /* 折叠指示器：一个图标、一个方向。
    曾经三处各写一套（列表里的三角字符、组头的常驻三角 + CSS 旋转、诊断组头的感叹号），
@@ -700,17 +736,15 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-footer-action.rail{justify-content:center;gap:0;width:36px;height:36px;margin:0;padding:0;border-radius:50%;corner-shape:round}
 .dsh-mcp-footer-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 响应式覆盖必须位于全部基础规则之后：同特异性下后出现者胜出。 */
-@media (max-width:760px){.dsh-mcp-panel-overlay{padding:10px}.dsh-mcp-panel{max-width:none;width:100%;height:calc(100dvh - 20px);border-radius:var(--mcp-r-panel)}.dsh-mcp-panel .dsh-mcp-wrap{padding:12px}.dsh-mcp-head{align-items:flex-start}.dsh-mcp-body{flex-direction:column;overflow-y:auto;overflow-x:hidden}.dsh-mcp-side,.dsh-mcp-ws-body{width:auto;min-width:0;max-height:none;flex:none}.dsh-mcp-side:not(.embedded) .dsh-mcp-list{max-height:38vh}.dsh-mcp-section.local{flex:none;min-height:0;max-height:none}.dsh-mcp-section.local .dsh-mcp-list{max-height:30vh}.dsh-mcp-global-list{max-height:30vh}.dsh-mcp-detail{padding:12px;flex:none;overflow:visible}.dsh-mcp-d-body{overflow:visible}.dsh-mcp-d-title{flex:none}.dsh-mcp-d-head{flex-direction:column}.dsh-mcp-kv-edit{grid-template-columns:minmax(90px,35%) minmax(0,1fr) auto}}
-/* 窄屏：标题与关闭留在第一行，能力层与操作区各占一整行。
-   ⚠️ 必须显式钉每一样东西的行列。四列 grid 退成两列后，自动排布会把「关闭」挤到第二行
-   （子元素顺序是 标题→能力层→操作区→关闭），而「关闭」在任何宽度下都该在右上角。 */
-@media (max-width:900px){.dsh-mcp-head{grid-template-columns:minmax(0,1fr) auto}.dsh-mcp-title{grid-row:1;grid-column:1}.dsh-mcp-head>.dsh-mcp-btn{grid-row:1;grid-column:2}.dsh-mcp-head>.dsh-mcp-seg{grid-row:2;grid-column:1}.dsh-mcp-head-actions{grid-row:3;grid-column:1 / -1;justify-content:flex-start}.dsh-mcp-sub{height:auto;min-height:32px;grid-template-columns:minmax(0,1fr)}.dsh-mcp-sub-scope{grid-row:2}.dsh-mcp-runtime{grid-row:3}.dsh-mcp-market-scope{max-width:100%}.dsh-mcp-market-scope select{min-width:0;max-width:100%;flex:1}.dsh-mcp-market-tools .dsh-mcp-search{min-width:0}}
-@media (max-width:480px){.dsh-mcp-head{grid-template-columns:minmax(0,1fr) auto}.dsh-mcp-title{grid-row:1;grid-column:1}.dsh-mcp-head>.dsh-mcp-btn{grid-row:1;grid-column:2}.dsh-mcp-head>.dsh-mcp-seg{grid-row:2;grid-column:1 / -1}.dsh-mcp-head-actions{grid-row:3;grid-column:1 / -1;width:100%;justify-content:flex-start}.dsh-mcp-btn{padding:7px 9px}.dsh-mcp-radio-row,.dsh-mcp-number-grid{grid-template-columns:1fr}.dsh-mcp-modal{max-width:none;width:100%;padding:0}.dsh-mcp-modal-head{padding:16px}.dsh-mcp-modal-body{padding:0 16px 16px}.dsh-mcp-modal-actions{padding:12px 16px}.dsh-mcp-kv{grid-template-columns:1fr;gap:4px}.dsh-mcp-kv>b{margin-top:4px}.dsh-mcp-secret-row{grid-template-columns:1fr;gap:4px}.dsh-mcp-secret{width:100%}.dsh-mcp-kv-edit{grid-template-columns:1fr auto}.dsh-mcp-kv-edit input:first-child{grid-column:1 / -1}.dsh-mcp-tool{flex-direction:column}.dsh-mcp-tool-name{max-width:100%}.dsh-mcp-tool-desc{white-space:normal}.dsh-mcp-tool-head{grid-template-columns:minmax(0,1fr) auto}.dsh-mcp-tool-head select{grid-column:1 / -1;width:100%}}
+@media (max-width:760px){.dsh-mcp-panel-overlay{padding:10px}.dsh-mcp-panel{max-width:none;width:100%;height:calc(100dvh - 20px);border-radius:var(--mcp-r-panel)}.dsh-mcp-panel .dsh-mcp-wrap{padding:0}.dsh-mcp-stage{padding:12px;gap:10px}.dsh-mcp-head{margin:-12px -12px 0;padding:10px 12px;align-items:flex-start}.dsh-mcp-body{flex-direction:column;overflow-y:auto;overflow-x:hidden}.dsh-mcp-side,.dsh-mcp-ws-body{width:auto;min-width:0;max-height:none;flex:none}.dsh-mcp-side:not(.embedded) .dsh-mcp-list{max-height:38vh}.dsh-mcp-section.local{flex:none;min-height:0;max-height:none}.dsh-mcp-section.local .dsh-mcp-list{max-height:30vh}.dsh-mcp-global-list{max-height:30vh}.dsh-mcp-detail{padding:14px;flex:none;overflow:visible}.dsh-mcp-d-body{overflow:visible}.dsh-mcp-d-title{flex:none}.dsh-mcp-d-head{flex-direction:column}.dsh-mcp-kv-edit{grid-template-columns:minmax(90px,35%) minmax(0,1fr) auto}}
+/* 窄屏（≤900px）：左侧导航导轨折叠回顶部水平条，保证主内容区得到全部宽度；关闭按钮永远留在右上角。 */
+@media (max-width:900px){.dsh-mcp-wrap{flex-direction:column}.dsh-mcp-rail{width:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;border-right:0;border-bottom:1px solid var(--mcp-line)}.dsh-mcp-brand{padding:0}.dsh-mcp-rail-nav{flex:1 1 100%;order:3;overflow-x:auto;scrollbar-width:none}.dsh-mcp-rail-nav::-webkit-scrollbar{display:none}.dsh-mcp-rail-nav .dsh-mcp-seg{flex-direction:row;width:max-content;min-width:100%;flex-wrap:nowrap;gap:4px}.dsh-mcp-rail-nav .dsh-mcp-seg .dsh-mcp-btn{width:auto;height:30px;padding:0 10px;font-size:12px}.dsh-mcp-rail-nav .dsh-mcp-seg .dsh-mcp-btn.sel::before{display:none}.dsh-mcp-rail-foot{margin-left:auto;padding-top:0;border-top:0;order:2}.dsh-mcp-rail-foot .dsh-mcp-entry{width:auto}.dsh-mcp-rail-foot .dsh-mcp-entry-pop{top:calc(100% + 4px);bottom:auto;left:auto;right:0;z-index:80}.dsh-mcp-head{grid-template-columns:minmax(0,1fr) auto;padding-bottom:8px;gap:8px}.dsh-mcp-stage-title{grid-row:1;grid-column:1}.dsh-mcp-head>.dsh-mcp-btn{grid-row:1;grid-column:2}.dsh-mcp-head-actions{grid-row:2;grid-column:1 / -1;justify-content:flex-start}.dsh-mcp-sub{height:auto;min-height:32px;grid-template-columns:minmax(0,1fr)}.dsh-mcp-sub-scope{grid-row:2}.dsh-mcp-runtime{grid-row:3}.dsh-mcp-market-scope{max-width:100%}.dsh-mcp-market-scope .dsh-mcp-select{min-width:0;max-width:100%;flex:1}.dsh-mcp-market-tools .dsh-mcp-search{min-width:0}}
+@media (max-width:480px){.dsh-mcp-head{grid-template-columns:minmax(0,1fr) auto}.dsh-mcp-stage-title{grid-row:1;grid-column:1}.dsh-mcp-head>.dsh-mcp-btn{grid-row:1;grid-column:2}.dsh-mcp-head-actions{grid-row:2;grid-column:1 / -1;width:100%;justify-content:flex-start}.dsh-mcp-btn{padding:7px 9px}.dsh-mcp-radio-row,.dsh-mcp-number-grid{grid-template-columns:1fr}.dsh-mcp-modal{max-width:none;width:100%;padding:0}.dsh-mcp-modal-head{padding:16px}.dsh-mcp-modal-body{padding:0 16px 16px}.dsh-mcp-modal-actions{padding:12px 16px}.dsh-mcp-kv{grid-template-columns:1fr;gap:4px}.dsh-mcp-kv>b{margin-top:4px}.dsh-mcp-secret-row{grid-template-columns:1fr;gap:4px}.dsh-mcp-secret{width:100%}.dsh-mcp-kv-edit{grid-template-columns:1fr auto}.dsh-mcp-kv-edit input:first-child{grid-column:1 / -1}.dsh-mcp-tool{flex-direction:column}.dsh-mcp-tool-name{max-width:100%}.dsh-mcp-tool-desc{white-space:normal}.dsh-mcp-tool-head{grid-template-columns:minmax(0,1fr) auto}.dsh-mcp-tool-head .dsh-mcp-select{grid-column:1 / -1;width:100%}}
 /* 动效约定：宿主官方客户端包普遍在 prefers-reduced-motion 下关掉过渡与弹入动画
    （ui-* 包 46 处 @media，另有若干 JS 侧 matchMedia 判定）。这里关掉缩放弹入与过渡；
    .dsh-mcp-dot.loading 的呼吸只改透明度、且是「正在连接」的状态线索，故保留。
    ⚠️ 本注释在模板字符串内部：不得出现反引号。 */
-@media (prefers-reduced-motion:reduce){.dsh-mcp-panel,.dsh-mcp-whatsnew,.dsh-mcp-modal,.dsh-mcp-toast,.dsh-mcp-fab{animation:none}.dsh-mcp-wrap *,.dsh-mcp-panel-overlay *,.dsh-mcp-overlay *,.dsh-mcp-fab,.dsh-mcp-toggle::after{transition:none}}
+@media (prefers-reduced-motion:reduce){.dsh-mcp-panel,.dsh-mcp-whatsnew,.dsh-mcp-modal,.dsh-mcp-toast,.dsh-mcp-fab,.dsh-mcp-select-pop,.dsh-mcp-dd-pop{animation:none}.dsh-mcp-wrap *,.dsh-mcp-panel-overlay *,.dsh-mcp-overlay *,.dsh-mcp-fab,.dsh-mcp-toggle::after{transition:none}}
 /* ── 上下文观测面 ───────────────────────────────────────────────────────────
    这一面是**读图表**，不是读表格。元素多，所以按三个问题分层排：
      ① 有多大 / 还剩多少 / 值不值（hero：总量 + 缓存 + 工具三条 KPI）
@@ -745,10 +779,10 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    这两个修饰类除了这一条没有别的职责，所以是"结构补丁"，不是装饰。 */
 .dsh-mcp-ctx-composition,.dsh-mcp-ctx-trend,.dsh-mcp-ctx-ranking{min-width:0}
 
-.dsh-mcp-ctx-empty{display:flex;align-items:center;justify-content:center;min-height:88px;padding:14px;border:.5px dashed var(--mcp-line);border-radius:var(--mcp-r-lg);color:var(--mcp-mut);font-size:11.5px}
+.dsh-mcp-ctx-empty{display:flex;align-items:center;justify-content:center;min-height:88px;padding:14px;border:.5px dashed var(--mcp-line);border-radius:var(--mcp-r-lg);color:var(--mcp-mut);font-size:12px}
 .dsh-mcp-ctx-blank{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;width:100%;max-width:540px;margin:auto;padding:36px 28px;border:.5px dashed var(--mcp-line);border-radius:var(--mcp-r-lg);background:color-mix(in srgb,var(--mcp-bg-2) 55%,transparent);text-align:center}
 .dsh-mcp-ctx-blank-title{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:600;line-height:1.5}
-.dsh-mcp-ctx-blank-note{max-width:38em;color:var(--mcp-mut);font-size:11.5px;line-height:1.65}
+.dsh-mcp-ctx-blank-note{max-width:38em;color:var(--mcp-mut);font-size:12px;line-height:1.65}
 /* 多会话总览：一行一个会话，用量条放在中间，谁快满了/谁在生成一眼可见。 */
 .dsh-mcp-ctx-all-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;min-width:0}
 .dsh-mcp-ctx-all-title{color:var(--dsw-alias-label-primary);font-size:12.5px;font-weight:650;line-height:1.4}
@@ -758,35 +792,35 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-ctx-allrow.running{border-color:color-mix(in srgb,var(--mcp-ok) 42%,var(--mcp-line))}
 .dsh-mcp-ctx-allrow-top{display:flex;align-items:center;gap:8px;min-width:0}
 .dsh-mcp-ctx-allrow-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary);font-size:12px;font-weight:600;line-height:1.45}
-.dsh-mcp-ctx-allrow-live{flex:none;padding:0 7px;border-radius:999px;corner-shape:round;background:color-mix(in srgb,var(--mcp-ok) 16%,transparent);color:var(--mcp-ok);font-size:9.5px;font-weight:600;line-height:16px}
-.dsh-mcp-ctx-allrow-meta{color:var(--mcp-mut);font-size:10.5px;line-height:1.5;font-variant-numeric:tabular-nums}
-.dsh-mcp-ctx-back{flex:none;padding:4px 10px;border:.5px solid var(--mcp-line);border-radius:999px;corner-shape:round;background:var(--mcp-bg-1);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:1.4;cursor:pointer;white-space:nowrap;transition:border-color .12s,color .12s}
+.dsh-mcp-ctx-allrow-live{flex:none;padding:0 7px;border-radius:999px;corner-shape:round;background:color-mix(in srgb,var(--mcp-ok) 16%,transparent);color:var(--mcp-ok);font-size:12px;font-weight:600;line-height:18px}
+.dsh-mcp-ctx-allrow-meta{color:var(--mcp-mut);font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums}
+.dsh-mcp-ctx-back{flex:none;padding:4px 10px;border:.5px solid var(--mcp-line);border-radius:999px;corner-shape:round;background:var(--mcp-bg-1);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;white-space:nowrap;transition:border-color .12s,color .12s}
 .dsh-mcp-ctx-back:hover{border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary)}
 
 /* ── 会话选择器：工作区 + 标题，两级信息 ── */
 .dsh-mcp-ctx-sessions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
-.dsh-mcp-ctx-sessions-label{flex:none;color:var(--mcp-mut);font-size:10.5px;letter-spacing:.02em}
-.dsh-mcp-ctx-session{display:inline-flex;align-items:center;gap:6px;max-width:230px;overflow:hidden;padding:4px 10px;border:.5px solid var(--mcp-line);border-radius:999px;corner-shape:round;background:var(--mcp-bg-1);color:var(--mcp-mut);font:inherit;font-size:11px;line-height:1.35}
-.dsh-mcp-ctx-session-ws{flex:none;padding:0 5px;border-radius:4px;background:color-mix(in srgb,var(--mcp-accent) 14%,transparent);color:var(--dsw-alias-brand-text);font-size:9.5px;font-weight:600;line-height:15px;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-mcp-ctx-sessions-label{flex:none;color:var(--mcp-mut);font-size:12px;letter-spacing:.02em}
+.dsh-mcp-ctx-session{display:inline-flex;align-items:center;gap:6px;max-width:230px;overflow:hidden;padding:4px 10px;border:.5px solid var(--mcp-line);border-radius:999px;corner-shape:round;background:var(--mcp-bg-1);color:var(--mcp-mut);font:inherit;font-size:12px;line-height:1.35}
+.dsh-mcp-ctx-session-ws{flex:none;padding:0 5px;border-radius:4px;background:color-mix(in srgb,var(--mcp-accent) 14%,transparent);color:var(--dsw-alias-brand-text);font-size:12px;font-weight:600;line-height:18px;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-mcp-ctx-session-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ── 顶部两张卡：总量与缓存 ── */
 .dsh-mcp-ctx-overview{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:10px}
-.dsh-mcp-ctx-card{display:flex;flex-direction:column;gap:5px;min-width:0;padding:13px 15px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:var(--mcp-bg-1)}
-.dsh-mcp-ctx-card-label{display:flex;align-items:center;gap:8px;color:var(--mcp-mut);font-size:11.5px;line-height:1.4}
+.dsh-mcp-ctx-card{display:flex;flex-direction:column;gap:6px;min-width:0;padding:16px 18px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-lg);background:var(--tb-surface);box-shadow:var(--tb-shadow-card)}
+.dsh-mcp-ctx-card-label{display:flex;align-items:center;gap:8px;color:var(--mcp-mut);font-size:12px;line-height:1.4}
 .dsh-mcp-ctx-card-value{display:flex;align-items:baseline;gap:5px;color:var(--dsw-alias-label-primary);font-size:28px;font-weight:640;line-height:1.1;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
 /* 次要大数（缓存命中率）比主数小一档：它回答"贵不贵"，不是"还剩多少"。 */
 .dsh-mcp-ctx-card-value.sm{font-size:19px}
 .dsh-mcp-ctx-card-value b{font-weight:680}
 .dsh-mcp-ctx-card-sep{color:var(--mcp-mut);font-weight:400}
 .dsh-mcp-ctx-card-cap{color:var(--dsw-alias-label-secondary);font-weight:560}
-.dsh-mcp-ctx-card-unit{color:var(--mcp-mut);font-size:11px;font-weight:500;white-space:nowrap}
-.dsh-mcp-ctx-card-note{color:var(--mcp-mut);font-size:10.5px;line-height:1.5}
-.dsh-mcp-ctx-badge{padding:1.5px 8px;border-radius:999px;corner-shape:round;background:var(--mcp-line);color:var(--mcp-mut);font-size:9.5px;font-weight:600;line-height:15px;letter-spacing:.02em}
+.dsh-mcp-ctx-card-unit{color:var(--mcp-mut);font-size:12px;font-weight:500;white-space:nowrap}
+.dsh-mcp-ctx-card-note{color:var(--mcp-mut);font-size:12px;line-height:1.5}
+.dsh-mcp-ctx-badge{padding:1.5px 8px;border-radius:999px;corner-shape:round;background:var(--mcp-line);color:var(--mcp-mut);font-size:12px;font-weight:600;line-height:18px;letter-spacing:.02em}
 .dsh-mcp-ctx-badge.ok{background:color-mix(in srgb,var(--mcp-ok) 16%,transparent);color:var(--mcp-ok)}
 .dsh-mcp-ctx-badge.warn{background:color-mix(in srgb,var(--mcp-warn) 18%,transparent);color:var(--mcp-warn)}
 .dsh-mcp-ctx-badge.err{background:color-mix(in srgb,var(--mcp-err) 18%,transparent);color:var(--mcp-err)}
-.dsh-mcp-ctx-meter{position:relative;height:7px;margin-top:2px;border-radius:999px;corner-shape:round;background:var(--mcp-bg-3);overflow:hidden}
+.dsh-mcp-ctx-meter{position:relative;height:7px;margin-top:2px;border-radius:999px;corner-shape:round;background:var(--mcp-well);overflow:hidden}
 .dsh-mcp-ctx-meter.thin{height:4px;margin-top:1px}
 .dsh-mcp-ctx-meter-fill{display:block;height:100%;border-radius:999px;corner-shape:round;background:var(--mcp-accent);transition:width .3s cubic-bezier(.2,0,0,1)}
 .dsh-mcp-ctx-meter-fill.ok{background:linear-gradient(90deg,color-mix(in srgb,var(--mcp-ok) 78%,transparent),var(--mcp-ok))}
@@ -794,13 +828,13 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-ctx-meter-fill.err{background:linear-gradient(90deg,color-mix(in srgb,var(--mcp-err) 78%,transparent),var(--mcp-err))}
 
 /* ── 分区（构成 / 工具 / 内容 / 轮次 / 搜索）── */
-.dsh-mcp-ctx-section{display:flex;flex-direction:column;gap:9px;min-width:0;padding:13px 15px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-lg);background:var(--mcp-bg-1)}
+.dsh-mcp-ctx-section{display:flex;flex-direction:column;gap:10px;min-width:0;padding:16px 18px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-lg);background:var(--tb-surface);box-shadow:var(--tb-shadow-card)}
 .dsh-mcp-ctx-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .dsh-mcp-ctx-section-title{margin:0;color:var(--dsw-alias-label-primary);font-size:12px;font-weight:650;line-height:1.4;letter-spacing:.01em}
 .dsh-mcp-ctx-section-tools{display:inline-flex;align-items:center;gap:10px;min-width:0}
-.dsh-mcp-ctx-section-hint{color:var(--mcp-mut);font-size:10px;line-height:1.4;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-mcp-ctx-section-hint{color:var(--mcp-mut);font-size:12px;line-height:1.4;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-mcp-ctx-viewswitch{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:999px;corner-shape:round;background:var(--mcp-bg-2);border:.5px solid var(--mcp-line)}
-.dsh-mcp-ctx-viewswitch button{padding:3px 10px;border:0;border-radius:999px;corner-shape:round;background:transparent;color:var(--mcp-mut);font:inherit;font-size:10.5px;line-height:1.5;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
+.dsh-mcp-ctx-viewswitch button{padding:3px 10px;border:0;border-radius:999px;corner-shape:round;background:transparent;color:var(--mcp-mut);font:inherit;font-size:12px;line-height:1.5;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
 .dsh-mcp-ctx-viewswitch button:hover{color:var(--dsw-alias-label-primary)}
 .dsh-mcp-ctx-viewswitch button.sel{background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--dsw-alias-label-primary);font-weight:600}
 
@@ -813,8 +847,8 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 .dsh-mcp-ctx-cell.kind-tool-result{background:color-mix(in srgb,var(--mcp-warn) 24%,var(--mcp-bg-2))}
 .dsh-mcp-ctx-cell.kind-attachment{background:color-mix(in srgb,var(--mcp-kind-attachment) 26%,var(--mcp-bg-2))}
 .dsh-mcp-ctx-cell.kind-conversation{background:color-mix(in srgb,var(--mcp-ok) 22%,var(--mcp-bg-2))}
-.dsh-mcp-ctx-cell-label{min-width:0;overflow:hidden;font-size:11px;font-weight:600;line-height:1.3;text-overflow:ellipsis;white-space:nowrap}
-.dsh-mcp-ctx-cell-size{flex:none;color:var(--dsw-alias-label-primary);opacity:.72;font-size:10px;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dsh-mcp-ctx-cell-label{min-width:0;overflow:hidden;font-size:12px;font-weight:600;line-height:1.3;text-overflow:ellipsis;white-space:nowrap}
+.dsh-mcp-ctx-cell-size{flex:none;color:var(--dsw-alias-label-primary);opacity:.72;font-size:12px;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
 .dsh-mcp-ctx-cell-size.only{opacity:.82}
 
 /* ── 网格视图：每格固定量，空格子看得见"还剩多少" ── */
@@ -834,7 +868,7 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    分类按固定顺序填，剩余空间永远在最后一格（右下）。
    它同时是「图 → 表」的入口：每一项都可点（见 .pick）。 */
 .dsh-mcp-ctx-legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;min-width:0}
-.dsh-mcp-ctx-legend-item{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--mcp-mut);font-size:11px;line-height:1.5}
+.dsh-mcp-ctx-legend-item{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--mcp-mut);font-size:12px;line-height:1.5}
 .dsh-mcp-ctx-legend-item.free{opacity:.85}
 .dsh-mcp-ctx-dot{width:8px;height:8px;flex:none;border-radius:2px;background:var(--mcp-mut)}
 .dsh-mcp-ctx-dot.kind-system{background:var(--mcp-kind-system)}
@@ -848,43 +882,43 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 
 /* ── 工具卡：四格统计 + 一条占比 ── */
 .dsh-mcp-ctx-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.dsh-mcp-ctx-stat{display:flex;flex-direction:column;gap:2px;min-width:0;padding:8px 10px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-2)}
+.dsh-mcp-ctx-stat{display:flex;flex-direction:column;gap:4px;min-width:0;padding:12px 14px;border:1px solid var(--tb-border-soft);border-radius:var(--mcp-r-md);background:var(--tb-surface-2)}
 .dsh-mcp-ctx-stat-value{color:var(--dsw-alias-label-primary);font-size:16px;font-weight:660;line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.dsh-mcp-ctx-stat-label{color:var(--mcp-mut);font-size:11px;line-height:1.4}
-.dsh-mcp-ctx-stat-note{color:var(--mcp-mut);font-size:10.5px;line-height:1.4;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-mcp-ctx-stat-label{color:var(--mcp-mut);font-size:12px;line-height:1.4}
+.dsh-mcp-ctx-stat-note{color:var(--mcp-mut);font-size:12px;line-height:1.4;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* 目录状态一行（原「目录体检」）：一行说完"哪些工具按需、目录多大、有没有被截"。 */
 .dsh-mcp-ctx-catalog{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0;padding-top:8px;border-top:.5px solid var(--mcp-line)}
-.dsh-mcp-ctx-catalog-label{flex:none;color:var(--mcp-mut);font-size:10.5px;font-weight:600;line-height:1.5}
-.dsh-mcp-ctx-catalog-text{min-width:0;color:var(--dsw-alias-label-secondary);font-size:10.5px;line-height:1.5;overflow-wrap:anywhere}
+.dsh-mcp-ctx-catalog-label{flex:none;color:var(--mcp-mut);font-size:12px;font-weight:600;line-height:1.5}
+.dsh-mcp-ctx-catalog-text{min-width:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .dsh-mcp-ctx-catalog.warn .dsh-mcp-ctx-catalog-text{color:var(--mcp-warn)}
-.dsh-mcp-ctx-catalog-hint{flex-basis:100%;color:var(--mcp-mut);font-size:10px;line-height:1.5}
+.dsh-mcp-ctx-catalog-hint{flex-basis:100%;color:var(--mcp-mut);font-size:12px;line-height:1.5}
 
 /* ── 明细与搜索 ── */
 .dsh-mcp-ctx-filter{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:999px;corner-shape:round;background:var(--mcp-bg-2);border:.5px solid var(--mcp-line)}
-.dsh-mcp-ctx-filter button{padding:3px 9px;border:0;border-radius:999px;corner-shape:round;background:transparent;color:var(--mcp-mut);font:inherit;font-size:10.5px;line-height:1.5;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
+.dsh-mcp-ctx-filter button{padding:3px 9px;border:0;border-radius:999px;corner-shape:round;background:transparent;color:var(--mcp-mut);font:inherit;font-size:12px;line-height:1.5;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
 .dsh-mcp-ctx-filter button:hover{color:var(--dsw-alias-label-primary)}
 .dsh-mcp-ctx-filter button.sel{background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--dsw-alias-label-primary);font-weight:600}
 .dsh-mcp-ctx-rows{display:flex;flex-direction:column;gap:1px}
 .dsh-mcp-ctx-row{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 3px;border-radius:var(--mcp-r-xs);transition:background .1s}
 .dsh-mcp-ctx-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.dsh-mcp-ctx-row-label{flex:0 1 auto;min-width:0;max-width:38%;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:11.5px;line-height:1.45;text-overflow:ellipsis;white-space:nowrap}
-.dsh-mcp-ctx-row.search .dsh-mcp-ctx-row-label{flex:1 1 auto;max-width:none;font-family:var(--mcp-mono);font-size:10.5px;color:var(--dsw-alias-brand-text)}
+.dsh-mcp-ctx-row-label{flex:0 1 auto;min-width:0;max-width:38%;overflow:hidden;color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.45;text-overflow:ellipsis;white-space:nowrap}
+.dsh-mcp-ctx-row.search .dsh-mcp-ctx-row-label{flex:1 1 auto;max-width:none;font-family:var(--mcp-mono);font-size:12px;color:var(--dsw-alias-brand-text)}
 /* ⚠️ 副标题必须**限宽 + 省略**：系统提示词那一条的副标题是提示词首行（最长 96 字），不给上限
    它会把 flex:none 撑到几百像素，把同一行里的标签挤成 0 宽、把大小推出卡片外——真机预览里
    首行只剩一句英文、标签「系统提示词」整条消失。 */
-.dsh-mcp-ctx-row-sub{flex:0 1 auto;min-width:0;max-width:42%;overflow:hidden;text-overflow:ellipsis;color:var(--mcp-mut);font-size:10.5px;line-height:1.45;white-space:nowrap}
+.dsh-mcp-ctx-row-sub{flex:0 1 auto;min-width:0;max-width:42%;overflow:hidden;text-overflow:ellipsis;color:var(--mcp-mut);font-size:12px;line-height:1.45;white-space:nowrap}
 /* 「其余 N 项」：明细被截断时的那一行。它是**说明这一行不是条目**，所以不画条、不上色。 */
-.dsh-mcp-ctx-more{padding:4px 3px;color:var(--mcp-mut);font-size:10px;line-height:1.45}
-.dsh-mcp-ctx-row-bar{flex:1 1 auto;min-width:40px;height:6px;border-radius:999px;corner-shape:round;background:var(--mcp-bg-3);overflow:hidden}
+.dsh-mcp-ctx-more{padding:4px 3px;color:var(--mcp-mut);font-size:12px;line-height:1.45}
+.dsh-mcp-ctx-row-bar{flex:1 1 auto;min-width:40px;height:6px;border-radius:999px;corner-shape:round;background:var(--mcp-well);overflow:hidden}
 .dsh-mcp-ctx-row-fill{display:block;height:100%;border-radius:999px;corner-shape:round;background:var(--mcp-accent);transition:width .2s}
 .dsh-mcp-ctx-row-fill.kind-system{background:var(--mcp-kind-system)}
 .dsh-mcp-ctx-row-fill.kind-tools{background:var(--mcp-info)}
 .dsh-mcp-ctx-row-fill.kind-tool-result{background:var(--mcp-warn)}
 .dsh-mcp-ctx-row-fill.kind-attachment{background:var(--mcp-kind-attachment)}
 .dsh-mcp-ctx-row-fill.kind-conversation{background:var(--mcp-ok)}
-.dsh-mcp-ctx-row-size{flex:none;min-width:52px;text-align:right;color:var(--dsw-alias-label-primary);font-size:10.5px;line-height:1.45;font-variant-numeric:tabular-nums;white-space:nowrap}
-.dsh-mcp-ctx-chip{flex:none;padding:0 7px;border-radius:999px;corner-shape:round;border:.5px solid var(--mcp-line);background:var(--mcp-bg-2);color:var(--mcp-mut);font-size:9.5px;line-height:16px;white-space:nowrap}
+.dsh-mcp-ctx-row-size{flex:none;min-width:52px;text-align:right;color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.45;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dsh-mcp-ctx-chip{flex:none;padding:0 7px;border-radius:999px;corner-shape:round;border:.5px solid var(--mcp-line);background:var(--mcp-bg-2);color:var(--mcp-mut);font-size:12px;line-height:18px;white-space:nowrap}
 .dsh-mcp-ctx-chip.exact{border-color:color-mix(in srgb,var(--mcp-accent) 50%,var(--mcp-line));color:var(--dsw-alias-brand-text)}
 
 /* ── 轮次柱 ── */
@@ -909,7 +943,7 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 /* ── 比例总览条：一条 10px 高的堆叠条，把"谁占着"在一行里说完 ──────────────
    块图给大小关系，这一条给精确比例；两处用的是同一份 segments（同一个尺度）。
    段与段之间留 1px 底色缝（gap），深浅主题下都能看出边界。 */
-.dsh-mcp-ctx-strip{display:flex;gap:1px;width:100%;height:10px;border-radius:999px;corner-shape:round;overflow:hidden;background:var(--mcp-bg-3)}
+.dsh-mcp-ctx-strip{display:flex;gap:1px;width:100%;height:10px;border-radius:999px;corner-shape:round;overflow:hidden;background:var(--mcp-well)}
 .dsh-mcp-ctx-strip-seg{display:block;height:100%;min-width:2px}
 .dsh-mcp-ctx-strip-seg.kind-system{background:var(--mcp-kind-system)}
 .dsh-mcp-ctx-strip-seg.kind-tools{background:var(--mcp-info)}
@@ -920,7 +954,7 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
 /* ── 图例：可点（点一下筛到这一类），占比跟在数值后面 ──────────────────────
    它是「图 → 表」联动的入口：图例已经写着每类的名字与数值，读者不必先在窄列里
    点中小色块再去别处找筛选。button 的外形按图例项重置，不引入第二个按钮语言。 */
-.dsh-mcp-ctx-legend-item.pick{appearance:none;-webkit-appearance:none;padding:2px 6px;margin:0;border:1px solid transparent;border-radius:999px;corner-shape:round;background:transparent;color:var(--mcp-mut);font:inherit;font-size:11px;line-height:1.5;cursor:pointer;transition:background .12s,border-color .12s,color .12s;justify-self:start;max-width:100%;min-width:0}
+.dsh-mcp-ctx-legend-item.pick{appearance:none;-webkit-appearance:none;padding:2px 6px;margin:0;border:1px solid transparent;border-radius:999px;corner-shape:round;background:transparent;color:var(--mcp-mut);font:inherit;font-size:12px;line-height:1.5;cursor:pointer;transition:background .12s,border-color .12s,color .12s;justify-self:start;max-width:100%;min-width:0}
 .dsh-mcp-ctx-legend-item.pick:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsh-mcp-ctx-legend-item.pick:focus-visible{outline:1px solid var(--mcp-accent);outline-offset:1px}
 .dsh-mcp-ctx-legend-item.pick.sel{border-color:var(--mcp-accent);background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--dsw-alias-label-primary)}
@@ -931,8 +965,8 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    使用量拆成「绝对值 · 占比」两段（文字连起来仍是「472K / 1.0M · 47%」）：
    占比是给人**比大小**的那个数，所以它单独成段、加粗、按健康度上色；
    绝对量退成次要字重。 */
-.dsh-mcp-ctx-allrow-usage{color:var(--mcp-mut);font-size:10.5px;font-variant-numeric:tabular-nums}
-.dsh-mcp-ctx-allrow-sep{margin:0 4px;color:var(--mcp-mut);font-size:10.5px}
+.dsh-mcp-ctx-allrow-usage{color:var(--mcp-mut);font-size:12px;font-variant-numeric:tabular-nums}
+.dsh-mcp-ctx-allrow-sep{margin:0 4px;color:var(--mcp-mut);font-size:12px}
 .dsh-mcp-ctx-allrow-pct{font-size:12px;font-weight:660;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary)}
 .dsh-mcp-ctx-allrow-pct.ok{color:var(--mcp-ok)}
 .dsh-mcp-ctx-allrow-pct.warn{color:var(--mcp-warn)}
@@ -944,16 +978,16 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
    实机上看起来像"柱子没上色"。语义上也更对——顶部这一截是**你要为之付费的**新增，
    底部才是缓存读到的。两层颜色不同，且 title 里同时写着总量与命中率（不靠颜色单独表意）。 */
 .dsh-mcp-ctx-turn-fresh{position:absolute;top:0;left:0;right:0;display:block;background:var(--mcp-warn);border-radius:2px 2px 0 0;opacity:.95}
-.dsh-mcp-ctx-turn-axis{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--mcp-mut);font-size:10px;line-height:1.5;font-variant-numeric:tabular-nums}
+.dsh-mcp-ctx-turn-axis{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--mcp-mut);font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums}
 
 /* ── 右栏（占用排行）自己滚：图的高度不被 20 行明细拉长 ────────────────────
    两栏并排时"左边图固定高、右边表无限长"会把整页撑长，读者滚动时图就滑走了。
    让表在自己栏内滚，图始终在视线里——这也是并排布局能成立的前提。 */
 .dsh-mcp-ctx-ranking .dsh-mcp-ctx-rows{max-height:340px;overflow-y:auto;padding-right:4px}
 
-/* ── 字阶收敛：辅助信息不再掉到 9.5–10px ─────────────────────────────────
-   这一面原来用了 11 档字号，其中 9.5–10.5px 那几档是"看得见但读不清"的地带。
-   收成三档：辅助 10.5–11px、正文 11.5–12px、标题 12–13px、大数 19–28px。
+/* ── 字阶收敛：辅助信息不再掉到 12px 以下 ─────────────────────────────────
+   这一面原来用了 11 档字号，其中 9.5–11px 那几档是"看得见但读不清"的地带。
+   收成三档：辅助 12px、正文 12.5–13px、标题 13–14px、大数 19–28px。
    （具体声明改在各自原本的规则里，这里不写覆盖——同一个属性两处声明就是两个真相源。） */
 
 @media (max-width:900px){
@@ -972,6 +1006,48 @@ button.dsh-mcp-item-name:focus-visible,.dsh-mcp-tab:focus-visible,.dsh-skills-lo
   .dsh-mcp-ctx-top{align-items:flex-start}
   .dsh-mcp-ctx-top-meta{justify-content:flex-start}
 }
+
+/* ── 输出精简面（「精简」能力层）──────────────────────────────────────────── */
+.dsh-mcp-compactor{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;overflow-y:auto;padding-right:4px}
+.dsh-mcp-compactor-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:2px 0}
+.dsh-mcp-compactor-title-wrap{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 280px}
+.dsh-mcp-compactor-title{display:inline-flex;align-items:center;gap:2px;font-size:14px;font-weight:650;line-height:1.35;color:var(--tb-ink)}
+.dsh-mcp-compactor-head-right{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap}
+.dsh-mcp-compactor-card{display:flex;flex-direction:column;gap:12px;padding:16px 20px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-lg);background:var(--tb-surface);box-shadow:var(--tb-shadow-card)}
+.dsh-mcp-compactor-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.dsh-mcp-compactor-card-title{display:inline-flex;align-items:center;gap:2px;font-size:13.5px;font-weight:700;letter-spacing:-.01em;line-height:1.4;color:var(--tb-ink)}
+.dsh-mcp-compactor-card-meta{font-size:12px;line-height:1.4;color:var(--tb-ink-2)}
+.dsh-mcp-compactor-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.dsh-mcp-compactor-mode{box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;gap:5px;width:100%;padding:13px 15px;border:1px solid var(--tb-border);border-radius:var(--mcp-r-md);background:var(--tb-surface-2);color:var(--tb-ink);font:inherit;text-align:left;cursor:pointer;transition:border-color .14s,background .14s,box-shadow .14s}
+.dsh-mcp-compactor-mode:hover:not(:disabled){border-color:var(--tb-border-strong);background:var(--tb-surface-hover)}
+.dsh-mcp-compactor-mode:disabled{opacity:.55;cursor:not-allowed}
+.dsh-mcp-compactor-mode.sel{border-color:var(--tb-accent);background:var(--tb-accent-soft);box-shadow:0 0 0 1px var(--tb-accent-ring)}
+.dsh-mcp-compactor-mode-name{font-size:12.5px;font-weight:650;line-height:1.35;color:var(--dsw-alias-label-primary)}
+.dsh-mcp-compactor-mode-desc{font-size:12px;line-height:1.45;color:var(--mcp-mut)}
+.dsh-mcp-compactor-note{font-size:12px;line-height:1.5;color:var(--mcp-mut)}
+.dsh-mcp-compactor-stats-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dsh-mcp-compactor-chart{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-1)}
+.dsh-mcp-compactor-chart-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dsh-mcp-compactor-chart-title-wrap{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dsh-mcp-compactor-chart-title{font-size:12px;font-weight:650;color:var(--dsw-alias-label-primary)}
+.dsh-mcp-compactor-chart-legend{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--mcp-mut)}
+.dsh-mcp-compactor-legend-item{display:inline-flex;align-items:center;gap:4px}
+.dsh-mcp-compactor-legend-dot{width:7px;height:7px;border-radius:2px;display:inline-block}
+.dsh-mcp-compactor-legend-dot.is-active{background:var(--mcp-ok)}
+.dsh-mcp-compactor-legend-dot.is-shadow{background:var(--mcp-warn)}
+.dsh-mcp-compactor-chart-bars{display:flex;align-items:flex-end;gap:4px;height:80px;padding:4px 0 0;border-bottom:.5px solid var(--mcp-line)}
+.dsh-mcp-compactor-chart-bars.is-empty{height:28px}
+.dsh-mcp-compactor-bar-slot{position:relative;display:flex;align-items:flex-end;flex:1 1 0;min-width:6px;height:100%}
+.dsh-mcp-compactor-bar-fill{display:block;width:100%;border-radius:3px 3px 0 0;background:linear-gradient(180deg,var(--mcp-ok),color-mix(in srgb,var(--mcp-ok) 45%,transparent));transition:filter .12s,height .18s}
+.dsh-mcp-compactor-bar-fill.is-shadow{background:linear-gradient(180deg,var(--mcp-warn),color-mix(in srgb,var(--mcp-warn) 42%,transparent))}
+.dsh-mcp-compactor-bar-slot:hover .dsh-mcp-compactor-bar-fill{filter:brightness(1.18)}
+.dsh-mcp-compactor-bar-empty{display:block;width:100%;height:2px;border-radius:1px;background:color-mix(in srgb,var(--mcp-line) 75%,transparent)}
+.dsh-mcp-compactor-chart-axis{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;line-height:1.4;color:var(--mcp-mut);font-variant-numeric:tabular-nums}
+.dsh-mcp-compactor-filter-info{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.dsh-mcp-compactor-sidecar-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:.5px solid var(--mcp-line);border-radius:var(--mcp-r-md);background:var(--mcp-bg-1)}
+.dsh-mcp-compactor-sidecar-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+@media (max-width:560px){.dsh-mcp-compactor-stats-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.dsh-mcp-compactor-modes{grid-template-columns:minmax(0,1fr)}}
 `;
 
 // ── Skills（能力层第二面）样式 ────────────────────────────────────────────────
@@ -994,7 +1070,7 @@ const SKILLS_CSS = `.dsh-skills-root{display:flex;flex-direction:column;min-heig
 .dsh-skills-pre{flex:none;margin:0;padding:14px;border-radius:var(--mcp-r-sm);background:var(--mcp-bg-1);border:.5px solid var(--mcp-line);font-family:var(--mcp-mono);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow:visible;white-space:pre-wrap;word-break:break-word}
 /* 作用域组头：占满列表整行，所以路径放得下（这正是它取代筛选下拉的理由）。
    超长走 ellipsis，完整根路径在 title 里兜底。 */
-.dsh-skills-group{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;margin:8px 0 3px;padding:5px 6px;border:0;border-radius:var(--mcp-r-sm);background:transparent;color:var(--mcp-mut);font-family:inherit;font-size:11px;font-weight:600;letter-spacing:.1px;text-align:left;cursor:pointer}
+.dsh-skills-group{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;margin:8px 0 3px;padding:5px 6px;border:0;border-radius:var(--mcp-r-sm);background:transparent;color:var(--mcp-mut);font-family:inherit;font-size:12px;font-weight:600;letter-spacing:.1px;text-align:left;cursor:pointer}
 .dsh-skills-group:first-child{margin-top:0}
 .dsh-skills-group:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsh-skills-group.static{cursor:default}
@@ -1002,7 +1078,7 @@ const SKILLS_CSS = `.dsh-skills-root{display:flex;flex-direction:column;min-heig
 /* 组头只定宽度；收起态的旋转由 .dsh-mcp-caret.closed 一处负责（别再写第二条旋转规则）。 */
 .dsh-skills-group-caret{flex:none;width:12px}
 .dsh-skills-group-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-skills-group-count{flex:none;padding:0 6px;border-radius:999px;corner-shape:round;background:var(--mcp-line);color:var(--mcp-mut);line-height:15px;font-size:10px}
+.dsh-skills-group-count{flex:none;padding:0 6px;border-radius:999px;corner-shape:round;background:var(--mcp-line);color:var(--mcp-mut);line-height:18px;font-size:12px}
 .dsh-skills-risk{border-radius:var(--mcp-r-lg);border:.5px solid var(--mcp-line);background:var(--mcp-bg-2);padding:10px;margin:10px 0}
 .dsh-skills-risk-h{display:flex;align-items:center;gap:8px;font-size:12px;line-height:18px;font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:8px}
 .dsh-skills-risk-row{display:flex;gap:10px;font-size:12px;line-height:18px;padding:3px 0;align-items:flex-start}
@@ -1124,6 +1200,26 @@ const RU_DICT = {
   "搜索会话事件": "Поиск событий сессии",
   "追踪会话事件": "Проследить событие сессии",
   "循环任务": "Циклическая задача",
+  "回读原文": "Прочитать исходный вывод",
+  "工具发现": "Поиск инструментов",
+  "操作桌面": "Управлять рабочим столом",
+  "运行桌面脚本": "Запустить скрипт рабочего стола",
+  "切换执行主机": "Сменить хост выполнения",
+  "列出执行主机": "Список хостов выполнения",
+  "发送会话消息": "Отправить сообщение сессии",
+  "查看聊天记录": "Просмотреть историю чата",
+  "查看成员": "Список участников",
+  "读取消息": "Прочитать сообщение",
+  "读取消息文件": "Прочитать файл сообщения",
+  "查看消息图片": "Посмотреть изображение из сообщения",
+  "回复消息": "Ответить на сообщение",
+  "发送消息": "Отправить сообщение",
+  "发送文件": "Отправить файл",
+  "创建或选择任务树": "Создать или выбрать дерево задач",
+  "更新任务": "Обновить задачу",
+  "查看待处理任务": "Посмотреть ожидающие задачи",
+  "读取计划与报告": "Прочитать план и отчёт",
+  "回复任务讨论": "Ответить в обсуждении задачи",
   "项目 · .dsh/skills": "Проект · .dsh/skills",
   "项目 · .agents/skills": "Проект · .agents/skills",
   "自定义目录": "Пользовательский каталог",
@@ -1233,7 +1329,7 @@ const RU_DICT = {
   "宿主的 MCP 管理器（只读）": "Менеджер MCP хоста (только чтение)",
   "宿主配置": "Конфигурация хоста",
   "同名宿主管辖": "Также под управлением хоста",
-  "另有一个同名的宿主管辖 MCP 服务器，由 DSH 的 MCP 管理器挂载。本面板这一行可正常编辑；要改宿主管辖的那条，请到宿主侧（profile / 其它插件 / 设置页）。": "Есть ещё одно MCP-сервер с тем же именем под управлением хоста, смонтированный менеджером MCP DSH. Эту строку панели можно редактировать как обычно; чтобы изменить сервер под управлением хоста, используйте сторону хоста (профиль / другой плагин / настройки).",
+  "另有一个同名的宿主管辖 MCP 服务器，由 DSH 的 MCP 管理器挂载。本面板这一行可正常编辑；要改宿主管辖的那条，请到宿主侧（profile / 其它插件 / 设置页）。": "Есть ещё один MCP-сервер с тем же именем под управлением хоста, смонтированный менеджером MCP DSH. Эту строку панели можно редактировать как обычно; чтобы изменить сервер под управлением хоста, используйте сторону хоста (профиль / другой плагин / настройки).",
   "已移除但释放失败": "Удалён, но освобождение не удалось",
   "此服务器已从宿主配置中移除，但宿主未能确认清理完成；它只是残留记录，会在宿主完成清理或重启后消失。": "Этот сервер был удалён из конфигурации хоста, но хост не смог подтвердить очистку. Это лишь остаточная запись; она исчезнет после завершения очистки или перезапуска хоста.",
   "读取宿主管辖的 MCP 清单失败": "Не удалось прочитать список MCP под управлением хоста",
@@ -1377,14 +1473,16 @@ const RU_DICT = {
   "{min}–{max} ms，最多 {attempts} 次": "от {min} до {max} мс, не более {attempts} раз",
   "环境变量": "Переменные среды",
   "环境变量 {name}": "Переменная среды {name}",
+  "请求头": "Заголовки",
+  "请求头 {name}": "Заголовок {name}",
   "工具（{count}）": "Инструменты ({count})",
   "工具归属存在命名歧义": "Принадлежность инструмента неоднозначна",
   "尚无会话持有该项目连接，或连接尚未就绪": "Ни одна сессия пока не удерживает подключение для этого проекта, или подключение не готово",
   "暂无工具": "Пока нет инструментов",
   "未检测到配置层冲突或工具归属歧义。": "Конфликты слоёв конфигурации или неоднозначность принадлежности инструментов не обнаружены.",
   "请填写 MCP 名称": "Укажите имя MCP",
-  "隐藏原值：": "Скрыть исходное значение:",
-  "显示原值：": "Показать исходное значение:",
+  "隐藏原值：": "Скрыть исходное значение: ",
+  "显示原值：": "Показать исходное значение: ",
   "从预设模板快速填充（可选，命令需本机 npx/uvx）": "Быстрое заполнение по предустановленному шаблону (необязательно; для команды нужны локальные npx/uvx)",
   "选择预设模板": "Выберите предустановленный шаблон",
   "— 选择预设 —": "— Выберите пресет —",
@@ -1394,7 +1492,7 @@ const RU_DICT = {
   "stdio（本地进程）": "stdio (локальный процесс)",
   "参数（每行一个，原样传给进程）": "Аргументы (по одному в строке, передаются процессу как есть)",
   "工作目录 cwd（可选）": "Рабочий каталог cwd (необязательно)",
-  "Headers（可选）": "Заголовки (необязательно)",
+  "请求头（可选）": "Заголовки (необязательно)",
   "环境变量（可选，值写 !!js process.env.KEY 引用密钥）": "Переменные окружения (необязательно; чтобы сослаться на секрет, укажите в значении !!js process.env.KEY)",
   "Bearer … 或 !!js process.env.KEY": "Bearer … или !!js process.env.KEY",
   "删除此项": "Удалить эту запись",
@@ -1427,7 +1525,7 @@ const RU_DICT = {
   "延迟": "Отложено",
   "全量": "Постоянно загружен",
   "该服务器不属于本插件的配置，延迟开关要回到它自己的作用域里改": "Этот сервер не настраивается этим плагином; отложение нужно менять там, где он задан",
-  "整台默认按需：模型经 tool_search 按需加载。点击把整台设为全量常驻。": "Весь сервер по умолчанию работает по требованию через tool_search. Нажмите, чтобы сделать весь сервер постоянно загруженным.",
+  "整台默认按需：模型通过工具搜索按需加载。点击把整台设为全量常驻。": "Весь сервер по умолчанию загружается по требованию через поиск по инструментам. Нажмите, чтобы сделать весь сервер постоянно загруженным.",
   "整台默认常驻：工具每轮都在上下文里。点击把整台切到按需加载。": "Весь сервер по умолчанию постоянно загружен: инструменты на каждом ходу присутствуют в контексте. Нажмите, чтобы переключить весь сервер на загрузку по требованию.",
   "（另有 {count} 个工具在「工具」页单独设置，仍按那里生效）": "Настройки инструментов на странице «Инструменты»: {count}; они продолжают действовать",
   "{count} 个工具在「工具」页被单独设置，仍按那里生效": "Инструменты с отдельными настройками: {count}; эти настройки по-прежнему действуют",
@@ -1440,16 +1538,16 @@ const RU_DICT = {
   "已把全部 MCP 的默认加载方式设为延迟": "Все MCP-серверы теперь по умолчанию загружаются по требованию",
   "已把全部 MCP 的默认加载方式设为全量": "Все MCP-серверы теперь по умолчанию полностью резидентны",
   "加载方式": "Режим загрузки",
-  "按需加载（{count} 个工具经 tool_search 搜索）": "По требованию · инструментов: {count} · tool_search",
+  "按需加载（{count} 个工具可通过工具搜索加载）": "По требованию · инструментов: {count} · доступны через поиск по инструментам",
   "全量常驻（{count} 个工具每轮都在上下文里）": "Постоянно в контексте · инструментов: {count}",
   "混合（{total} 个中 {resident} 个常驻 / {deferred} 个按需）{extra}": "Смешанный ({resident} постоянно / {deferred} по запросу из {total}){extra}",
   "；{count} 个工具在「工具」页单独设置": "Отдельные настройки на странице «Инструменты»: {count}",
   "整台设为延迟（尚无工具）": "Сервер по умолчанию — по запросу (инструментов пока нет)",
   "整台设为全量（尚无工具）": "Сервер по умолчанию — постоянно (инструментов пока нет)",
   "加载方式（延迟 / 全量）在服务器列表的芯片与「工具」页里改；这里只管连接与超时。": "Режим загрузки (по запросу / постоянно) меняется в чипе списка серверов и на странице «Инструменты»; здесь — только подключение и тайм-ауты.",
-  "把当前 Web profile 的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型经 tool_search 按需搜索；「工具」页的单独设置仍生效": "Загрузить серверы MCP текущего веб-профиля по требованию. Количество: {count}; модель будет искать их через tool_search. Индивидуальные настройки на странице «Инструменты» остаются в силе",
+  "把当前 Web profile 的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型通过工具搜索按需加载；「工具」页的单独设置仍生效": "Загрузить серверы MCP текущего веб-профиля по требованию. Количество: {count}; модель загружает их через поиск по инструментам. Индивидуальные настройки на странице «Инструменты» остаются в силе",
   "把当前 Web profile 的所有 MCP 的默认加载方式设为全量（{count} 个）；「工具」页的单独设置仍生效": "Сделать серверы MCP текущего веб-профиля постоянно загруженными. Количество: {count}; индивидуальные настройки на странице «Инструменты» остаются в силе",
-  "把该项目的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型经 tool_search 按需搜索；「工具」页的单独设置仍生效": "Загрузить серверы MCP этого проекта по требованию. Количество: {count}; модель будет искать их через tool_search. Индивидуальные настройки на странице «Инструменты» остаются в силе",
+  "把该项目的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型通过工具搜索按需加载；「工具」页的单独设置仍生效": "Загрузить серверы MCP этого проекта по требованию. Количество: {count}; модель загружает их через поиск по инструментам. Индивидуальные настройки на странице «Инструменты» остаются в силе",
   "把该项目的所有 MCP 的默认加载方式设为全量（{count} 个）；「工具」页的单独设置仍生效": "Сделать серверы MCP этого проекта постоянно загруженными. Количество: {count}; индивидуальные настройки на странице «Инструменты» остаются в силе",
   "跟随服务器": "Как на сервере",
   "跟随全局": "Как глобально",
@@ -1523,18 +1621,23 @@ const RU_DICT = {
   "其他": "Другие",
   "MCP 服务器": "MCP-серверы",
   "内置工具（按用途）": "Встроенные инструменты (по назначению)",
+  "工具箱插件": "Плагин Toolbox",
+  "本插件": "Этот плагин",
   "其他插件与未识别": "Другие плагины и нераспознанные",
   "文件": "Файлы",
   "命令与终端": "Команды и терминалы",
+  "桌面操作": "Управление рабочим столом",
   "网络": "Веб",
   "MCP 资源": "Ресурсы MCP",
   "任务与后台": "Задачи и фоновые задания",
   "子代理与团队": "Субагенты и команды",
+  "消息": "Сообщения",
   "技能与交互": "Навыки и взаимодействие",
   "定时": "Расписания",
   "代码与工作区": "Код и рабочая область",
   "宿主与插件": "Хост и плагины",
   "其他内置": "Другие встроенные",
+  "按宿主已知工具名归类，实际来源以当前部署为准。": "Встроенные инструменты сгруппированы по известным именам инструментов хоста; фактический источник зависит от текущего развёртывания.",
   "按服务器 / 用途分组": "Сгруппировано по серверу / назначению",
   "在工具页管理": "Управление на странице инструментов",
   "加载方式（整台默认与逐工具）在「工具」页按服务器分组管理；这里显示已注册的工具与参数。": "Способ загрузки (по умолчанию для сервера и для каждого инструмента) управляется группами серверов на странице «Инструменты»; здесь показаны зарегистрированные инструменты и их параметры.",
@@ -1542,7 +1645,7 @@ const RU_DICT = {
   "放弃修改": "Отменить изменения",
   "保存已完成，但重新读取失败：{error}": "Сохранено, но не удалось перезагрузить: {error}",
   "已保存工具加载策略": "Политика загрузки инструментов сохранена",
-  "限制目录大小": "Ограничить размер каталога",
+  "目录上限": "Лимит каталога",
   "目录上限需要一个正整数": "Для лимита каталога требуется положительное целое число.",
   "工具加载": "Загрузка инструментов",
   "可设置": "Настраиваемый",
@@ -1886,7 +1989,7 @@ const RU_DICT = {
   " 等 {count} 台": " и всего: {count}",
   "{chars} 字符／轮": "{chars} символов / ход",
   "截掉 {count} 个": "Обрезано элементов: {count}",
-  "截掉的只能靠关键词碰运气；到「工具」页把「限制目录大小」调大就能全部列出。": "Обрезанные можно наугад найти только по ключевым словам; увеличьте «Ограничение размера каталога» на вкладке «Инструменты», чтобы вывести их все.",
+  "截掉的只能靠关键词碰运气；到「工具」页把「目录上限」调大就能全部列出。": "Обрезанные можно наугад найти только по ключевым словам; увеличьте «Лимит каталога» на вкладке «Инструменты», чтобы вывести их все.",
   "系统": "Система",
   "剩余": "Свободно",
   "现在没有会话在运行": "Сейчас нет запущенных сеансов",
@@ -1921,12 +2024,107 @@ const RU_DICT = {
   "这是最近一轮的读数": "Показатели последнего хода",
   "{turns} 轮": "Ходов: {turns}",
   "更新中": "обновление",
-  "一次搜回几个": "Результатов за поиск",
+  "单次返回数": "Результатов за поиск",
   "模型搜一次最多拿回几个工具。调小可能漏掉要用的那个，调大每次多占一点上下文。默认 10。": "Сколько инструментов возвращает один поиск. Меньше — можно пропустить нужный; больше — каждый раз занимает чуть больше контекста. По умолчанию 10.",
-  "同时记住几个搜到的工具": "Сколько найденных инструментов держать под рукой",
-  "搜到过的工具会留在手边直接用。超了就先淘汰最久没用的。默认 20。": "Найденные инструменты остаются под рукой для прямого вызова. При превышении лимита первым удаляется тот, которым дольше всего не пользовались. По умолчанию 20.",
+  "基础保留": "Базовый резерв",
+  "平时保留的已发现工具数量。": "Сколько найденных инструментов обычно остаётся доступными.",
+  "额外保护": "Дополнительная защита",
+  "额外保护已关闭。": "Дополнительная защита отключена.",
+  "设为 0 可关闭额外保护。": "Укажите 0, чтобы отключить дополнительную защиту.",
+  "需要时最多保留 {total} 个工具，会多占上下文。设为 0 可关闭额外保护。": "При необходимости сохраняется до {total} инструментов; это занимает больше контекста. Укажите 0, чтобы отключить дополнительную защиту.",
+  "额外保护需要 0 到 4 的整数": "Для дополнительной защиты требуется целое число от 0 до 4",
+  "精简": "Сжатие",
+  "输出精简": "Сжатие вывода",
+  "输出精简服务未连接": "Сервис сжатия вывода не подключён",
+  "读取输出精简状态失败": "Не удалось прочитать статус сжатия вывода",
+  "读取输出精简配置失败": "Не удалось прочитать настройки сжатия вывода",
+  "读取输出精简统计失败": "Не удалось прочитать статистику сжатия вывода",
+  "已刷新输出精简状态": "Статус сжатия вывода обновлён",
+  "保存输出精简配置失败": "Не удалось сохранить настройки сжатия вывода",
+  "{message} · 提示：{detail}": "{message} · Примечание: {detail}",
+  "已切换为「{mode}」": "Переключено на «{mode}»",
+  "每日节省 Token（近 {days} 天）": "Экономия токенов по дням (за {days} дн.)",
+  "实际节省": "Фактически",
+  "今日 {today} · 峰值 {peak}": "Сегодня {today} · Пик {peak}",
+  "近 {days} 天每日节省 Token 柱状图": "График экономии токенов по дням за последние {days} дн.",
+  "{date}：节省 {tokens} token（精简 {replaced} 次 · {bytes}）": "{date}: сэкономлено {tokens} токенов (сжатий: {replaced} · {bytes})",
+  "{date}：0 token": "{date}: 0 токенов",
+  "今天 ({date})": "Сегодня ({date})",
+  "输出精简状态不可用": "Статус сжатия вывода недоступен",
+  "运行模式": "Режим работы",
+  "共观察 {count} 次调用": "Наблюдалось вызовов: {count}",
+  "数据未知": "Данные неизвестны",
+  "{date}：未采样": "{date}: нет данных",
+  "运行状态与保存设置不一致": "Рабочие и сохранённые настройки различаются",
+  "当前实例仍按「{live}」执行，已保存设置为「{saved}」。请显式停用当前运行或同步已保存设置。": "Текущий экземпляр всё ещё работает в режиме «{live}», а сохранённая настройка — «{saved}». Явно отключите текущий режим или синхронизируйте сохранённые настройки.",
+  "停用当前运行": "Отключить текущий режим",
+  "同步已保存设置": "Синхронизировать сохранённые настройки",
+  "同步已保存设置失败": "Не удалось синхронизировать сохранённые настройки",
+  "已同步运行设置": "Рабочие настройки синхронизированы",
+  "未知": "Неизвестно",
+  "正在读取输出精简状态…": "Чтение статуса сжатия вывода…",
+  "项目列表读取失败": "Не удалось загрузить проекты",
+  "无法读取宿主工作区列表，项目级 MCP 和技能暂时不可用；全局配置仍可使用。请重试。": "Не удалось прочитать список рабочих пространств хоста; проектные MCP и навыки временно недоступны. Глобальные настройки продолжают работать. Повторите попытку.",
+  "尚未登记项目": "Рабочие пространства ещё не зарегистрированы",
+  "先在 DSH 中打开项目，再点刷新；已登记项目会显示在这里。": "Откройте проект в DSH, затем обновите список — зарегистрированные проекты появятся здесь.",
+  "所选项目已不可用": "Выбранный проект недоступен",
+  "所选项目不在当前已登记列表中。操作仍锁定在该项目，不会改投全局；请刷新或切回全局。": "Выбранный проект больше не зарегистрирован. Действия остаются привязаны к нему и не будут перенаправлены в глобальную область; обновите список или переключитесь на глобальную область.",
+  "所选安装目标已不可用": "Выбранная цель установки недоступна",
+  "所选项目已不在已登记列表中。不会自动改为全局，请重新选择安装目标。": "Выбранный проект больше не зарегистрирован. Автоматического переключения на глобальную область не будет; выберите другую цель установки.",
+  "（共享配置）": " (общая конфигурация)",
+  "与其他项目标题共享同一配置目录": " использует тот же каталог конфигурации, что и другой заголовок проекта",
+  "多个项目标题共享同一配置目录": "Несколько заголовков проектов используют один каталог конфигурации",
+  "切换这些标题会读写同一份项目 MCP 和技能配置；复制目标已排除共享根。": "Переключение между этими заголовками читает и изменяет одну и ту же проектную конфигурацию MCP и навыков; общий корень исключён из целей копирования.",
+  "无法确认当前设置快照，请刷新后重试": "Не удалось подтвердить текущий снимок настроек. Обновите страницу и повторите попытку.",
+  "输出精简设置已在其他窗口更新，请刷新后同步或切换": "Настройки сжатия вывода изменены в другом окне. Обновите страницу, затем явно синхронизируйте или переключите режим.",
+  "保持原始输出": "Сохранять исходный вывод",
+  "不处理工具输出，也不改写任何内容。": "Не трогает вывод инструментов и ничего не изменяет.",
+  "只观察": "Только наблюдать",
+  "看看能省多少": "Узнать, сколько можно сэкономить",
+  "不改模型看到的输出，只记录预计能节省多少。": "Не меняет вывод для модели, а только фиксирует, сколько можно сэкономить.",
+  "开启精简": "Включить сжатие",
+  "自动精简并保留原文": "Сжимать автоматически, сохраняя оригинал",
+  "自动精简已支持的输出；需要时可按范围回读原文。": "Автоматически сжимает поддерживаемый вывод; оригинал можно запросить по диапазону.",
+  "在工具执行后精简输出，原始内容会保留，需要时可以按需回读。不改写命令，也不需要安装外部工具。": "Сжимает вывод инструментов после выполнения. Исходный текст сохраняется и доступен для чтения при необходимости. Команды не изменяются, внешние инструменты не нужны.",
+  "当前实例的运行设置与已保存设置不同。请显式同步已保存设置。": "Текущие рабочие настройки экземпляра отличаются от сохранённых. Явно синхронизируйте сохранённые настройки.",
+  "暂时无法精简": "Сжатие временно недоступно",
+  "输出会保持原样，工具仍可正常使用。": "Вывод останется без изменений, инструменты продолжат работать.",
+  "部分统计可能不准确": "Часть статистики может быть неточной",
+  "有 {count} 次统计记录写入失败，保存的记录可能不完整。": "Не удалось записать {count} записей статистики; сохранённые данные могут быть неполными.",
+  "保存后立即生效": "Применяется сразу после сохранения",
+  "开启后会自动识别并精简受支持的命令、测试与构建输出，无需手动配置。": "После включения поддерживаемый вывод команд, тестов и сборки определяется и сжимается автоматически — ручная настройка не нужна.",
+  "预计节省": "Ожидаемая экономия",
+  "预计可减少": "Можно уменьшить",
+  "约可缩减 {rate} · 命中 {count} 次": "Примерно на {rate} меньше · совпадений: {count}",
+  "命中 {count} 次": "Совпадений: {count}",
+  "预计节省 Token": "Ожидаемая экономия токенов",
+  "按输出文本估算": "Оценка по тексту вывода",
+  "预计精简次数": "Ожидаемо сжатых вызовов",
+  "未改动模型看到的输出": "Вывод для модели не изменён",
+  "实际减少": "Сэкономлено байт",
+  "缩减 {rate} · 精简 {count} 次": "Меньше на {rate} · сжато: {count}",
+  "已精简 {count} 次": "Сжато вызовов: {count}",
+  "还没有精简过输出": "Вывод ещё не сжимался",
+  "节省 Token": "Сэкономлено токенов",
+  "回读后净节省": "Чистая экономия с учётом возвратов",
+  "回读后多用": "После возвратов использовано больше",
+  "回读 {count} 次 · 回读 {bytes}": "Возвратов: {count} · прочитано {bytes}",
+  "回读 {count} 次": "Возвратов: {count}",
+  "未回读原文": "Оригиналы не запрашивались",
+  "还没有可显示的每日趋势": "Пока нет данных для графика по дням",
+  "每日预计节省 Token（近 {days} 天）": "Ожидаемая экономия токенов по дням (за {days} дн.)",
+  "今日预计 {today} · 峰值 {peak}": "Сегодня ожидается {today} · Пик {peak}",
+  "近 {days} 天每日预计节省 Token 柱状图": "Диаграмма ожидаемой экономии токенов по дням за {days} дн.",
+  "{date}：预计可省 {tokens} token（命中 {shadow} 次）": "{date}: можно сэкономить около {tokens} токенов (совпадений: {shadow})",
+  "原文回读": "Возврат к оригиналу",
+  "已保留 {count} 条 · {bytes}": "Сохранено {count} · {bytes}",
+  "已保留 {count} 条": "Сохранено: {count}",
+  "占用空间 {bytes}": "Занято {bytes}",
+  "清理中…": "Очистка…",
+  "清理缓存": "Очистить кэш",
+  "清理原文缓存失败": "Не удалось очистить кэш оригиналов",
+  "已清理 {count} 条原文缓存": "Очищено сохранённых оригиналов: {count}",
 }
-
 // ── 文案层（locale） ────────────────────────────────────────────────────
 //
 // 面板的每一句用户可见文案都走这里的 t()。两种语言：源码里的中文字面量是**基准**
@@ -2027,6 +2225,26 @@ const EN_DICT = {
   '搜索会话事件': 'Search session events',
   '追踪会话事件': 'Trace session event',
   '循环任务': 'Recurring task',
+  '回读原文': 'Read original output',
+  '工具发现': 'Tool discovery',
+  '操作桌面': 'Operate desktop',
+  '运行桌面脚本': 'Run desktop script',
+  '切换执行主机': 'Switch execution host',
+  '列出执行主机': 'List execution hosts',
+  '发送会话消息': 'Send session message',
+  '查看聊天记录': 'View chat history',
+  '查看成员': 'View members',
+  '读取消息': 'Read message',
+  '读取消息文件': 'Read message file',
+  '查看消息图片': 'View message image',
+  '回复消息': 'Reply to message',
+  '发送消息': 'Send message',
+  '发送文件': 'Send file',
+  '创建或选择任务树': 'Create or select task tree',
+  '更新任务': 'Update task',
+  '查看待处理任务': 'View pending tasks',
+  '读取计划与报告': 'Read plan and report',
+  '回复任务讨论': 'Reply to task discussion',
   // —— 作用域与来源标签 ——
   '项目 · .dsh/skills': 'Project · .dsh/skills',
   '项目 · .agents/skills': 'Project · .agents/skills',
@@ -2297,6 +2515,8 @@ const EN_DICT = {
   '{min}–{max} ms，最多 {attempts} 次': "{min}–{max} ms, up to {attempts} attempts",
   '环境变量': "Env vars",
   '环境变量 {name}': "Env var {name}",
+  '请求头': "Headers",
+  '请求头 {name}': "Header {name}",
   '工具（{count}）': "Tools ({count})",
   '工具归属存在命名歧义': "Tool ownership is ambiguous",
   '尚无会话持有该项目连接，或连接尚未就绪': "No session holds a connection for this project yet, or the connection is not ready",
@@ -2314,7 +2534,7 @@ const EN_DICT = {
   'stdio（本地进程）': "stdio (local process)",
   '参数（每行一个，原样传给进程）': "Args (one per line, passed to the process as-is)",
   '工作目录 cwd（可选）': "Working directory cwd (optional)",
-  'Headers（可选）': "Headers (optional)",
+  '请求头（可选）': "Headers (optional)",
   '环境变量（可选，值写 !!js process.env.KEY 引用密钥）': "Env vars (optional, use !!js process.env.KEY as the value to reference a secret)",
   'Bearer … 或 !!js process.env.KEY': "Bearer … or !!js process.env.KEY",
   '删除此项': "Delete this entry",
@@ -2352,7 +2572,7 @@ const EN_DICT = {
   // 行内单台开关（组级默认，两种状态都渲染、都可点）
   '全量': "Resident",
   '该服务器不属于本插件的配置，延迟开关要回到它自己的作用域里改': "This server is not configured by this plugin; switch deferral where it is configured",
-  '整台默认按需：模型经 tool_search 按需加载。点击把整台设为全量常驻。': "This server defaults to on-demand via tool_search. Click to make the whole server fully resident.",
+  '整台默认按需：模型通过工具搜索按需加载。点击把整台设为全量常驻。': "This server defaults to on-demand tool search. Click to make the whole server fully resident.",
   '整台默认常驻：工具每轮都在上下文里。点击把整台切到按需加载。': "This server defaults to fully resident. Click to make the whole server load on demand.",
   '（另有 {count} 个工具在「工具」页单独设置，仍按那里生效）': " ({count} tool(s) are overridden on the Tools page and still follow that setting)",
   '{count} 个工具在「工具」页被单独设置，仍按那里生效': "{count} tool(s) are overridden on the Tools page and still follow that setting",
@@ -2369,7 +2589,7 @@ const EN_DICT = {
   // 重复键会**静默**取后一个，而 i18n 用例看不到（它只比对键集合）。同一个中文原文只能有
   // 一条译文，所以收在这里写一次：读的时候一律是 "Loading mode"。
   '加载方式': "Loading mode",
-  '按需加载（{count} 个工具经 tool_search 搜索）': "On demand ({count} tool(s) load via tool_search)",
+  '按需加载（{count} 个工具可通过工具搜索加载）': "On demand ({count} tool(s) can load via tool search)",
   '全量常驻（{count} 个工具每轮都在上下文里）': "Fully resident ({count} tool(s) in context every turn)",
   '混合（{total} 个中 {resident} 个常驻 / {deferred} 个按需）{extra}': "Mixed ({resident} resident / {deferred} on demand out of {total}){extra}",
   '；{count} 个工具在「工具」页单独设置': "; {count} tool(s) overridden on the Tools page",
@@ -2377,9 +2597,9 @@ const EN_DICT = {
   '整台设为全量（尚无工具）': "Server defaults to fully resident (no tools yet)",
   '加载方式（延迟 / 全量）在服务器列表的芯片与「工具」页里改；这里只管连接与超时。': "Loading (deferred / resident) is set from the chip in the server list and the Tools page; this form only covers connection and timeouts.",
   // 批量按钮的 title：它写的是每台服务器的组级默认，不是逐工具策略。
-  '把当前 Web profile 的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型经 tool_search 按需搜索；「工具」页的单独设置仍生效': "Make all {count} MCP servers in the current Web profile default to on-demand: the model searches via tool_search; per-tool overrides on the Tools page still apply",
+  '把当前 Web profile 的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型通过工具搜索按需加载；「工具」页的单独设置仍生效': "Make all {count} MCP servers in the current Web profile default to on-demand: the model loads them via tool search; per-tool overrides on the Tools page still apply",
   '把当前 Web profile 的所有 MCP 的默认加载方式设为全量（{count} 个）；「工具」页的单独设置仍生效': "Make all {count} MCP servers in the current Web profile default to fully resident; per-tool overrides on the Tools page still apply",
-  '把该项目的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型经 tool_search 按需搜索；「工具」页的单独设置仍生效': "Make all {count} MCP servers in this project default to on-demand: the model searches via tool_search; per-tool overrides on the Tools page still apply",
+  '把该项目的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型通过工具搜索按需加载；「工具」页的单独设置仍生效': "Make all {count} MCP servers in this project default to on-demand: the model loads them via tool search; per-tool overrides on the Tools page still apply",
   '把该项目的所有 MCP 的默认加载方式设为全量（{count} 个）；「工具」页的单独设置仍生效': "Make all {count} MCP servers in this project default to fully resident; per-tool overrides on the Tools page still apply",
   // —— 工具页 v2：按服务器分组 + 三态（跟随/常驻/按需） ——
   '跟随服务器': "Follow the server",
@@ -2457,18 +2677,23 @@ const EN_DICT = {
   '其他': "Other",
   'MCP 服务器': "MCP servers",
   '内置工具（按用途）': "Built-in tools (by purpose)",
+  '工具箱插件': "Toolbox plugin",
+  '本插件': "This plugin",
   '其他插件与未识别': "Other plugins and unrecognised",
   '文件': "Files",
   '命令与终端': "Commands and terminals",
+  '桌面操作': "Desktop control",
   '网络': "Web",
   'MCP 资源': "MCP resources",
   '任务与后台': "Tasks and background jobs",
   '子代理与团队': "Subagents and teams",
+  '消息': "Messages",
   '技能与交互': "Skills and interaction",
   '定时': "Schedules",
   '代码与工作区': "Code and workspace",
   '宿主与插件': "Host and plugins",
   '其他内置': "Other built-ins",
+  '按宿主已知工具名归类，实际来源以当前部署为准。': "Built-in tools are grouped by known host tool names; the actual source depends on the current deployment.",
   '按服务器 / 用途分组': "Grouped by server / purpose",
 
   '在工具页管理': "Manage on the Tools page",
@@ -2481,7 +2706,7 @@ const EN_DICT = {
   '放弃修改': "Discard changes",
   '保存已完成，但重新读取失败：{error}': "Saved, but reloading failed: {error}",
   '已保存工具加载策略': "Tool loading policy saved",
-  '限制目录大小': "Limit catalog size",
+  '目录上限': "Catalog limit",
   '目录上限需要一个正整数': "The catalog limit needs a positive whole number.",
   // —— 工具加载页（第三个能力面）——
   '工具加载': "Tool loading",
@@ -2841,7 +3066,7 @@ const EN_DICT = {
   ' 等 {count} 台': " and {count} total",
   '{chars} 字符／轮': "{chars} chars / turn",
   '截掉 {count} 个': "{count} cut",
-  '截掉的只能靠关键词碰运气；到「工具」页把「限制目录大小」调大就能全部列出。': "Cut tools can only be guessed by keyword. Raise \"Limit catalog size\" on the Tools tab to list them all.",
+  '截掉的只能靠关键词碰运气；到「工具」页把「目录上限」调大就能全部列出。': "Cut tools can only be guessed by keyword. Raise \"Catalog limit\" on the Tools tab to list them all.",
   // 块图列内的短名：窄列（四十来像素）放得下两个汉字。「图例/筛选器/明细」仍用全名。
   // 「工具」这条在上面（能力层页签）已经有了，不再重复登记。
   '系统': "System",
@@ -2887,10 +3112,108 @@ const EN_DICT = {
   '这是最近一轮的读数': "Numbers from the latest turn",
   '{turns} 轮': "{turns} turn(s)",
   '更新中': "updating",
-  '一次搜回几个': "Results per search",
+  '单次返回数': "Results per search",
   '模型搜一次最多拿回几个工具。调小可能漏掉要用的那个，调大每次多占一点上下文。默认 10。': "How many tools one search returns. Smaller may miss the one you need; larger costs a little context each time. Default 10.",
-  '同时记住几个搜到的工具': "Found tools kept on hand",
-  '搜到过的工具会留在手边直接用。超了就先淘汰最久没用的。默认 20。': "Tools found by search stay on hand for direct use. Past the cap, the least recently used one is dropped. Default 20.",
+  '基础保留': "Base retention",
+  '平时保留的已发现工具数量。': "How many discovered tools are normally kept available.",
+  '额外保护': "Extra protection",
+  '额外保护已关闭。': "Extra protection is off.",
+  '设为 0 可关闭额外保护。': "Set it to 0 to turn off extra protection.",
+  '需要时最多保留 {total} 个工具，会多占上下文。设为 0 可关闭额外保护。': "When needed, keep up to {total} tools; this uses more context. Set it to 0 to turn off extra protection.",
+  '额外保护需要 0 到 4 的整数': "Extra protection must be a whole number from 0 to 4",
+
+  // —— 输出精简面（「精简」能力层）——
+  '精简': "Slim",
+  '输出精简': "Output Slim",
+  '输出精简服务未连接': "Output Slim service not connected",
+  '读取输出精简状态失败': "Failed to read Output Slim status",
+  '读取输出精简配置失败': "Failed to read Output Slim settings",
+  '读取输出精简统计失败': "Failed to read Output Slim statistics",
+  '已刷新输出精简状态': "Refreshed Output Slim status",
+  '保存输出精简配置失败': "Failed to save Output Slim settings",
+  '{message} · 提示：{detail}': "{message} · Note: {detail}",
+  '已切换为「{mode}」': "Switched to \"{mode}\"",
+  '每日节省 Token（近 {days} 天）': "Daily tokens saved (last {days} days)",
+  '实际节省': "Active saved",
+  '今日 {today} · 峰值 {peak}': "Today {today} · Peak {peak}",
+  '近 {days} 天每日节省 Token 柱状图': "Daily tokens saved bar chart for the last {days} days",
+  '{date}：节省 {tokens} token（精简 {replaced} 次 · {bytes}）': "{date}: saved {tokens} tokens ({replaced} compacted · {bytes})",
+  '{date}：0 token': "{date}: 0 tokens",
+  '今天 ({date})': "Today ({date})",
+  '输出精简状态不可用': "Output Slim status unavailable",
+  '运行模式': "Mode",
+  '共观察 {count} 次调用': "{count} call(s) observed",
+  '数据未知': "Data unknown",
+  '{date}：未采样': "{date}: not sampled",
+  '运行状态与保存设置不一致': "Runtime and saved settings differ",
+  '当前实例仍按「{live}」执行，已保存设置为「{saved}」。请显式停用当前运行或同步已保存设置。': "This instance is still running in \"{live}\", while the saved setting is \"{saved}\". Explicitly disable the current runtime or sync the saved settings.",
+  '停用当前运行': "Disable current runtime",
+  '同步已保存设置': "Sync saved settings",
+  '同步已保存设置失败': "Failed to sync saved settings",
+  '已同步运行设置': "Runtime settings synced",
+  '未知': "Unknown",
+  '正在读取输出精简状态…': "Reading Output Slim status…",
+  '项目列表读取失败': "Could not load projects",
+  '无法读取宿主工作区列表，项目级 MCP 和技能暂时不可用；全局配置仍可使用。请重试。': "The host workspace list could not be read, so project MCP and skills are temporarily unavailable. Global settings still work. Please retry.",
+  '尚未登记项目': "No projects registered yet",
+  '先在 DSH 中打开项目，再点刷新；已登记项目会显示在这里。': "Open a project in DSH, then refresh; registered projects will appear here.",
+  '所选项目已不可用': "Selected project is unavailable",
+  '所选项目不在当前已登记列表中。操作仍锁定在该项目，不会改投全局；请刷新或切回全局。': "The selected project is no longer registered. Actions remain scoped to that project and will not be redirected globally; refresh or switch back to Global.",
+  '所选安装目标已不可用': "Selected install target is unavailable",
+  '所选项目已不在已登记列表中。不会自动改为全局，请重新选择安装目标。': "The selected project is no longer registered. It will not automatically switch to Global; choose another install target.",
+  '（共享配置）': " (shared config)",
+  '与其他项目标题共享同一配置目录': " Shares the same config directory with another project title",
+  '多个项目标题共享同一配置目录': "Multiple project titles share one config directory",
+  '切换这些标题会读写同一份项目 MCP 和技能配置；复制目标已排除共享根。': "Switching between these titles reads and writes the same project MCP and skill configuration; the shared root is excluded from copy targets.",
+  '无法确认当前设置快照，请刷新后重试': "Could not confirm the current settings snapshot. Refresh and retry.",
+  '输出精简设置已在其他窗口更新，请刷新后同步或切换': "Output compaction settings changed in another window. Refresh, then explicitly sync or switch.",
+  '保持原始输出': "Keep original output",
+  '不处理工具输出，也不改写任何内容。': "Leaves tool output untouched and rewrites nothing.",
+  '只观察': "Observe only",
+  '看看能省多少': "See how much could be saved",
+  '不改模型看到的输出，只记录预计能节省多少。': "Does not change what the model sees; only records how much could be saved.",
+  '开启精简': "Turn on slimming",
+  '自动精简并保留原文': "Slim automatically, keep originals",
+  '自动精简已支持的输出；需要时可按范围回读原文。': "Slims supported output automatically; the original can be read back by range when needed.",
+  '在工具执行后精简输出，原始内容会保留，需要时可以按需回读。不改写命令，也不需要安装外部工具。': "Slims tool output after it runs. Original content is kept and can be read back when needed. Commands are never rewritten, and no external tools are required.",
+  '当前实例的运行设置与已保存设置不同。请显式同步已保存设置。': "The running settings of this instance differ from the saved settings. Explicitly sync the saved settings.",
+  '暂时无法精简': "Slimming is temporarily unavailable",
+  '输出会保持原样，工具仍可正常使用。': "Output will stay as-is; tools keep working normally.",
+  '部分统计可能不准确': "Some statistics may be inaccurate",
+  '有 {count} 次统计记录写入失败，保存的记录可能不完整。': "{count} statistics records failed to save; saved records may be incomplete.",
+  '保存后立即生效': "Applies immediately after saving",
+  '开启后会自动识别并精简受支持的命令、测试与构建输出，无需手动配置。': "Once on, supported command, test and build output is detected and slimmed automatically — no manual setup needed.",
+  '预计节省': "Estimated savings",
+  '预计可减少': "Could be reduced by",
+  '约可缩减 {rate} · 命中 {count} 次': "About {rate} smaller · {count} hits",
+  '命中 {count} 次': "{count} hits",
+  '预计节省 Token': "Estimated tokens saved",
+  '按输出文本估算': "Estimated from output text",
+  '预计精简次数': "Estimated slimmed calls",
+  '未改动模型看到的输出': "Model-visible output unchanged",
+  '实际减少': "Bytes saved",
+  '缩减 {rate} · 精简 {count} 次': "{rate} smaller · {count} slimmed",
+  '已精简 {count} 次': "{count} calls slimmed",
+  '还没有精简过输出': "No output slimmed yet",
+  '节省 Token': "Tokens saved",
+  '回读后净节省': "Net saved after read-back",
+  '回读后多用': "Used more after read-back",
+  '回读 {count} 次 · 回读 {bytes}': "{count} read-backs · {bytes} read back",
+  '回读 {count} 次': "{count} read-backs",
+  '未回读原文': "No originals read back",
+  '还没有可显示的每日趋势': "No daily trend to show yet",
+  '每日预计节省 Token（近 {days} 天）': "Estimated tokens saved per day (last {days} days)",
+  '今日预计 {today} · 峰值 {peak}': "Today est. {today} · Peak {peak}",
+  '近 {days} 天每日预计节省 Token 柱状图': "Bar chart of estimated tokens saved per day over the last {days} days",
+  '{date}：预计可省 {tokens} token（命中 {shadow} 次）': "{date}: about {tokens} tokens could be saved ({shadow} hits)",
+  '原文回读': "Original read-back",
+  '已保留 {count} 条 · {bytes}': "{count} kept · {bytes}",
+  '已保留 {count} 条': "{count} kept",
+  '占用空间 {bytes}': "Using {bytes}",
+  '清理中…': "Clearing…",
+  '清理缓存': "Clear cache",
+  '清理原文缓存失败': "Failed to clear the original-output cache",
+  '已清理 {count} 条原文缓存': "Cleared {count} cached originals",
 
 }
 
@@ -3112,9 +3435,6 @@ function wireLocaleWhenAvailable(ctx) {
   });
   return true;
 }
-
-
-
 // ── 技能面板的纯逻辑 ────────────────────────────────────────────────────
 // 单独放一组、且都是纯函数：面板组件本身在 jsdom 里测不出多少真东西（渲染得出来 ≠ 对），
 // 而下面这些推导才是最容易出错的地方（作用域归属、遮蔽、诊断合并、红绿灯判定）。
@@ -3217,6 +3537,17 @@ const sourceRank = (source) => SOURCE_RANK[source] ?? 999;
  * 去重的（skills-registry.js 的 skillTargetsView），面板必须用同一套身份。
  */
 const installTargetId = (option) => `${option?.source || ''}\u0000${option?.root || ''}`
+
+/**
+ * 已明确选中的目标失效时保持失效，不回落到候选第一项；
+ * 只有从未选择（空 id）时才采用宿主排序后的默认目标。
+ */
+function resolveInstallTarget(options, selectedId) {
+  const list = Array.isArray(options) ? options : []
+  return selectedId
+    ? (list.find((option) => option.id === selectedId) || null)
+    : (list[0] || null)
+}
 
 function skillScopeOptions(rows) {
   const seen = new Map();
@@ -3649,14 +3980,166 @@ const ICONS = {
   check: 'M3 8.4l3.4 3.4L13 4.6',
   warn: 'M8 2.2l6 11.6H2zM8 6.4v3.4M8 11.6h.01',
   info: 'M8 1.6a6.4 6.4 0 1 0 0 12.8A6.4 6.4 0 0 0 8 1.6zM8 7.4v4M8 5.1h.01',
+  help: 'M8 1.8a6.2 6.2 0 1 0 0 12.4A6.2 6.2 0 0 0 8 1.8zM6.2 6.1a1.9 1.9 0 0 1 3.7.6c0 1.1-1.2 1.4-1.6 2.2M8 11.4h.01',
   shield: 'M8 1.8l5.2 2v4.3c0 3.3-2.2 5.4-5.2 6.1-3-.7-5.2-2.8-5.2-6.1V3.8z',
   up: 'M8 13.2V3M4.2 6.8L8 3l3.8 3.8',
+  into: 'M8 3v7M5 7l3 3 3-3M3 12.5h10',
+  out: 'M8 10V3M5 6l3-3 3 3M3 12.5h10',
   play: 'M5 3.2l7.6 4.8L5 12.8z',
   pause: 'M6 3.2v9.6M10 3.2v9.6',
   chev: 'M4.2 6.2L8 10l3.8-3.8',
   box: 'M8 1.6l5.4 2.9v6.2L8 13.6l-5.4-2.9V4.5zM2.6 4.5L8 7.4l5.4-2.9M8 7.4v6.2',
   // 闪电 = 按需加载（延迟）：工具不常驻，需要时才取。用于「全部延迟」主按钮。
   zap: 'M9 1.6L3.6 9.4h3.5L6.4 14.4l5.6-8H8.4z',
+  // 能力导航与中性分类图标：全部严格画在 16×16 viewBox 内，仅表示功能类别，绝不伪造第三方品牌 logo。
+  navMcp: 'M5.2 2.4v3.2M10.8 2.4v3.2M3.4 5.6h9.2v2.1a4.6 4.6 0 0 1-9.2 0zM8 12.3v2.1',
+  navSkills: 'M8 1.8l1.6 4.2 4.2 1.6-4.2 1.6L8 13.4l-1.6-4.2-4.2-1.6 4.2-1.6z',
+  navTools: 'M2.5 4.2h11M2.5 8h11M2.5 11.8h11M5.4 2.8v2.8M10.6 6.6v2.8M6.6 10.4v2.8',
+  navSlim: 'M2.6 3.5h10.8M4.6 7.2h6.8M6.5 10.8h3M8 10.8v2.8',
+  navContext: 'M2.5 13.4h11M4.6 13.4V9M8 13.4V5.6M11.4 13.4V3',
+  catDev: 'M5.6 4.5L2.2 8l3.4 3.5M10.4 4.5L13.8 8l-3.4 3.5M9 3.2L7 12.8',
+  catData: 'M3.2 4.4c0-1 2.1-1.9 4.8-1.9s4.8.9 4.8 1.9-2.1 1.9-4.8 1.9-4.8-.9-4.8-1.9zM3.2 4.4v7.2c0 1 2.1 1.9 4.8 1.9s4.8-.9 4.8-1.9V4.4M3.2 8c0 1 2.1 1.9 4.8 1.9s4.8-.9 4.8-1.9',
+  catBrowser: 'M2.2 3.4h11.6v9.2H2.2zM2.2 6.4h11.6M4.4 4.9h.01M6.6 4.9h.01',
+  catCloud: 'M4.8 12.4h6.7a2.5 2.5 0 0 0 .3-5A3.7 3.7 0 0 0 4.6 6a2.7 2.7 0 0 0 .2 6.4z',
+  catProd: 'M3 3h10v10H3zM5.4 6.4h5.2M5.4 9.6h3.6',
+  catFiles: 'M2.2 4.6a1 1 0 0 1 1-1h3l1.3 1.4H12.8a1 1 0 0 1 1 1v5.6a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z',
+  catComms: 'M2.4 3.4h11.2v7.4H6.8L3.8 13.4v-2.6H2.4z',
+};
+
+const ABILITY_ICONS = {
+  mcp: 'navMcp',
+  skills: 'navSkills',
+  'tool-loading': 'navTools',
+  compactor: 'navSlim',
+  context: 'navContext',
+};
+
+/**
+ * 帮助说明标记：简短标签旁挂一个「?」，悬停、聚焦或点按显示完整解释。
+ * 点按只开合提示，不抢相邻输入框的焦点，也不冒泡成保存动作。
+ */
+const HintMarker = ({ text }) => {
+  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [position, setPosition] = useState(null);
+  const anchorRef = useRef(null);
+  const popoverRef = useRef(null);
+  const show = open || pinned;
+  const locate = () => {
+    const rect = anchorRef.current?.getBoundingClientRect?.();
+    if (!rect) return;
+    const width = typeof window !== 'undefined' && Number.isFinite(window.innerWidth)
+      ? window.innerWidth
+      : rect.left + 292;
+    const height = typeof window !== 'undefined' && Number.isFinite(window.innerHeight)
+      ? window.innerHeight
+      : rect.bottom + 80;
+    const popoverWidth = Math.min(popoverRef.current?.offsetWidth || 280, Math.max(0, width - 24));
+    const popoverHeight = popoverRef.current?.offsetHeight || 72;
+    const below = rect.bottom + 6;
+    const top = below + popoverHeight <= height - 12
+      ? below
+      : Math.max(12, rect.top - popoverHeight - 6);
+    setPosition({
+      left: Math.max(12, Math.min(rect.left, width - popoverWidth - 12)),
+      top,
+    });
+  };
+  useEffect(() => {
+    if (!pinned || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined;
+    const closeOutside = (event) => {
+      if (anchorRef.current?.contains?.(event.target)) return;
+      setPinned(false);
+      setOpen(false);
+    };
+    const closeEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      setPinned(false);
+      setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('keydown', closeEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('keydown', closeEscape);
+    };
+  }, [pinned]);
+  useEffect(() => {
+    if (!show || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const reposition = () => locate();
+    reposition();
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
+    return () => {
+      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('resize', reposition);
+    };
+  }, [show]);
+  return h(React.Fragment, null,
+    h('button', {
+      ref: anchorRef,
+      type: 'button',
+      className: 'dsh-mcp-hint',
+      'aria-label': text,
+      'aria-expanded': show,
+      onMouseDown: (event) => event.preventDefault?.(),
+      onPointerDown: (event) => {
+        if (event?.pointerType === 'touch') event.preventDefault?.();
+      },
+      onMouseEnter: () => {
+        locate();
+        setOpen(true);
+      },
+      onMouseLeave: () => setOpen(false),
+      onFocus: () => {
+        locate();
+        setOpen(true);
+      },
+      onBlur: () => {
+        setOpen(false);
+        setPinned(false);
+      },
+      onClick: (event) => {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        locate();
+        setPinned((previous) => {
+          const next = !previous;
+          if (!next) setOpen(false);
+          return next;
+        });
+      },
+      onKeyDown: (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        setPinned(false);
+        setOpen(false);
+      },
+    }, h(Icon, { d: ICONS.help, size: 11 })),
+    show ? h('span', {
+      ref: popoverRef,
+      className: 'dsh-mcp-hint-popover',
+      role: 'tooltip',
+      style: position === null ? undefined : {
+        left: position.left + 'px',
+        top: position.top + 'px',
+      },
+    }, text) : null,
+  );
+};
+
+const MARKET_CATEGORY_VISUALS = {
+  search: { icon: 'search', tone: 'info' },
+  dev: { icon: 'catDev', tone: 'accent' },
+  security: { icon: 'shield', tone: 'warn' },
+  data: { icon: 'catData', tone: 'info' },
+  ai: { icon: 'navSkills', tone: 'violet' },
+  browser: { icon: 'catBrowser', tone: 'info' },
+  cloud: { icon: 'catCloud', tone: 'accent' },
+  productivity: { icon: 'catProd', tone: 'ok' },
+  files: { icon: 'catFiles', tone: 'warn' },
+  comms: { icon: 'catComms', tone: 'violet' },
 };
 
 // ── 常用 MCP 预设模板（主流管理器常见的“浏览即添加”能力）────────────
@@ -3906,7 +4389,34 @@ const DropMenu = ({ label, icon, iconOnly, title, items, disabled, cls }) => {
   const signature = (items || []).map((item) => item.key).join('|');
   useEffect(() => { setOpen(false); }, [signature]);
   const rows = (items || []).filter(Boolean);
-  return h('div', { className: 'dsh-mcp-dd' + (cls ? ' ' + cls : ''), ref: boxRef },
+  const menuRows = [];
+  rows.forEach((item, index) => {
+    if (item.separator) {
+      menuRows.push(h('div', { key: item.key, className: 'dsh-mcp-dd-sep' }));
+      return;
+    }
+    if (item.danger && index > 0 && !rows[index - 1].separator) {
+      menuRows.push(h('div', { key: 'sep-before-' + item.key, className: 'dsh-mcp-dd-sep' }));
+    }
+    menuRows.push(h('button', {
+      key: item.key,
+      type: 'button',
+      className: 'dsh-mcp-dd-item' + (item.danger ? ' danger' : '') + (item.on ? ' sel' : ''),
+      disabled: item.disabled,
+      title: item.title,
+      'aria-pressed': typeof item.on === 'boolean' ? item.on : undefined,
+      onClick: (e) => { e.stopPropagation(); setOpen(false); item.onSelect(); },
+    },
+      item.icon ? h(Icon, { d: ICONS[item.icon], size: 13 }) : null,
+      h('span', { className: 'dsh-mcp-dd-label' }, item.label),
+      item.on ? h(Icon, { d: ICONS.check, size: 12 }) : null,
+    ));
+  });
+  return h('div', {
+    className: 'dsh-mcp-dd' + (cls ? ' ' + cls : ''),
+    ref: boxRef,
+    onKeyDown: (e) => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); } },
+  },
     h(Btn, {
       cls: (iconOnly ? 'icon ' : '') + (open ? 'sel' : ''),
       icon,
@@ -3916,18 +4426,113 @@ const DropMenu = ({ label, icon, iconOnly, title, items, disabled, cls }) => {
       children: iconOnly ? null : label,
     }),
     open && rows.length
-      ? h('div', { className: 'dsh-mcp-dd-pop', role: 'group', 'aria-label': title || label },
-        rows.map((item) => (item.separator
-          ? h('div', { key: item.key, className: 'dsh-mcp-dd-sep' })
-          : h(Btn, {
-            key: item.key,
-            icon: item.icon,
-            cls: (item.danger ? 'danger' : '') + (item.on ? ' sel' : ''),
-            disabled: item.disabled,
-            title: item.title,
-            onClick: () => { setOpen(false); item.onSelect(); },
-            children: item.label,
-          }))),
+      ? h('div', { className: 'dsh-mcp-dd-pop', role: 'group', 'aria-label': title || label }, ...menuRows)
+      : null,
+  );
+};
+
+/**
+ * 自定义下拉选择器：替代原生 select。
+ * 原生 select 的弹层由操作系统绘制，在 DSH 暗色主题下会露出默认白底/蓝高亮；Windows 上自定义箭头
+ * 也容易和系统箭头叠成双三角。这里统一成「按钮触发器 + 主题弹层列表」，交互与 DropMenu 一致，
+ * 同时保留 onChange({ target: { value } }) 形状，调用方无需改协议。
+ */
+const Select = ({ value, options, onChange, disabled, className, placeholder, title, 'aria-label': ariaLabel, align }) => {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const rootRef = useRef(null);
+  const triggerRef = useRef(null);
+  const list = (options || []).map((opt) => (
+    opt && typeof opt === 'object' ? opt : { value: opt, label: String(opt) }
+  ));
+  const currentIndex = list.findIndex((opt) => opt.value === value);
+  const current = currentIndex >= 0 ? list[currentIndex] : null;
+  const display = current ? current.label : (placeholder ?? '');
+  useEffect(() => {
+    if (!open) return undefined;
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined;
+    const close = (e) => { if (!rootRef.current || !rootRef.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('click', close);
+    return () => document.removeEventListener('click', close);
+  }, [open]);
+  const pick = (next) => {
+    setOpen(false);
+    if (typeof onChange === 'function') onChange({ target: { value: next } });
+    triggerRef.current?.focus?.();
+  };
+  const onTriggerKey = (e) => {
+    if (disabled) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActive(currentIndex >= 0 ? currentIndex : 0);
+      } else if (list.length) {
+        setActive((idx) => {
+          const base = idx < 0 ? currentIndex : idx;
+          return e.key === 'ArrowDown' ? (base + 1) % list.length : (base - 1 + list.length) % list.length;
+        });
+      }
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActive(currentIndex >= 0 ? currentIndex : 0);
+      } else if (active >= 0 && list[active]) {
+        pick(list[active].value);
+      }
+    } else if (e.key === 'Escape' && open) {
+      e.stopPropagation();
+      setOpen(false);
+    }
+  };
+  return h('div', {
+    className: 'dsh-mcp-select' + (open ? ' open' : '') + (className ? ' ' + className : ''),
+    ref: rootRef,
+    onKeyDown: (e) => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); triggerRef.current?.focus?.(); } },
+  },
+    h('button', {
+      type: 'button',
+      ref: triggerRef,
+      className: 'dsh-mcp-select-btn',
+      disabled,
+      title: title || ariaLabel || (current && current.title) || undefined,
+      'aria-haspopup': 'listbox',
+      'aria-expanded': open,
+      'aria-label': ariaLabel,
+      onClick: (e) => {
+        e.stopPropagation();
+        if (disabled) return;
+        setOpen((v) => !v);
+        setActive(currentIndex >= 0 ? currentIndex : 0);
+      },
+      onKeyDown: onTriggerKey,
+    },
+      h('span', { className: 'dsh-mcp-select-label' + (current ? '' : ' is-placeholder') }, display),
+      h('span', { className: 'dsh-mcp-select-chev', 'aria-hidden': true }, h(Icon, { d: ICONS.chev, size: 12 })),
+    ),
+    open && list.length
+      ? h('div', {
+        className: 'dsh-mcp-select-pop' + (align === 'right' ? ' align-right' : ''),
+        role: 'listbox',
+        'aria-label': ariaLabel,
+      },
+        list.map((opt, idx) => {
+          const selected = opt.value === value;
+          return h('button', {
+            key: String(opt.value),
+            type: 'button',
+            role: 'option',
+            'aria-selected': selected,
+            title: opt.title,
+            className: 'dsh-mcp-select-opt' + (selected ? ' sel' : '') + (idx === active ? ' active' : ''),
+            onMouseEnter: () => setActive(idx),
+            onClick: (e) => { e.stopPropagation(); pick(opt.value); },
+          },
+            h('span', { className: 'dsh-mcp-select-opt-label' }, opt.label),
+            selected ? h('span', { className: 'dsh-mcp-select-check', 'aria-hidden': true }, h(Icon, { d: ICONS.check, size: 12 })) : null,
+          );
+        }),
       )
       : null,
   );
@@ -4053,10 +4658,27 @@ const wsSub = (s) => {
     : t('已连接 · 当前无会话使用（连接保留，下次直接用）{tools}', { tools });
 };
 
-// 跨工作区复制的目标候选 = 除当前工作区之外的所有已注册工作区。抽成纯函数是为了能脱离 React
-// 断言（面板组件在 node 里渲染不起来：测试替身的 hooks 是空实现，见 client-entry.test.mjs），
-// 也为了让「不会把自己列为目标」这条不变量只写一遍。
-const copyTargets = (workspaces, from) => (workspaces || []).filter((ws) => ws && ws.path && ws.path !== from);
+const workspaceScopeKey = (workspace) => (
+  typeof workspace?.key === 'string' && workspace.key !== '' ? workspace.key : workspace?.path
+);
+
+// Windows 盘符与 UNC 路径大小写/分隔符不区分；POSIX 上反斜杠却是合法文件名字符。
+const comparableWorkspacePath = (path) => {
+  const value = typeof path === 'string' ? path.replace(/[\\/]+$/, '') : '';
+  if (/^[A-Za-z]:[\\/]/.test(value) || /^\\\\/.test(value)) {
+    return value.replace(/\\/g, '/').toLowerCase();
+  }
+  return value;
+};
+
+const sameWorkspacePath = (left, right) => comparableWorkspacePath(left) !== ''
+  && comparableWorkspacePath(left) === comparableWorkspacePath(right);
+
+// 跨工作区复制的目标候选 = 除当前工作区及其共享同一物理根的其他标题之外的所有已注册工作区。
+// 抽成纯函数是为了能脱离 React 断言，也为了让“不会复制回自己”这条不变量只写一遍。
+const copyTargets = (workspaces, from) => (workspaces || []).filter((ws) => (
+  ws && ws.path && !sameWorkspacePath(ws.path, from)
+));
 // 两条失败横幅（挂载失败、工具无法隔离）共用的那句话：把**第一条原因**摆到横幅上。只列
 // serverName 等于把真因留在每行详情里等用户自己找，而用户拿着横幅去提问时最需要的恰恰是它；
 // 同一条事实（Host 记的 error 文本）只在这里成形，两处横幅都读它。
@@ -4220,6 +4842,7 @@ const ABILITY_TABS = [
   { id: 'mcp', label: 'MCP' },
   { id: 'skills', label: '技能' },
   { id: 'tool-loading', label: '工具' },
+  { id: 'compactor', label: '精简' },
   // 上下文面是**观测**，不是配置：它只读宿主的会话与计量，写不了任何东西。
   // 放在最后一格是因为前三个是"改什么"，它是"现在是什么样"——先动手再有读数。
   { id: 'context', label: '上下文' },
@@ -4392,17 +5015,29 @@ const ServerList = ({ servers, total, selected, query, onQuery, onSelect, onTogg
   return h('div', { className: 'dsh-mcp-side' + (embedded ? ' embedded' : '') },
     showControls ? h('div', { className: 'dsh-mcp-search' }, h(Icon, { d: ICONS.search }), h('input', { placeholder: t('搜索 MCP…'), value: query, onChange: (e) => onQuery(e.target.value) })) : null,
     showToolbar ? h('div', { className: 'dsh-mcp-filters' + (showControls ? '' : ' bare') },
-      showControls ? h('select', { value: transportFilter, onChange: (e) => onTransportFilter(e.target.value), 'aria-label': t('按传输过滤') },
-        h('option', { value: 'all' }, t('全部传输')),
-        h('option', { value: 'http' }, 'HTTP'),
-        h('option', { value: 'stdio' }, 'stdio'),
-      ) : null,
-      showControls ? h('select', { value: statusFilter, onChange: (e) => onStatusFilter(e.target.value), 'aria-label': t('按状态过滤') },
-        h('option', { value: 'all' }, t('全部状态')),
-        workspace ? null : h('option', { value: 'connected' }, t('已连接')),
-        workspace ? null : h('option', { value: 'failed' }, t('失败')),
-        h('option', { value: 'disabled' }, t('已禁用')),
-      ) : null,
+      showControls ? h(Select, {
+        value: transportFilter,
+        'aria-label': t('按传输过滤'),
+        options: [
+          { value: 'all', label: t('全部传输') },
+          { value: 'http', label: 'HTTP' },
+          { value: 'stdio', label: 'stdio' },
+        ],
+        onChange: (e) => onTransportFilter(e.target.value),
+      }) : null,
+      showControls ? h(Select, {
+        value: statusFilter,
+        'aria-label': t('按状态过滤'),
+        options: [
+          { value: 'all', label: t('全部状态') },
+          ...(workspace ? [] : [
+            { value: 'connected', label: t('已连接') },
+            { value: 'failed', label: t('失败') },
+          ]),
+          { value: 'disabled', label: t('已禁用') },
+        ],
+        onChange: (e) => onStatusFilter(e.target.value),
+      }) : null,
       // 全局动作（「全部延迟」）放在过滤器行右侧：这一行原本只有两个 select、右边大片空白，
       // 而它**必须**在列表第一屏可见——曾经它在列表底栏（footer），服务器一多就滚出视野，
       // 用户原话是「我都没注意到，差点以为没有这个功能」。
@@ -4488,7 +5123,7 @@ const DeferChip = ({ on, overrides = 0, locked = null, interactive, onClick }) =
       ? t('当前整体方案为「全部常驻」（配置里写的），服务器级开关不生效')
       : null;
   const base = on
-    ? t('整台默认按需：模型经 tool_search 按需加载。点击把整台设为全量常驻。')
+    ? t('整台默认按需：模型通过工具搜索按需加载。点击把整台设为全量常驻。')
     : t('整台默认常驻：工具每轮都在上下文里。点击把整台切到按需加载。');
   const title = (lockTitle || base) + (overrides > 0 ? t('（另有 {count} 个工具在「工具」页单独设置，仍按那里生效）', { count: overrides }) : '');
   const icon = h(Icon, { d: ICONS.zap, size: 11 });
@@ -4587,7 +5222,7 @@ const deferSummaryText = (server) => {
     return (configured === 'deferred' ? t('整台设为延迟（尚无工具）') : t('整台设为全量（尚无工具）')) + extra;
   }
   return (server.deferEffective === 'deferred'
-    ? t('按需加载（{count} 个工具经 tool_search 搜索）', { count: total })
+    ? t('按需加载（{count} 个工具可通过工具搜索加载）', { count: total })
     : t('全量常驻（{count} 个工具每轮都在上下文里）', { count: total })) + extra;
 };
 
@@ -4775,8 +5410,8 @@ const ServerDetail = ({ server, tools, onToggle, onReconnect, onEdit, onRemove, 
         h('b', null, t('加载方式')), h('span', null, isHost ? t('宿主侧决定') : deferSummaryText(server)),
         server.reconnect || server.configValues?.reconnect ? h('b', null, t('自动重连')) : null,
         server.reconnect || server.configValues?.reconnect ? h('span', null, configSourceText(server, 'reconnect', server.reconnect?.enabled === false ? t('关闭') : t('{min}–{max} ms，最多 {attempts} 次', { min: server.reconnect?.initialDelayMs ?? 500, max: server.reconnect?.maxDelayMs ?? 30000, attempts: server.reconnect?.maxAttempts ?? 10 }))) : null,
-        headerKeys.length || server.configValues?.headers ? h('b', null, 'Headers') : null,
-        headerKeys.length ? h('div', { className: 'dsh-mcp-secret-list' }, headerKeys.map((k) => h(RevealRow, { key: k, field: 'headers', keyName: k, label: 'Header ' + k }))) : server.configValues?.headers ? h('span', null, configSourceText(server, 'headers', '')) : null,
+        headerKeys.length || server.configValues?.headers ? h('b', null, t('请求头')) : null,
+        headerKeys.length ? h('div', { className: 'dsh-mcp-secret-list' }, headerKeys.map((k) => h(RevealRow, { key: k, field: 'headers', keyName: k, label: t('请求头 {name}', { name: k }) }))) : server.configValues?.headers ? h('span', null, configSourceText(server, 'headers', '')) : null,
         envKeys.length || server.configValues?.env ? h('b', null, t('环境变量')) : null,
         envKeys.length ? h('div', { className: 'dsh-mcp-secret-list' }, envKeys.map((k) => h(RevealRow, { key: k, field: 'env', keyName: k, label: t('环境变量 {name}', { name: k }) }))) : server.configValues?.env ? h('span', null, configSourceText(server, 'env', '')) : null,
       ),
@@ -4888,10 +5523,19 @@ const AddEditModal = ({ open, onClose, onSubmit, busy, initial, onRevealValue, r
   const keptNotice = (field) => isKept(field) ? h('div', { className: 'dsh-mcp-d-note' }, t('此字段保留原值；取消保留后按下方新值替换')) : null;
   const preserveOrEdit = (field, content) => h(React.Fragment, null, preserveControl(field), isKept(field) ? keptNotice(field) : content);
   const booleanEditor = (field, value, setter, label) => initial?.configValues?.[field]?.kind === 'expression'
-    ? h('div', { className: 'dsh-mcp-field' }, h('label', null, label), h('select', { name: field, value: value === undefined ? '' : String(value), onChange: (event) => {
+    ? h('div', { className: 'dsh-mcp-field' }, h('label', null, label), h(Select, {
+      value: value === undefined ? '' : String(value),
+      'aria-label': label,
+      options: [
+        { value: '', label: t('请选择新的布尔值') },
+        { value: 'true', label: 'true' },
+        { value: 'false', label: 'false' },
+      ],
+      onChange: (event) => {
         if (!['true', 'false'].includes(event.target.value)) { setError(t('请选择新的布尔值')); return; }
         markDirty(field); setter(event.target.value === 'true');
-      } }, h('option', { value: '', disabled: true }, t('请选择新的布尔值')), h('option', { value: 'true' }, 'true'), h('option', { value: 'false' }, 'false')))
+      },
+    }))
     : h('label', { className: 'dsh-mcp-check' }, h('input', { name: field, type: 'checkbox', checked: value, onChange: changeChecked(field, setter) }), label);
   const applyPreset = (id) => {
     const preset = MCP_PRESETS.find((p) => p.id === id);
@@ -5056,10 +5700,16 @@ const AddEditModal = ({ open, onClose, onSubmit, busy, initial, onRevealValue, r
       h('h3', null, (editing ? t('编辑 MCP') : t('添加 MCP')) + (scope !== 'global' && scopeName ? t('（{name}）', { name: scopeName }) : '')),
       !editing ? h('div', { className: 'dsh-mcp-field' },
         h('label', null, t('从预设模板快速填充（可选，命令需本机 npx/uvx）')),
-        h('select', { value: '', onChange: (e) => applyPreset(e.target.value), 'aria-label': t('选择预设模板') },
-          h('option', { value: '' }, t('— 选择预设 —')),
-          MCP_PRESETS.map((p) => h('option', { key: p.id, value: p.id }, t(p.label))),
-        ),
+        h(Select, {
+          value: '',
+          'aria-label': t('选择预设模板'),
+          placeholder: t('— 选择预设 —'),
+          options: [
+            { value: '', label: t('— 选择预设 —') },
+            ...MCP_PRESETS.map((p) => ({ value: p.id, label: t(p.label) })),
+          ],
+          onChange: (e) => applyPreset(e.target.value),
+        }),
       ) : null,
       h('div', { className: 'dsh-mcp-field' },
         h('label', null, t('MCP 名称（唯一标识，不可改）')),
@@ -5092,7 +5742,7 @@ const AddEditModal = ({ open, onClose, onSubmit, busy, initial, onRevealValue, r
             h('div', { className: 'dsh-mcp-field' }, h('label', null, t('工作目录 cwd（可选）')), preserveControl('cwd'), keptNotice('cwd'), h('input', { name: 'cwd', disabled: isKept('cwd'), value: cwd, onChange: changeValue('cwd', setCwd), placeholder: 'C:\\path\\to\\workspace' })),
           ),
       h('div', { className: 'dsh-mcp-field' },
-        h('label', null, transport === 'http' ? t('Headers（可选）') : t('环境变量（可选，值写 !!js process.env.KEY 引用密钥）')),
+        h('label', null, transport === 'http' ? t('请求头（可选）') : t('环境变量（可选，值写 !!js process.env.KEY 引用密钥）')),
         preserveControl(transport === 'http' ? 'headers' : 'env'), keptNotice(transport === 'http' ? 'headers' : 'env'),
         isKept(transport === 'http' ? 'headers' : 'env') ? null : kvRows.map((row, i) => {
           const field = transport === 'http' ? 'headers' : 'env';
@@ -5252,7 +5902,7 @@ function classifyHubError(message) {
 // These are the exact tokens written to args, not translated descriptions.
 const itemPlaceholders = (item) => item.placeholders || [];
 
-const McpMarketView = ({ call, busy, setBusy, onInstalled, scope, scopeName, scopeOptions, onScope, knownNames }) => {
+const McpMarketView = ({ call, busy, setBusy, onInstalled, scope, scopeKey, scopeName, scopeOptions, onScope, knownNames }) => {
   const isWorkspace = scope !== 'global' && scope !== undefined;
   const loadGeneration = useRef(0);
   const [catalog, setCatalog] = useState([]);
@@ -5390,14 +6040,17 @@ const McpMarketView = ({ call, busy, setBusy, onInstalled, scope, scopeName, sco
   const installedCount = catalog.filter((item) => item.installed).length;
   const cardOf = (item) => {
     const http = item.transport === 'streamable-http';
+    const catVis = MARKET_CATEGORY_VISUALS[item.category] || { icon: 'box', tone: 'neutral' };
+    const iconName = item.installed ? 'check' : catVis.icon;
+    const iconTone = item.installed ? 'ok' : catVis.tone;
     // 与技能面的市场卡片同一个原语（.dsh-mcp-mcard）：
-    //   左边一个图标块 / 名字 + 来源 / 一句说明 / 标签 / 底栏（统计 + 动作）。
+    //   左边一个按类别着色的中性几何图标块（绝不伪造第三方品牌 logo）/ 名字 + 来源 / 一句说明 / 标签 / 底栏。
     return h('div', {
       key: item.id,
       className: 'dsh-mcp-mcard' + (item.installed ? ' installed' : ''),
     },
       h('div', { className: 'dsh-mcp-mcard-top' },
-        h('div', { className: 'dsh-mcp-mcard-icon' }, h(Icon, { d: ICONS[item.installed ? 'check' : 'box'], size: 16 })),
+        h('div', { className: 'dsh-mcp-mcard-icon tone-' + iconTone }, h(Icon, { d: ICONS[iconName], size: 16 })),
         h('div', { className: 'dsh-mcp-mcard-main' },
           h('div', { className: 'dsh-mcp-mcard-name' }, pickCatalogText(item, 'label')),
           h('div', { className: 'dsh-mcp-mcard-meta' },
@@ -5425,7 +6078,7 @@ const McpMarketView = ({ call, busy, setBusy, onInstalled, scope, scopeName, sco
         // 拿占位符当真实参数启动一定失败。这里如实标出来，别让用户以为装完就好了。
         needsArgs(item) ? h(Badge, { cls: 's-err' }, t('需填参数')) : null,
       ),
-      h('div', { className: 'dsh-mcp-mcard-access' }, pickCatalogText(item, 'access')),
+      h('div', { className: 'dsh-mcp-mcard-access', title: pickCatalogText(item, 'access') }, pickCatalogText(item, 'access')),
       needsArgs(item)
         ? h('div', { className: 'dsh-mcp-mcard-note' }, t('安装后需编辑，替换 {names}', { names: itemPlaceholders(item).join(t('、')) }))
         : null,
@@ -5492,15 +6145,14 @@ const McpMarketView = ({ call, busy, setBusy, onInstalled, scope, scopeName, sco
           // 「安装到」：市场模式下**唯一**的作用域入口（已安装模式用药丸，两者写同一份 state）。
           // 原型有这一项，第一版漏了——结果是「装到哪」只在脚注里用一行小字说，
           // 而用户真正需要的是在按「安装」之前能改它。
-          h('label', { className: 'dsh-mcp-market-scope' },
+          h('div', { className: 'dsh-mcp-market-scope' },
             h('span', null, t('安装到')),
-            h('select', {
-              value: scope,
+            h(Select, {
+              value: scopeKey ?? scope,
               'aria-label': t('安装到哪个作用域'),
+              options: scopeOptions.map((option) => ({ value: option.key, label: option.label, title: option.title })),
               onChange: (e) => onScope(e.target.value),
-            },
-              ...scopeOptions.map((option) => h('option', { key: option.key, value: option.key, title: option.title }, option.label)),
-            ),
+            }),
           ),
         ),
       ),
@@ -5513,12 +6165,17 @@ const McpMarketView = ({ call, busy, setBusy, onInstalled, scope, scopeName, sco
         : t('{total} 个服务 · 已配置 {installed} 个 · 装入{scope}', { total: catalog.length, installed: installedCount, scope: isWorkspace ? t('本项目 {name}', { name: scopeName }) : t('全局配置') })),
     ),
     h('div', { className: 'dsh-mcp-market-filters' },
-      h('label', null, t('排序'),
-        h('select', { value: sort, onChange: (e) => setSort(e.target.value), 'aria-label': t('排序方式') },
-          h('option', { value: 'default' }, t('默认')),
-          h('option', { value: 'installed' }, t('未配置优先')),
-          h('option', { value: 'name' }, t('名称')),
-        ),
+      h('div', { className: 'dsh-mcp-market-sort' }, t('排序'),
+        h(Select, {
+          value: sort,
+          'aria-label': t('排序方式'),
+          options: [
+            { value: 'default', label: t('默认') },
+            { value: 'installed', label: t('未配置优先') },
+            { value: 'name', label: t('名称') },
+          ],
+          onChange: (e) => setSort(e.target.value),
+        }),
       ),
       h('label', null,
         h('input', { type: 'checkbox', checked: onlyKeyless, onChange: (e) => setOnlyKeyless(e.target.checked) }),
@@ -5798,7 +6455,6 @@ const WorkspaceExportModal = ({ open, onClose, call, scope, scopeName }) => {  c
   );
 };
 
-
 // ── 工具加载页 ───────────────────────────────────────────────────────────
 //
 // 这一页只有一个问题：**每个工具下一轮要不要占上下文**。它由三层配置决定（见
@@ -5808,20 +6464,15 @@ const WorkspaceExportModal = ({ open, onClose, call, scope, scopeName }) => {  c
 //   ① 内置按用途分类（文件 / 命令与终端 / 网络 / …）排在最前：MCP 的整台默认在 MCP 页的
 //      芯片上管，来工具页通常是给内置工具做逐工具配置；
 //   ② 服务器组（MCP）排第二：组头**只读**显示「整台默认」，写入口在 MCP 页；行里处理逐工具例外；
-//   ③ 名单外的插件工具单列。宿主没有 provenance 接口，无法可靠区分新内置与第三方，不猜；
-//   ④ 受保护项（tool_search / run_code）：只读，不进可设置列表。
+//   ③ 本插件实际注册的工具单列“工具箱插件”；
+//   ④ 名单外的插件工具单列。宿主没有通用 provenance 接口，无法可靠区分新内置与第三方，不猜；
+//   ⑤ 受保护项（实际搜索入口 / run_code）：只读，不进可设置列表。
 //
 // 面板是**全局 + 项目**两种作用域：项目的覆盖写在 .dsh/mcp.json 的 toolLoading，
 // 与全局同形；行里的「跟随全局」在项目里表示删掉项目键，回落到全局。
 //
 // ⚠️ 表里存**中文原文**（= EN_DICT 的键），翻译发生在渲染点 t(field.label)：在这里写 t()
 // 会把语言冻在 bundle 加载那一刻（i18n 用例里那组真机缺陷就是它）。
-const HintMarker = ({ text }) => h('span', {
-  className: 'dsh-mcp-hint',
-  title: text,
-  'aria-label': text,
-  tabIndex: 0,
-}, h(Icon, { d: ICONS.info, size: 12 }));
 
 /**
  * 目录上限开关打开时的**建议起点**，不是默认值：默认完全不限制（服务端
@@ -5872,181 +6523,268 @@ const followSourceOf = (row, groupName, groups) => {
 // 两个写入口保持清晰：MCP 页芯片 → 整台默认（groups）；工具页每行 → 逐工具（tools）。
 
 /**
- * 已知**宿主内置工具**的中文短名。
+ * 已知宿主内置工具的唯一展示表：按用途排列，一项同时给出原名与中文短名。
  *
- * 名单只收能在宿主源码里找到定义的第一方工具（`deepseek-harness` 的 `packages` 下各 `tool-*` 包）：
- * 断言的依据是定义处，不是“看着像内置”。曾经这里混进过 chrome-devtools 的 MCP 工具名
- * （`navigate_page` / `take_screenshot` …）和宿主里不存在的 `task`、`schedule_update`，
- * 后果是名字相同的第三方工具会被贴上“内置”标签、分进内置分类——比不分类更糟。
+ * 名单只收有发行证据的第一方工具名（deepseek-harness 的发行标签 `docs/tool-catalog.md`、
+ * 其 Package Map 的发行别名，以及按包名定位的目录外注册点）。证据与生成快照见
+ * `test/fixtures/host-tool-names.json` 与 `test/builtin-tools-sync.test.mjs`；短名表只是
+ * 展示层，不参与工具身份、来源、权限或延迟策略判断——同名第三方工具仍可能落到这些标签上，
+ * 实际来源以当前部署为准。
  *
- * **覆盖范围是整个支持窗口，不是最新一代宿主**（`peerDependencies` 的 `>=0.2.2-rc.4 <0.4.0`）：
- * 同一个名字在不同代宿主上可能"有→没有→改叫别的"（例：`cordis_inspect_list` / `cordis_inspect_query`
- * 在 0.2.2 线上仍是两个工具，0.3 的宿主才并成一个 `cordis_inspect`），而本插件同时服务
- * `0.2.2-rc.4` / `0.2.2-rc.5` / `0.3.0-rc.1` 三条已验证腿。所以这里**只增不删**：老名字留着
- * （老宿主上仍是真工具），新名字加上，直到窗口下限抬过"该名字存在的最后一版"再删。反向做
- * （换名字）会让老宿主上的工具掉进「其他插件与未识别」。
+ * 覆盖范围是宿主安装准入范围（`peerDependencies` 的 `>=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.1`）：同一个名字在不同
+ * 代宿主上可能"有→没有→改叫别的"（例：`cordis_inspect_list` / `cordis_inspect_query` 在
+ * 0.2.2 与 0.3.0-rc.1 是两个工具，更晚的 0.3 才并成 `cordis_inspect`），而本插件同时服务
+ * 多代宿主。所以这里**只增不删**：老名字留着，新名字加上，直到窗口下限抬过它存在的最后一版。
  *
- * 证据来源是宿主仓库的 `docs/tool-catalog.md`——它由 `pnpm run gen-tool-catalog` 真启动每个
- * 工具包、读 `ctx.tools.schemas()` 生成，是本仓库能拿到的最接近"宿主到底注册了哪些名字"的东西
- * （插件运行时拿不到 provenance，见下）。核对方法：取该版本的 `### \`<name>\`` 标题集合，
- * 与本表的键做双向差集。
- *
- * 名单外的非 MCP 工具一律进「其他插件与未识别工具」：宿主没有 provenance 接口，
- * 猜错会改掉别人的工具身份，所以不猜。
+ * 人员只维护这一张表：`BUILTIN_LABELS`、`BUILTIN_CATEGORY`、分类标签与顺序都由它派生，
+ * 原始条目里的重复工具名/空短名会在加载期直接报错，避免静默落到「其他内置」。
  */
-const BUILTIN_LABELS = {
-  // 文件
-  working_directory: '切换工作目录',
-  read: '读取文件',
-  write: '写入文件',
-  edit: '编辑文件',
-  read_image: '查看图片',
-  apply_patch: '应用补丁',
-  str_replace_editor: '结构化编辑',
-  glob: '查找文件',
-  grep: '搜索文件内容',
-  // 文件：office kit（只在装了 dsh-tool-office 的部署里出现）
-  office_convert: '转换文档',
-  office_recalculate: '重算表格',
-  office_render: '渲染文档',
-  // 命令
-  bash: '运行命令',
-  pwsh: '运行命令',
-  terminal_open: '打开终端',
-  terminal_send: '向终端发送',
-  terminal_read: '读取终端',
-  terminal_signal: '发送终端信号',
-  terminal_close: '关闭终端',
-  terminal_list: '列出终端',
-  // 命令：终端面板（dsh-terminal-panel，另一组名字）
-  user_terminal_list: '列出用户终端',
-  user_terminal_read: '读取用户终端',
-  // 网络
-  web_search: '网页搜索',
-  web_fetch: '抓取网页',
-  // 网络：浏览器自动化（dsh-experimental-browser-use-stagehand-native）
-  stagehand_act: '浏览器操作',
-  stagehand_extract: '提取网页数据',
-  stagehand_navigate: '打开网页',
-  stagehand_observe: '观察页面',
-  stagehand_screenshot: '网页截图',
-  stagehand_tabs: '管理标签页',
-  // MCP 资源
-  list_mcp_resources: '列出 MCP 资源',
-  list_mcp_resource_templates: '列出资源模板',
-  read_mcp_resource: '读取 MCP 资源',
-  // 任务与后台
-  todo_write: '待办清单',
-  get_goal: '查看当前目标',
-  create_goal: '创建持续目标',
-  update_goal: '更新目标',
-  exit_plan_mode: '退出计划模式',
-  job_list: '列出后台任务',
-  job_output: '读取任务输出',
-  job_kill: '停止后台任务',
-  // 子代理与团队
-  subagent: '委派子任务',
-  subagent_fork: '带上下文委派',
-  list_subagent_models: '列出子代理模型',
-  send_message: '给子代理发消息',
-  list_agents: '列出子代理',
-  interrupt_agent: '中断子代理',
-  wait_agent: '等待子代理',
-  workflow: '编排多代理',
-  team_task_create: '创建团队任务',
-  team_task_get: '查看团队任务',
-  team_task_list: '列出团队任务',
-  team_task_update: '更新团队任务',
-  // 子代理：按别名委派（dsh-experimental-tool-subagent-oar）
-  subagent_oar: '按别名委派',
-  // 技能与交互
-  skill: '加载技能',
-  ask_user_question: '向用户提问',
-  present: '交付文件',
-  propose_action: '提议操作',
-  // 定时
-  schedule_create: '创建定时任务',
-  schedule_list: '列出定时任务',
-  schedule_view: '查看定时任务',
-  schedule_edit: '编辑定时任务',
-  // 代码与工作区
-  lsp: '代码导航',
-  create_worktree: '创建工作树',
-  enter_worktree: '进入工作树',
-  exit_worktree: '退出工作树',
-  load_workspace_dependencies: '加载工作区依赖',
-  list_workspace: '列出工作区',
-  // 宿主与插件
-  plugin_manager: '管理插件',
-  plugin_market: '插件市场',
-  cordis_inspect_list: '列出 Cordis 条目',
-  cordis_inspect_query: '查询 Cordis 条目',
-  cordis_inspect: '检查 Cordis 接口',
-  // 其他
-  run_code: '运行代码',
-  list_session: '列出会话',
-  session_search: '搜索会话',
-  session_trace: '追踪会话',
-  session_event_read: '读取会话事件',
-  session_event_search: '搜索会话事件',
-  session_event_trace: '追踪会话事件',
-  ralph: '循环任务',
-}
-
-const toolLabel = (row) => (row.kind === 'builtin' && Object.hasOwn(BUILTIN_LABELS, row.name))
-  ? t(BUILTIN_LABELS[row.name]) : row.name
-// Search both the active translation and the original alias; tool identifiers
-// and third-party descriptions are always searched without modification.
-const toolMatchesText = (row, needle) => !needle || [row.name, toolLabel(row),
-  row.kind === 'builtin' && Object.hasOwn(BUILTIN_LABELS, row.name) ? BUILTIN_LABELS[row.name] : '',
-  row.description || ''].join(' ').toLowerCase().includes(needle)
-
-/**
- * 已知宿主内置工具的用途分类。
- *
- * 分类按**工具做什么**，不按包名：文件读写归“文件”，终端与命令归“命令”，
- * 子代理/团队/消息归“子代理与团队”，插件与 Cordis 检查归“宿主与插件”。
- * 名单外的名字不进任何内置分类。
- */
-const BUILTIN_CATEGORY_GROUPS = [
-  { id: 'files', label: '文件', names: ['working_directory', 'read', 'write', 'edit', 'read_image', 'apply_patch', 'str_replace_editor', 'glob', 'grep', 'office_convert', 'office_recalculate', 'office_render'] },
-  { id: 'shell', label: '命令与终端', names: ['bash', 'pwsh', 'terminal_open', 'terminal_send', 'terminal_read', 'terminal_signal', 'terminal_close', 'terminal_list', 'user_terminal_list', 'user_terminal_read'] },
-  { id: 'web', label: '网络', names: ['web_search', 'web_fetch', 'stagehand_act', 'stagehand_extract', 'stagehand_navigate', 'stagehand_observe', 'stagehand_screenshot', 'stagehand_tabs'] },
-  { id: 'mcp-resources', label: 'MCP 资源', names: ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'] },
-  { id: 'tasks', label: '任务与后台', names: ['todo_write', 'get_goal', 'create_goal', 'update_goal', 'exit_plan_mode', 'job_list', 'job_output', 'job_kill'] },
+const BUILTIN_TOOL_GROUPS = [
+  {
+    id: 'files',
+    label: '文件',
+    tools: [
+      ['working_directory', '切换工作目录'],
+      ['read', '读取文件'],
+      ['write', '写入文件'],
+      ['edit', '编辑文件'],
+      ['read_image', '查看图片'],
+      ['apply_patch', '应用补丁'],
+      ['str_replace_editor', '结构化编辑'],
+      ['glob', '查找文件'],
+      ['grep', '搜索文件内容'],
+      // 文件：office kit（旧名 dsh-tool-office 与 0.3 的 document 工具并存于窗口内）
+      ['office_convert', '转换文档'],
+      ['office_recalculate', '重算表格'],
+      ['office_render', '渲染文档'],
+      ['document_render', '渲染文档'],
+      ['document_convert', '转换文档'],
+      ['document_recalculate', '重算表格'],
+    ],
+  },
+  {
+    id: 'shell',
+    label: '命令与终端',
+    tools: [
+      ['bash', '运行命令'],
+      ['pwsh', '运行命令'],
+      ['terminal_open', '打开终端'],
+      ['terminal_send', '向终端发送'],
+      ['terminal_read', '读取终端'],
+      ['terminal_signal', '发送终端信号'],
+      ['terminal_close', '关闭终端'],
+      ['terminal_list', '列出终端'],
+      ['user_terminal_list', '列出用户终端'],
+      ['user_terminal_read', '读取用户终端'],
+    ],
+  },
+  {
+    id: 'desktop',
+    label: '桌面操作',
+    tools: [
+      ['cua', '操作桌面'],
+      ['cua_run_code', '运行桌面脚本'],
+    ],
+  },
+  {
+    id: 'web',
+    label: '网络',
+    tools: [
+      ['web_search', '网页搜索'],
+      ['web_fetch', '抓取网页'],
+      ['stagehand_act', '浏览器操作'],
+      ['stagehand_extract', '提取网页数据'],
+      ['stagehand_navigate', '打开网页'],
+      ['stagehand_observe', '观察页面'],
+      ['stagehand_screenshot', '网页截图'],
+      ['stagehand_tabs', '管理标签页'],
+    ],
+  },
+  {
+    id: 'mcp-resources',
+    label: 'MCP 资源',
+    tools: [
+      ['list_mcp_resources', '列出 MCP 资源'],
+      ['list_mcp_resource_templates', '列出资源模板'],
+      ['read_mcp_resource', '读取 MCP 资源'],
+    ],
+  },
+  {
+    id: 'tasks',
+    label: '任务与后台',
+    tools: [
+      ['todo_write', '待办清单'],
+      ['get_goal', '查看当前目标'],
+      ['create_goal', '创建持续目标'],
+      ['update_goal', '更新目标'],
+      ['exit_plan_mode', '退出计划模式'],
+      ['job_list', '列出后台任务'],
+      ['job_output', '读取任务输出'],
+      ['job_kill', '停止后台任务'],
+      ['timeline_tree', '创建或选择任务树'],
+      ['timeline_tasks', '更新任务'],
+      ['timeline_pull', '查看待处理任务'],
+      ['timeline_read', '读取计划与报告'],
+      ['timeline_reply', '回复任务讨论'],
+    ],
+  },
   {
     id: 'agents',
     label: '子代理与团队',
-    names: ['subagent', 'subagent_fork', 'list_subagent_models', 'send_message', 'list_agents', 'interrupt_agent',
-      'wait_agent', 'workflow', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update', 'subagent_oar'],
+    tools: [
+      ['subagent', '委派子任务'],
+      ['subagent_fork', '带上下文委派'],
+      ['list_subagent_models', '列出子代理模型'],
+      ['send_message', '给子代理发消息'],
+      ['list_agents', '列出子代理'],
+      ['interrupt_agent', '中断子代理'],
+      ['wait_agent', '等待子代理'],
+      ['workflow', '编排多代理'],
+      ['team_task_create', '创建团队任务'],
+      ['team_task_get', '查看团队任务'],
+      ['team_task_list', '列出团队任务'],
+      ['team_task_update', '更新团队任务'],
+      ['subagent_oar', '按别名委派'],
+    ],
   },
-  { id: 'interaction', label: '技能与交互', names: ['skill', 'ask_user_question', 'present', 'propose_action'] },
-  { id: 'schedule', label: '定时', names: ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit'] },
-  { id: 'code', label: '代码与工作区', names: ['lsp', 'create_worktree', 'enter_worktree', 'exit_worktree', 'load_workspace_dependencies', 'list_workspace'] },
-  { id: 'host', label: '宿主与插件', names: ['plugin_manager', 'plugin_market', 'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect'] },
-  { id: 'misc', label: '其他内置', names: ['run_code', 'list_session', 'session_search', 'session_trace', 'session_event_read', 'session_event_search', 'session_event_trace', 'ralph'] },
+  {
+    id: 'messages',
+    label: '消息',
+    tools: [
+      ['session_send_message', '发送会话消息'],
+      ['im_history', '查看聊天记录'],
+      ['im_members', '查看成员'],
+      ['im_read', '读取消息'],
+      ['im_read_file', '读取消息文件'],
+      ['im_read_image', '查看消息图片'],
+      ['im_reply', '回复消息'],
+      ['im_send', '发送消息'],
+      ['im_send_file', '发送文件'],
+    ],
+  },
+  {
+    id: 'interaction',
+    label: '技能与交互',
+    tools: [
+      ['skill', '加载技能'],
+      ['ask_user_question', '向用户提问'],
+      ['present', '交付文件'],
+      ['propose_action', '提议操作'],
+    ],
+  },
+  {
+    id: 'schedule',
+    label: '定时',
+    tools: [
+      ['schedule_create', '创建定时任务'],
+      ['schedule_list', '列出定时任务'],
+      ['schedule_view', '查看定时任务'],
+      ['schedule_edit', '编辑定时任务'],
+    ],
+  },
+  {
+    id: 'code',
+    label: '代码与工作区',
+    tools: [
+      ['lsp', '代码导航'],
+      ['create_worktree', '创建工作树'],
+      ['enter_worktree', '进入工作树'],
+      ['exit_worktree', '退出工作树'],
+      ['load_workspace_dependencies', '加载工作区依赖'],
+      ['list_workspace', '列出工作区'],
+    ],
+  },
+  {
+    id: 'host',
+    label: '宿主与插件',
+    tools: [
+      ['plugin_manager', '管理插件'],
+      ['plugin_market', '插件市场'],
+      ['cordis_inspect_list', '列出 Cordis 条目'],
+      ['cordis_inspect_query', '查询 Cordis 条目'],
+      ['cordis_inspect', '检查 Cordis 接口'],
+      ['change_host', '切换执行主机'],
+      ['list_host', '列出执行主机'],
+    ],
+  },
+  {
+    id: 'misc',
+    label: '其他内置',
+    tools: [
+      ['run_code', '运行代码'],
+      ['list_session', '列出会话'],
+      ['session_search', '搜索会话'],
+      ['session_trace', '追踪会话'],
+      ['session_event_read', '读取会话事件'],
+      ['session_event_search', '搜索会话事件'],
+      ['session_event_trace', '追踪会话事件'],
+      ['ralph', '循环任务'],
+    ],
+  },
 ]
-const BUILTIN_CATEGORY = Object.fromEntries(
-  BUILTIN_CATEGORY_GROUPS.flatMap((group) => group.names.map((name) => [name, group.id])),
-)
-const BUILTIN_CATEGORY_LABELS = Object.fromEntries(BUILTIN_CATEGORY_GROUPS.map((group) => [group.id, group.label]))
-const BUILTIN_CATEGORY_ORDER = BUILTIN_CATEGORY_GROUPS.map((group) => group.id)
 
-/** 顶层分区：内置 / MCP / 其他。类型筛选就是按它过滤。
+const buildBuiltinToolTables = (groups) => {
+  const labels = {}
+  const category = {}
+  const seenGroups = new Set()
+  for (const group of groups) {
+    if (!group || typeof group.id !== 'string' || group.id === '' || seenGroups.has(group.id)) {
+      throw new Error(`重复或无效的内置工具分类 id：${String(group?.id)}`)
+    }
+    if (typeof group.label !== 'string' || group.label === '') throw new Error(`内置工具分类 ${group.id} 缺少标签`)
+    seenGroups.add(group.id)
+    if (!Array.isArray(group.tools)) throw new Error(`内置工具分类 ${group.id} 缺少工具列表`)
+    for (const entry of group.tools) {
+      const [name, label] = Array.isArray(entry) ? entry : []
+      if (typeof name !== 'string' || name === '') throw new Error(`内置工具分类 ${group.id} 存在空工具名`)
+      if (typeof label !== 'string' || label === '') throw new Error(`内置工具 ${name} 缺少中文短名`)
+      if (Object.hasOwn(labels, name)) throw new Error(`内置工具名重复：${name}`)
+      labels[name] = label
+      category[name] = group.id
+    }
+  }
+  return {
+    labels,
+    category,
+    categoryLabels: Object.fromEntries(groups.map((group) => [group.id, group.label])),
+    categoryOrder: groups.map((group) => group.id),
+  }
+}
+
+const {
+  labels: BUILTIN_LABELS,
+  category: BUILTIN_CATEGORY,
+  categoryLabels: BUILTIN_CATEGORY_LABELS,
+  categoryOrder: BUILTIN_CATEGORY_ORDER,
+} = buildBuiltinToolTables(BUILTIN_TOOL_GROUPS)
+
+const builtinLabel = (row) => (row.kind === 'builtin' && Object.hasOwn(BUILTIN_LABELS, row.name))
+  ? BUILTIN_LABELS[row.name] : ''
+const originalToolLabel = (row) => (row.source === 'toolbox' && typeof row.displayName === 'string' && row.displayName !== '')
+  ? row.displayName : builtinLabel(row)
+const toolLabel = (row) => originalToolLabel(row) === '' ? row.name : t(originalToolLabel(row))
+// Search both the active translation and the original alias; tool identifiers
+// and third-party descriptions are always searched without modification.
+const toolMatchesText = (row, needle) => !needle || [row.name, toolLabel(row),
+  originalToolLabel(row),
+  row.description || ''].join(' ').toLowerCase().includes(needle)
+
+/** 顶层分区：内置 / 工具箱 / MCP / 其他。类型筛选就是按它过滤。
  *
  * 顺序是**使用路径**，不是数据量：MCP 的整台默认在 MCP 页的芯片上管，来工具页主要是给内置工具
  * 做逐工具配置；MCP 服务器组留在后面（只用来处理某台服务器的逐工具例外）。
  */
-const TOOL_SECTION_ORDER = ['builtin', 'mcp', 'other']
+const TOOL_SECTION_ORDER = ['builtin', 'toolbox', 'mcp', 'other']
 const sectionLabel = (section) => (section === 'mcp'
   ? t('MCP 服务器')
-  : section === 'builtin' ? t('内置工具（按用途）') : t('其他插件与未识别'))
+  : section === 'builtin' ? t('内置工具（按用途）')
+    : section === 'toolbox' ? t('工具箱插件') : t('其他插件与未识别'))
 
 /**
  * 按“用户会去哪儿找”分组：MCP 按服务器、其余合成一组、归属有歧义的 MCP 单列。
  *
- * 不按 kind 只分两类：`kind` 只有 mcp/builtin 两值，而 builtin 里混着宿主内置与其他插件的
- * 工具（宿主没有 provenance 接口，分不出来）。把它们分开显示就是编一个我们没有的信息。
+ * 不按 kind 只分两类：`kind` 只有 mcp/builtin 两值，而 builtin 里还可能混着宿主内置与第三方
+ * 工具。本插件实际拥有的工具由宿主按注册身份显式标记；其余没有通用 provenance 证据，仍不猜。
  *
  * 排序用 **code-unit** 而不是 localeCompare：排序结果必须与面板外的日志/配置对得上，
  * 而 localeCompare 依赖 ICU 与区域，同一份数据在不同机器上会给出不同顺序。
@@ -6063,8 +6801,13 @@ const toolGroups = (rows) => {
       key = row.owner ? 'mcp:' + row.owner : 'mcp:'
       section = 'mcp'
       owner = row.owner || null
+    } else if (row.source === 'toolbox' && row.displayName) {
+      key = 'toolbox'
+      section = 'toolbox'
+      label = '本插件'
     } else if (Object.hasOwn(BUILTIN_LABELS, row.name)) {
-      category = BUILTIN_CATEGORY[row.name] || 'misc'
+      category = BUILTIN_CATEGORY[row.name]
+      if (category === undefined) throw new Error('已知内置工具缺少分类：' + row.name)
       key = 'builtin:' + category
       section = 'builtin'
       label = BUILTIN_CATEGORY_LABELS[category]
@@ -6121,7 +6864,7 @@ const groupInherited = (loaded, owner) => {
  * 选它会发生什么。服务器行写「跟随服务器」，内置工具写「宿主默认」，项目里的覆盖写「跟随全局」。
  */
 const toolLoadingRow = (row, draft, saved, onChange, { saving, inherited, followLabel, checked = false, onToggle = null }) => {
-  const alias = row.kind === 'builtin' && Object.hasOwn(BUILTIN_LABELS, row.name) ? toolLabel(row) : ''
+  const alias = originalToolLabel(row) === '' ? '' : toolLabel(row)
   const explicit = Object.hasOwn(draft, row.name)
   const policy = explicit ? draft[row.name] : (row.policy || 'resident')
   const savedExplicit = Object.hasOwn(saved || {}, row.name)
@@ -6167,10 +6910,59 @@ const toolLoadingRow = (row, draft, saved, onChange, { saving, inherited, follow
   )
 }
 
-/** 搜索参数三项：与原来的「延迟参数」同一套字段与校验，只是收进了可折叠的「搜索设置」。 */
+/** 搜索参数：与原来的「延迟参数」同一套字段与校验，只是收进了顶部的「搜索设置」。 */
+const searchFieldBounds = (field, limits) => {
+  const declared = limits?.[field.key] || {}
+  return {
+    min: declared.min ?? 1,
+    ...(declared.max === undefined ? {} : { max: declared.max }),
+  }
+}
+const parseSearchField = (field, rawValue, defaults, limits) => {
+  const raw = String(rawValue ?? '').trim()
+  if (raw === '') return { omitted: true, value: defaults?.[field.key] }
+  const value = Number(raw)
+  const bounds = searchFieldBounds(field, limits)
+  if (!Number.isSafeInteger(value) || value < bounds.min || (bounds.max !== undefined && value > bounds.max)) {
+    return { omitted: false, error: field.error || '搜索参数需要正整数' }
+  }
+  return { omitted: false, value }
+}
+const retentionHint = (params, options = {}) => {
+  const defaults = options.defaults || {}
+  const limits = options.limits || {}
+  const extra = parseSearchField(
+    SEARCH_PARAM_FIELDS.find((field) => field.key === 'extraProtection'),
+    params.extraProtection,
+    defaults,
+    limits,
+  )
+  if (extra.error) return { text: extra.error }
+  if (extra.value === 0) return { text: '额外保护已关闭。' }
+  const maxResults = parseSearchField(
+    SEARCH_PARAM_FIELDS.find((field) => field.key === 'maxResults'),
+    params.maxResults,
+    defaults,
+    limits,
+  )
+  const maxDiscovered = parseSearchField(
+    SEARCH_PARAM_FIELDS.find((field) => field.key === 'maxDiscovered'),
+    params.maxDiscovered,
+    defaults,
+    limits,
+  )
+  if (maxResults.error || maxDiscovered.error || !Number.isSafeInteger(extra.value)) {
+    return { text: '设为 0 可关闭额外保护。' }
+  }
+  return {
+    text: '需要时最多保留 {total} 个工具，会多占上下文。设为 0 可关闭额外保护。',
+    vars: { total: Math.max(maxResults.value, maxDiscovered.value) + extra.value },
+  }
+}
 const SEARCH_PARAM_FIELDS = [
-  { key: 'maxResults', label: '一次搜回几个', about: '模型搜一次最多拿回几个工具。调小可能漏掉要用的那个，调大每次多占一点上下文。默认 10。' },
-  { key: 'maxDiscovered', label: '同时记住几个搜到的工具', about: '搜到过的工具会留在手边直接用。超了就先淘汰最久没用的。默认 20。' },
+  { key: 'maxResults', label: '单次返回数', about: '模型搜一次最多拿回几个工具。调小可能漏掉要用的那个，调大每次多占一点上下文。默认 10。' },
+  { key: 'maxDiscovered', label: '基础保留', about: '平时保留的已发现工具数量。' },
+  { key: 'extraProtection', label: '额外保护', about: retentionHint, error: '额外保护需要 0 到 4 的整数' },
 ]
 
 const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes = null, scope = 'global', onScope = null, focus = null, onFocusConsumed = null }) => {
@@ -6183,6 +6975,8 @@ const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes
   const [searchError, setSearchError] = useState('')
   const [searchLoaded, setSearchLoaded] = useState(false)
   const [searchSaved, setSearchSaved] = useState(false)
+  const [searchDefaults, setSearchDefaults] = useState({})
+  const [searchLimits, setSearchLimits] = useState({})
   // 保存后显示**宿主原话**（`note`）：它区分"已写入并立即生效"与"已写入，重启后生效"。
   const [savedNotice, setSavedNotice] = useState('')
   const [saving, setSaving] = useState(false)
@@ -6223,6 +7017,8 @@ const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes
     setSearchError('')
     setSearchLoaded(false)
     setSearchSaved(false)
+    setSearchDefaults({})
+    setSearchLimits({})
     setParams({})
     setLimitOn(false)
     setSavedParams({})
@@ -6246,6 +7042,8 @@ const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes
           setSearchLoaded(true)
           setParams({ ...search.settings })
           setSavedParams({ ...search.settings })
+          setSearchDefaults({ ...(search.defaults || {}) })
+          setSearchLimits({ ...(search.limits || {}) })
           setLimitOn(search.settings.maxCatalogChars !== undefined)
         } else if (!inWorkspace) {
           setSearchError(search?.error || t('读取失败'))
@@ -6307,11 +7105,13 @@ const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes
       const settings = {}
       if (paramsChanged) {
         for (const field of SEARCH_PARAM_FIELDS) {
-          const raw = String(params[field.key] ?? '').trim()
-          if (raw === '') continue
-          const value = Number(raw)
-          if (!Number.isSafeInteger(value) || value < 1) throw new Error(t('搜索参数需要正整数'))
-          settings[field.key] = value
+          const parsed = parseSearchField(field, params[field.key], searchDefaults, searchLimits)
+          if (parsed.omitted) continue
+          if (parsed.error) {
+            if (field.error) throw new Error(t(field.error))
+            throw new Error(t('搜索参数需要正整数'))
+          }
+          settings[field.key] = parsed.value
         }
         if (limitOn) {
           const value = Number(String(params.maxCatalogChars ?? '').trim())
@@ -6336,6 +7136,8 @@ const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes
         const saved = { ...(res.settings || settings) }
         setParams(saved)
         setSavedParams(saved)
+        if (res.defaults) setSearchDefaults({ ...res.defaults })
+        if (res.limits) setSearchLimits({ ...res.limits })
         setLimitOn(saved.maxCatalogChars !== undefined)
         setSearchSaved(true)
         if (res.note) { notice = res.note; setSavedNotice(res.note) }
@@ -6582,7 +7384,7 @@ const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes
       // 一个服务器名过滤成空列表。
       h('span', { className: 'dsh-mcp-tool-filter-label' }, t('类型')),
       h('div', { className: 'dsh-mcp-tool-filter', role: 'group', 'aria-label': t('按类型筛选') },
-        ...[['all', t('全部')], ['custom', t('我的分组')], ['builtin', t('内置')], ['mcp', t('MCP')], ['other', t('其他')]].map(([id, label]) => h('button', {
+        ...[['all', t('全部')], ['custom', t('我的分组')], ['builtin', t('内置')], ['toolbox', t('工具箱')], ['mcp', t('MCP')], ['other', t('其他')]].map(([id, label]) => h('button', {
           key: id, type: 'button', 'aria-pressed': toolType === id, onClick: () => { setToolType(id); if (id !== 'all') setFocusOwner(null) },
         }, label)),
       ),
@@ -6610,21 +7412,39 @@ const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes
   const parameters = h('section', { className: 'dsh-mcp-tool-params' },
     h('h4', { className: 'dsh-mcp-tool-params-title' }, t('搜索设置')),
     h('div', { className: 'dsh-mcp-tool-params-grid' },
-      ...SEARCH_PARAM_FIELDS.map((field) => h('label', { className: 'dsh-mcp-tool-param', key: field.key },
-        h('span', { className: 'dsh-mcp-tool-param-label' }, t(field.label), h(HintMarker, { text: t(field.about) })),
-        h('input', { type: 'number', min: 1, step: 1, disabled: !searchLoaded || saving,
-          value: params[field.key] ?? '', onChange: (e) => setParam(field.key, e.target.value) }),
-      )),
+      ...SEARCH_PARAM_FIELDS.map((field) => {
+        const inputId = 'dsh-tool-search-' + field.key
+        return h('div', { className: 'dsh-mcp-tool-param', key: field.key },
+          h('div', { className: 'dsh-mcp-tool-param-label' },
+            h('label', { htmlFor: inputId }, t(field.label)),
+            h(HintMarker, {
+              text: (() => {
+                const about = typeof field.about === 'function'
+                  ? field.about(params, { defaults: searchDefaults, limits: searchLimits })
+                  : { text: field.about }
+                return t(about.text, about.vars)
+              })(),
+            })),
+          h('input', {
+            id: inputId,
+            type: 'number',
+            ...searchFieldBounds(field, searchLimits),
+            step: 1, disabled: !searchLoaded || saving,
+            value: params[field.key] ?? '', onChange: (e) => setParam(field.key, e.target.value) }),
+        )
+      }),
       h('div', { className: 'dsh-mcp-tool-param' },
-        h('span', { className: 'dsh-mcp-tool-param-label' }, t('限制目录大小'), h(HintMarker, { text: t('目录默认全部列出，只有工具特别多时才需要设上限。') })),
+        h('div', { className: 'dsh-mcp-tool-param-label' },
+          h('label', { htmlFor: 'dsh-tool-search-maxCatalogChars' }, t('目录上限')),
+          h(HintMarker, { text: t('目录默认全部列出，只有工具特别多时才需要设上限。') })),
         h('div', { className: 'dsh-mcp-tool-param-inline' },
-          h(Toggle, { on: limitOn, disabled: !searchLoaded || saving, label: t('限制目录大小'), onChange: (next) => {
+          h(Toggle, { on: limitOn, disabled: !searchLoaded || saving, label: t('目录上限'), onChange: (next) => {
             if (!searchLoaded) return
             setLimitOn(next)
             if (next && String(params.maxCatalogChars ?? '').trim() === '') setParam('maxCatalogChars', String(CATALOG_CHARS_SUGGESTION))
             setSearchSaved(false)
           } }),
-          h('input', { type: 'number', min: 1, step: 1, disabled: !limitOn || !searchLoaded || saving,
+          h('input', { id: 'dsh-tool-search-maxCatalogChars', type: 'number', min: searchFieldBounds({ key: 'maxCatalogChars' }, searchLimits).min, step: 1, disabled: !limitOn || !searchLoaded || saving,
             value: params.maxCatalogChars ?? '', placeholder: String(CATALOG_CHARS_SUGGESTION),
             'aria-label': t('最多字符数'), onChange: (e) => setParam('maxCatalogChars', e.target.value) }),
         ),
@@ -6759,7 +7579,10 @@ const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes
     for (const group of visibleGroups) {
       if (group.section !== lastSection) {
         lastSection = group.section
-        nodes.push(sectionHead(group.section, sectionLabel(group.section)))
+        nodes.push(sectionHead(group.section, sectionLabel(group.section),
+          group.section === 'builtin'
+            ? h(HintMarker, { text: t('按宿主已知工具名归类，实际来源以当前部署为准。') })
+            : null))
       }
       if (sectionOpen(group.section)) nodes.push(groupNode(group))
     }
@@ -6789,20 +7612,22 @@ const ToolLoadingModal = ({ open, onClose, call, onSaved, inline = false, scopes
       h(Btn, { cls: 'sm', disabled: saving || !batchRows.length, onClick: () => setMany('resident'), children: t('设为常驻') }),
       h(Btn, { cls: 'sm', disabled: saving || !batchRows.length, onClick: () => setMany('deferred'), children: t('设为按需') }),
       h(Btn, { cls: 'sm ghost', disabled: saving || !batchRows.length, onClick: () => setMany('inherit'), children: t('跟随') }),
-      h('select', {
+      h(Select, {
         className: 'dsh-mcp-tool-join',
         value: '',
         disabled: saving || !batchRows.length,
         'aria-label': t('加入分组'),
+        options: [
+          { value: '', label: t('加入分组…') },
+          ...Object.keys(groupDraft).map((name) => ({ value: name, label: name })),
+          { value: '__new__', label: t('新建分组…') },
+        ],
         onChange: (e) => {
           const value = e.target.value
           if (value === '__new__') openSaveAs()
           else if (value !== '') joinGroup(value)
         },
-      },
-      h('option', { value: '' }, t('加入分组…')),
-      ...Object.keys(groupDraft).map((name) => h('option', { key: name, value: name }, name)),
-      h('option', { value: '__new__' }, t('新建分组…'))),
+      }),
       h(Btn, { cls: 'sm', disabled: saving || !batchRows.length, onClick: openSaveAs, children: t('存为分组') }),
       lastBulk ? h(Btn, { cls: 'sm ghost', onClick: undoBulk, children: t('撤销这一步') }) : null,
       selectedRows.length ? h(Btn, { cls: 'sm ghost', onClick: () => setSelected({}), children: t('清空选择') }) : null,
@@ -7673,8 +8498,8 @@ const ContextFace = ({ call, connectionGeneration = NO_CONTEXT_GENERATION }) => 
     h('span', { className: 'dsh-mcp-ctx-catalog-text' }, catalogParts.join(' · ')),
     assembly && assembly.truncated > 0
       // 给**下一步**，不解释机制：去哪里、改哪个名字，都用「工具」页上那个设置的原名
-      // （那里叫「限制目录大小」，这里叫「目录上限」的话就是同一个东西的两个名字）。
-      ? h('span', { className: 'dsh-mcp-ctx-catalog-hint' }, t('截掉的只能靠关键词碰运气；到「工具」页把「限制目录大小」调大就能全部列出。'))
+      // （那里叫「目录上限」，同一个设置只保留一个名字）。
+      ? h('span', { className: 'dsh-mcp-ctx-catalog-hint' }, t('截掉的只能靠关键词碰运气；到「工具」页把「目录上限」调大就能全部列出。'))
       : null,
   )
   const toolsSection = h('section', { className: 'dsh-mcp-ctx-section' },
@@ -7953,10 +8778,20 @@ const WorkspaceCopyModal = ({ open, onClose, call, busy, setBusy, onCopied, from
       h('div', { className: 'dsh-mcp-field' },
         h('label', null, t('目标工作区')),
         targets.length
-          ? h('select', { className: 'dsh-mcp-copy-target', value: to, onChange: (e) => setTo(e.target.value) },
-            h('option', { value: '' }, t('选择目标工作区…')),
-            targets.map((ws) => h('option', { key: ws.path, value: ws.path }, t('{name}（{count} 个 MCP）{suffix}', { name: ws.name, count: ws.serverCount, suffix: ws.error ? t(' · 配置无效') : '' }))),
-          )
+          ? h(Select, {
+            className: 'dsh-mcp-copy-target',
+            value: to,
+            'aria-label': t('目标工作区'),
+            placeholder: t('选择目标工作区…'),
+            options: [
+              { value: '', label: t('选择目标工作区…') },
+              ...targets.map((ws) => ({
+                value: ws.path,
+                label: t('{name}（{count} 个 MCP）{suffix}', { name: ws.name, count: ws.serverCount, suffix: ws.error ? t(' · 配置无效') : '' }),
+              })),
+            ],
+            onChange: (e) => setTo(e.target.value),
+          })
           : h('div', { className: 'dsh-mcp-source-detail' }, t('没有其他已注册的工作区：先在 DSH 里打开另一个项目，它会出现在顶部标签页里。')),
       ),
       targets.length ? h('div', { className: 'dsh-mcp-field' },
@@ -8004,7 +8839,14 @@ const POLL_INTERVAL_MS = 5000;
  *   · 更新提示在 done 阶段**不得**再读 updateHint（那时宿主已把它刷成"已是最新"）。
  * 这些规则现在是函数的输入输出，能直接被用例钉住（见 test/panel-chrome.test.mjs 的新用例）。
  */
-function buildNotices({ skillsService, flash, error, mountErrors, scopeErrors, restrictError, scope, updateHint, upgradeState, runUpgrade, dismissUpdateHint, liveAgents, refreshing, load }) {
+function buildNotices({ skillsService, flash, error, mountErrors, scopeErrors, restrictError, scope, ability, workspaceStatus, workspacePaths, selectedWorkspaceInvalid: explicitSelectedWorkspaceInvalid, sharedConfig, updateHint, upgradeState, runUpgrade, dismissUpdateHint, liveAgents, refreshing, load }) {
+  const workspacePage = ability === 'mcp' || ability === 'skills';
+  const workspaceFailureDetail = workspaceStatus?.error?.detail || workspaceStatus?.error?.message || '';
+  const selectedWorkspaceInvalid = typeof explicitSelectedWorkspaceInvalid === 'boolean'
+    ? explicitSelectedWorkspaceInvalid
+    : scope !== 'global'
+      && workspaceStatus?.ready
+      && !(workspacePaths || []).includes(scope);
   return [
     // 技能服务缺失：**在 MCP 面也要说**。MCP 面照常可用，但用户切到技能面时不能
     // 只看到一个空列表——他需要知道是宿主没挂 dsh-skill，而不是自己没有技能。
@@ -8014,6 +8856,37 @@ function buildNotices({ skillsService, flash, error, mountErrors, scopeErrors, r
         title: t('宿主 skills 服务未就绪，技能面已降级'),
         children: t('未取到 remote.skillsManager（{reason}）。技能面不可用，MCP 面不受影响。', { reason: skillsService.error || t('原因未知') }),
         actions: [h(Btn, { key: 'how', cls: 'sm', onClick: () => flash(t('检查宿主是否挂载并启用了 @deepseek-ai/dsh-skill')), children: t('排查') })],
+      })
+      : null,
+    workspacePage && workspaceStatus?.error
+      ? h(Notice, {
+        key: 'workspace-registry-failed', tone: 'err', icon: 'warn',
+        title: t('项目列表读取失败'),
+        children: t('无法读取宿主工作区列表，项目级 MCP 和技能暂时不可用；全局配置仍可使用。请重试。')
+          + (workspaceFailureDetail ? ' ' + workspaceFailureDetail : ''),
+        actions: [h(Btn, { key: 'retry', cls: 'sm', onClick: () => load(true), disabled: refreshing, children: t('重试') })],
+      })
+      : workspacePage && workspaceStatus?.empty
+        ? h(Notice, {
+          key: 'workspace-empty', tone: 'info', icon: 'info',
+          title: t('尚未登记项目'),
+          children: t('先在 DSH 中打开项目，再点刷新；已登记项目会显示在这里。'),
+          actions: [h(Btn, { key: 'refresh', cls: 'sm', onClick: () => load(true), disabled: refreshing, children: t('刷新') })],
+        })
+        : null,
+    selectedWorkspaceInvalid && !workspaceStatus?.error
+      ? h(Notice, {
+        key: 'workspace-selection-invalid', tone: 'warn', icon: 'warn',
+        title: t('所选项目已不可用'),
+        children: t('所选项目不在当前已登记列表中。操作仍锁定在该项目，不会改投全局；请刷新或切回全局。'),
+        actions: [h(Btn, { key: 'retry', cls: 'sm', onClick: () => load(true), disabled: refreshing, children: t('重试') })],
+      })
+      : null,
+    sharedConfig && !workspaceStatus?.error && !selectedWorkspaceInvalid && workspacePage
+      ? h(Notice, {
+        key: 'workspace-shared-config', tone: 'info', icon: 'info',
+        title: t('多个项目标题共享同一配置目录'),
+        children: t('切换这些标题会读写同一份项目 MCP 和技能配置；复制目标已排除共享根。'),
       })
       : null,
     error
@@ -8082,6 +8955,58 @@ function buildNotices({ skillsService, flash, error, mountErrors, scopeErrors, r
   ].filter(Boolean);
 }
 
+function workspaceRegistryError(value) {
+  const error = value?.error;
+  const detail = typeof error === 'string'
+    ? error
+    : String(error?.detail ?? error?.message ?? error?.code ?? '');
+  return {
+    code: String(error?.code || 'WORKSPACE_LIST_FAILED'),
+    detail,
+    retryable: true,
+  };
+}
+
+/**
+ * 工作区列表有两种非正常界面状态：真实空列表与可重试的读取失败。
+ * 两者都带 revision，让“失败空列表 → 恢复成空列表”也能触发技能重取。
+ */
+function normalizeWorkspaceList(response) {
+  if (response?.ok === true) {
+    const records = Array.isArray(response.workspaces) ? response.workspaces : [];
+    return {
+      ok: true,
+      records,
+      paths: [...new Set(records.map((record) => record?.path).filter((path) => typeof path === 'string' && path !== ''))],
+      revision: response.revision ?? `workspace:ok:${JSON.stringify(records)}`,
+      error: null,
+    };
+  }
+  const error = workspaceRegistryError(response);
+  return {
+    ok: false,
+    records: [],
+    paths: [],
+    revision: response?.revision ?? `workspace:error:${error.code}:${error.detail}`,
+    error,
+  };
+}
+
+function rejectedWorkspaceList(error) {
+  return normalizeWorkspaceList({
+    ok: false,
+    workspaces: [],
+    error: {
+      code: error?.code || 'WORKSPACE_LIST_RPC_FAILED',
+      detail: String(error?.message || error),
+    },
+  });
+}
+
+const EMPTY_WORKSPACE_VIEW = {
+  records: [], paths: [], revision: null, error: null, ready: false,
+};
+
 
 
 /**
@@ -8148,7 +9073,7 @@ function useMcpServers({ call, scope, enabled, timer, flash, revealRevisionRef, 
   // 列表上方显示诊断条。缺席（旧宿主/精简组合）是正常态，不显示任何东西。
   const [host, setHost] = useState(null);
   const [refreshingSource, setRefreshingSource] = useState(null);
-  const [workspaceView, setWorkspaceView] = useState(() => ({ records: [], paths: [], revision: null }));
+  const [workspaceView, setWorkspaceView] = useState(() => EMPTY_WORKSPACE_VIEW);
   const source = useMemo(() => ({ call, scope, enabled }), [call, scope, enabled]);
   const activeSource = useRef(null);
   // Note: 延时回调也归发起时的视图 —— .agents/notes/implemented/2026-11-23-toolbox-async-view-ownership.md
@@ -8179,60 +9104,88 @@ function useMcpServers({ call, scope, enabled, timer, flash, revealRevisionRef, 
     // 显式重试可以从共享横幅发起，不受后台轮询开关限制。
     const readView = enabled || notify;
     if (notify) { manualRefreshSeq.current = seq; setRefreshingSource(source); }
-    try {
-      const viewPromise = !readView ? null : (isWorkspace ? call('getWorkspaceView', { wsPath: requestScope }) : call('list'));
-      const [res, wsRes] = await Promise.all([viewPromise, call('listWorkspaces')]);
-      if (!ownsSource() || seq !== loadSeq.current) return;
-      if (wsRes?.ok) {
-        const records = wsRes.workspaces || [];
-        const revision = wsRes.revision ?? JSON.stringify(records);
-        setWorkspaceView((current) => {
-          if (revision === current.revision) return current;
-          const paths = records.map((record) => record.path).filter((path) => typeof path === 'string' && path !== '');
-          const samePaths = current.paths.length === paths.length && paths.every((path, index) => path === current.paths[index]);
-          return { records, paths: samePaths ? current.paths : paths, revision };
-        });
-      }
+    const applyView = (async () => {
       if (!readView) return;
-      if (res && res.ok) {
-        setHost(res.host ?? null);
-        if (isWorkspace) {
-          const next = res.servers || [];
-          setGlobalServers(res.global || []);
-          setExclude(res.exclude || []);
-          setMountErrors(res.mountErrors || []);
-          setScopeErrors(res.scopeErrors || []);
-          setRestrictError(res.restrictError || null);
-          setLiveAgents(res.liveAgents || 0);
-          setError(res.error || '');
-          if (!Object.hasOwn(res, 'revision') || res.revision !== revisionRef.current) {
-            revisionRef.current = res.revision || '';
-            setServers(next);
+      const viewPromise = !readView ? null : (isWorkspace ? call('getWorkspaceView', { wsPath: requestScope }) : call('list'));
+      try {
+        const res = await viewPromise;
+        if (!ownsSource() || seq !== loadSeq.current) return;
+        if (res && res.ok) {
+          setHost(res.host ?? null);
+          if (isWorkspace) {
+            const next = res.servers || [];
+            setGlobalServers(res.global || []);
+            setExclude(res.exclude || []);
+            setMountErrors(res.mountErrors || []);
+            setScopeErrors(res.scopeErrors || []);
+            setRestrictError(res.restrictError || null);
+            setLiveAgents(res.liveAgents || 0);
+            setError(res.error || '');
+            if (!Object.hasOwn(res, 'revision') || res.revision !== revisionRef.current) {
+              revisionRef.current = res.revision || '';
+              setServers(next);
+            }
+            if (notify) flash(t('已刷新项目 MCP，共 {count} 个', { count: next.length }));
+          } else {
+            const next = res.servers || [];
+            if (consumeRevision(revealRevisionRef, res.revealRevision)) clearRevealed();
+            const hasRevision = Object.hasOwn(res, 'revision');
+            if (!hasRevision || res.revision !== revisionRef.current) {
+              revisionRef.current = res.revision || '';
+              setServers(next);
+            }
+            setError('');
+            if (notify) flash(t('已刷新，共 {count} 个 MCP', { count: next.length }));
           }
-          if (notify) flash(t('已刷新项目 MCP，共 {count} 个', { count: next.length }));
         } else {
-          const next = res.servers || [];
-          if (consumeRevision(revealRevisionRef, res.revealRevision)) clearRevealed();
-          const hasRevision = Object.hasOwn(res, 'revision');
-          if (!hasRevision || res.revision !== revisionRef.current) {
-            revisionRef.current = res.revision || '';
-            setServers(next);
+          const message = (res && res.error) || t('加载失败');
+          setError(message);
+          setHost(null);
+          if (isWorkspace) {
+            revisionRef.current = '';
+            setServers([]);
           }
-          setError('');
-          if (notify) flash(t('已刷新，共 {count} 个 MCP', { count: next.length }));
+          if (notify) flash(message, 'err');
         }
-      } else {
-        const message = (res && res.error) || t('加载失败');
+      } catch (e) {
+        if (!ownsSource() || seq !== loadSeq.current) return;
+        const message = String((e && e.message) || e);
         setError(message);
         setHost(null);
+        if (isWorkspace) {
+          revisionRef.current = '';
+          setServers([]);
+        }
         if (notify) flash(message, 'err');
       }
-    } catch (e) {
-      if (!ownsSource() || seq !== loadSeq.current) return;
-      const message = String((e && e.message) || e);
-      setError(message);
-      setHost(null);
-      if (notify) flash(message, 'err');
+    })();
+    const applyWorkspaces = (async () => {
+      let outcome;
+      try {
+        const response = await call('listWorkspaces');
+        if (!ownsSource() || seq !== loadSeq.current) return;
+        outcome = normalizeWorkspaceList(response);
+      } catch (error) {
+        if (!ownsSource() || seq !== loadSeq.current) return;
+        outcome = rejectedWorkspaceList(error);
+      }
+      setWorkspaceView((current) => {
+        if (current.ready && current.revision === outcome.revision) return current;
+        const samePaths = outcome.ok
+          && current.paths.length === outcome.paths.length
+          && outcome.paths.every((path, index) => path === current.paths[index]);
+        return {
+          records: outcome.records,
+          paths: samePaths ? current.paths : outcome.paths,
+          revision: outcome.revision,
+          error: outcome.error,
+          ready: true,
+        };
+      });
+    })();
+    try {
+      // 两个源各自落地：注册表慢或报错不能拖住全局 MCP。
+      await Promise.all([applyView, applyWorkspaces]);
     } finally {
       if (notify && ownsSource() && manualRefreshSeq.current === seq) setRefreshingSource(null);
     }
@@ -8282,7 +9235,14 @@ function useMcpServers({ call, scope, enabled, timer, flash, revealRevisionRef, 
     setHost(null);
   }, []);
   return {
-    servers, error, host, refreshing: refreshingSource === source, workspaces: workspaceView.records, workspacePaths: workspaceView.paths,
+    servers, error, host, refreshing: refreshingSource === source,
+    workspaces: workspaceView.records, workspacePaths: workspaceView.paths,
+    workspaceStatus: {
+      ready: workspaceView.ready,
+      error: workspaceView.error,
+      empty: workspaceView.ready && workspaceView.error === null && workspaceView.records.length === 0,
+      revision: workspaceView.revision,
+    },
     globalServers, exclude, mountErrors, scopeErrors, restrictError, liveAgents,
     load, invalidate, resetScope, diagRows, diagError,
     setServers, setGlobalServers, setExclude,
@@ -8303,8 +9263,78 @@ function startVisibilityAwarePolling(doc, timer, intervalMs, run) {
   return () => { disposeInterval(); disposeVisibility?.(); };
 }
 
+function useSkillsService(callSkills) {
+  const [skillsService, setSkillsService] = useState({ state: 'unknown', count: null, error: '' });
+  const summaryEpoch = useRef(0);
+  useEffect(() => {
+    let cancelled = false;
+    const epoch = ++summaryEpoch.current;
+    setSkillsService({ state: 'unknown', count: null, error: '' });
+    Promise.resolve().then(() => callSkills('list', { workspaces: [] })).then((res) => {
+      if (cancelled || epoch !== summaryEpoch.current) return;
+      if (res && res.ok) {
+        // list 才是权威计数；探针只回答服务在不在。已有面板摘要时 epoch 已推进，旧探针不会覆盖。
+        setSkillsService({ state: 'ready', count: null, error: '' });
+        return;
+      }
+      setSkillsService({ state: 'down', count: null, error: (res && res.error) || t('技能服务未连接') });
+    }).catch(() => {
+      if (!cancelled && epoch === summaryEpoch.current) {
+        setSkillsService({ state: 'down', count: null, error: t('技能服务未连接') });
+      }
+    });
+    return () => { cancelled = true; };
+  }, [callSkills]);
+  const onSkillsSummary = useCallback((info) => {
+    summaryEpoch.current += 1;
+    setSkillsService((current) => ({ ...current, ...info }));
+  }, []);
+  return [skillsService, onSkillsSummary];
+}
+
+function workspacePresentation(workspaces, scope, scopeKey) {
+  const list = Array.isArray(workspaces) ? workspaces : [];
+  const selectedWorkspace = scope === 'global'
+    ? null
+    : (list.find((workspace) => workspaceScopeKey(workspace) === scopeKey) || null);
+  const tabFor = (ws, key) => {
+    const shared = ws.sharedConfig ? t('（共享配置）') : '';
+    return {
+      key,
+      label: ws.name,
+      count: ws.serverCount,
+      title: ws.path + shared + (ws.error ? t('（配置无效：{error}）', { error: ws.error }) : ''),
+    };
+  };
+  const scopeTabs = [{ key: 'global', label: t('全局') }];
+  const toolScopeTabs = [{ key: 'global', label: t('全局') }];
+  for (const ws of list) {
+    scopeTabs.push(tabFor(ws, workspaceScopeKey(ws)));
+    if (!toolScopeTabs.some((tab) => tab.key !== 'global' && sameWorkspacePath(tab.key, ws.path))) {
+      toolScopeTabs.push(tabFor(ws, ws.path));
+    }
+  }
+  const scopeName = scope === 'global'
+    ? t('全局')
+    : (selectedWorkspace?.path === scope ? selectedWorkspace.name : projectLabelOf(scope));
+  const scopeChoices = [
+    { key: 'global', label: t('全局（当前 profile）'), title: t('写入当前 Web profile 的 MCP 配置，所有项目共享') },
+    ...list.map((ws) => ({
+      key: workspaceScopeKey(ws),
+      label: t('项目 {name}', { name: ws.name || projectLabelOf(ws.path) })
+        + (ws.sharedConfig ? t('（共享配置）') : ''),
+      title: t('{path}（.dsh/mcp.json，只对该项目的会话生效）', { path: ws.path })
+        + (ws.sharedConfig ? ' ' + t('与其他项目标题共享同一配置目录') : ''),
+    })),
+  ];
+  return { selectedWorkspace, scopeTabs, toolScopeTabs, scopeName, scopeChoices };
+}
+
 const McpTab = (props) => {
-  const { call, callSkills, onClose, floating, timer, pluginManager, connectionGeneration } = props;
+  const { remotes, onClose, floating, timer, pluginManager, connectionGeneration } = props;
+  const call = remotes?.mcp;
+  const callSkills = remotes?.skills;
+  const callCompactor = remotes?.compactor;
   const panelRef = useRef(null);
   const [selected, setSelected] = useState('');
   const [query, setQuery] = useState('');
@@ -8320,7 +9350,9 @@ const McpTab = (props) => {
   const [transportFilter, setTransportFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   // ---- workspace 项目层 ----
-  const [scope, setScope] = useState('global');
+  const [scopeState, setScopeState] = useState({ key: 'global', path: 'global' });
+  const scope = scopeState.path;
+  const scopeKey = scopeState.key;
   const [ability, setAbility] = useState('mcp');
   const [mode, setMode] = useState('manage');
   const mcpActive = ability === 'mcp';
@@ -8354,10 +9386,16 @@ const McpTab = (props) => {
   // 数据面：列表、诊断、作用域工作区 + 加载/轮询/防串（见 useMcpServers 的说明）。
   const {
     servers, error, host, refreshing, workspaces, workspacePaths, globalServers, exclude,
-    mountErrors, scopeErrors, restrictError, liveAgents,
+    workspaceStatus, mountErrors, scopeErrors, restrictError, liveAgents,
     load, invalidate, resetScope, diagRows, diagError,
     setServers, setGlobalServers, setExclude,
   } = useMcpServers({ call, scope, enabled: mcpActive, timer, flash, revealRevisionRef, clearRevealed, diagEnabled: diagOpen });
+  const {
+    selectedWorkspace, scopeTabs, toolScopeTabs, scopeName, scopeChoices,
+  } = workspacePresentation(workspaces, scope, scopeKey);
+  const projectUnavailable = scope !== 'global'
+    && workspaceStatus.ready
+    && (selectedWorkspace === null || selectedWorkspace.path !== scope);
 
 
   // 更新提示：Host 每天最多查一次 npm registry（本包的 latest 端点，见 lib/index.js 的
@@ -8438,6 +9476,10 @@ const McpTab = (props) => {
   const resultTone = (res) => (res?.live === 'failed' ? 'err' : undefined)
   const act = useCallback(
     async (method, args, successMsg) => {
+      if (projectUnavailable) {
+        flash(t('所选项目已不可用'), 'err');
+        return false;
+      }
       setBusy(true);
       try {
         const res = await call(method, args);
@@ -8453,11 +9495,11 @@ const McpTab = (props) => {
         timer.timeout(load, 250);
       }
     },
-    [call, flash, load, timer],
+    [call, flash, load, projectUnavailable, timer],
   );
 
   const toggleDeferOne = (s) => {
-    if (busy || s.managed !== true) return;
+    if (busy || projectUnavailable || s.managed !== true) return;
     // 方向必须从**芯片显示的那个值**推出（组级默认）：若这里改读旧的 `defer`，用户点一颗写着
     // “延迟”的芯片、方向却是“再打开一次延迟”，结果就是点了没反应却提示成功。
     if (s.deferLocked) return;
@@ -8472,7 +9514,7 @@ const McpTab = (props) => {
     );
   };
   const onToggle = (s) => {
-    if (busy || !s.managed) return;
+    if (busy || projectUnavailable || !s.managed) return;
     const next = !s.enabled;
     // 乐观更新：本地先翻转，操作完成后由 load 校准。
     invalidate();
@@ -8493,7 +9535,7 @@ const McpTab = (props) => {
    * 才生效的属性（工具清单每步重新组装），不需要额外刷新会话。
    */
   const setDeferAll = (next) => {
-    if (busy) return;
+    if (busy || projectUnavailable) return;
     const inWorkspace = scope !== 'global';
     invalidate();
     setServers((prev) => prev.map((s) => (s.managed === true && (inWorkspace || s.scope !== 'workspace') ? { ...s, defer: next, deferConfigured: next ? 'deferred' : 'resident' } : s)));
@@ -8519,7 +9561,7 @@ const McpTab = (props) => {
     }
   };
   const onToggleExclude = (serverName, hidden) => {
-    if (busy || scope === 'global') return;
+    if (busy || projectUnavailable || scope === 'global') return;
     invalidate();
     setGlobalServers((prev) => prev.map((s) => (s.serverName === serverName ? { ...s, excluded: hidden } : s)));
     setExclude((prev) => (hidden ? (prev.includes(serverName) ? prev : [...prev, serverName]) : prev.filter((name) => name !== serverName)));
@@ -8531,6 +9573,10 @@ const McpTab = (props) => {
     copyText(text).then((ok) => flash(ok ? t('已复制到剪贴板') : t('复制失败'), ok ? 'ok' : 'err'));
   }, [flash]);
   const onSubmit = async (spec, setFormError) => {
+    if (projectUnavailable) {
+      setFormError(t('所选项目已不可用'));
+      return;
+    }
     setBusy(true);
     const isWorkspace = scope !== 'global';
     try {
@@ -8555,8 +9601,8 @@ const McpTab = (props) => {
       setBusy(false);
     }
   };
-  const openAdd = () => { setEditTarget(null); setAddOpen(true); };
-  const openEdit = (s) => { setEditTarget(s); setAddOpen(true); };
+  const openAdd = () => { if (!projectUnavailable) { setEditTarget(null); setAddOpen(true); } };
+  const openEdit = (s) => { if (!projectUnavailable) { setEditTarget(s); setAddOpen(true); } };
   const onImported = (res) => {
     clearRevealed();
     flash(res.note || t('已导入 MCP'));
@@ -8640,21 +9686,18 @@ const McpTab = (props) => {
     return globalServers.reduce((count, s) => (hidden.has(s.serverName) ? count : count + 1), 0);
   }, [globalServers, exclude]);
 
-  const scopeTabs = useMemo(() => {
-    const tabs = [{ key: 'global', label: t('全局') }];
-    for (const ws of workspaces) {
-      tabs.push({ key: ws.path, label: ws.name, count: ws.serverCount, title: ws.path + (ws.error ? t('（配置无效：{error}）', { error: ws.error }) : '') });
-    }
-    return tabs;
-  }, [workspaces]);
-  const scopeName = scope === 'global' ? t('全局') : (workspaces.find((ws) => ws.path === scope)?.name || scope);
-  const switchScope = useCallback((next) => {
-    if (next === scope) return;
+  const switchScope = useCallback((nextKey) => {
+    const nextWorkspace = nextKey === 'global'
+      ? null
+      : workspaces.find((workspace) => workspaceScopeKey(workspace) === nextKey);
+    if (nextKey !== 'global' && !nextWorkspace) return;
+    const nextPath = nextKey === 'global' ? 'global' : nextWorkspace.path;
+    if (nextKey === scopeKey && nextPath === scope) return;
     // 先让旧请求失效，再清掉旧作用域的视图数据。否则新 scope 已渲染、
     // 旧 servers 仍在树里，用户就会先看到「项目里有全局 MCP」，下一次刷新又消失。
     // 作用域数据那一半归 useMcpServers.resetScope()；这里只清组件自己的 UI 状态。
     resetScope();
-    setScope(next);
+    setScopeState({ key: nextKey, path: nextPath });
     // 作用域变了，之前那个「只看这台」的定位就过期了。
     setToolFocus(null);
     setTools([]);
@@ -8671,7 +9714,7 @@ const McpTab = (props) => {
     setEditTarget(null);
     clearRevealed();
     // 新作用域只由数据 hook 的 effect 拉取；这里的 load 仍捕获旧 scope。
-  }, [scope, clearRevealed, resetScope]);
+  }, [scope, scopeKey, workspaces, clearRevealed, resetScope]);
 
   // 两层都由外壳渲染：能力层在标题栏，模式层在第二行，切面时不移动。
   // 深层链接：切到工具页并只看某一台服务器。scope 用**当前面板作用域**（不是服务器自己的）——
@@ -8687,38 +9730,9 @@ const McpTab = (props) => {
   const [scopeFilter, setScopeFilter] = useState('all');
   const [mcpSort, setMcpSort] = useState('default');
   const [skillSort, setSkillSort] = useState('default');
-  // { state: 'unknown' | 'ready' | 'down', count, error }
-  const [skillsService, setSkillsService] = useState({ state: 'unknown', count: null, error: '' });
-
   // 技能服务可用性：**在 MCP 面也要能知道**。技能面没打开时 SkillsPanel 根本没挂载，
-  // 所以外壳自己探一次。
-  //
-  // ⚠️ 这里原来探的是 `skillsManager/market`——它读的是随宿主返回的内置目录（离线、无网络
-  // 请求），是当时最便宜的探针。2026-10-10 内置目录随市场一起删掉后，这个端点不存在了，
-  // 探针于是**必然**走失败分支、把面板先标成「服务未连接」，直到 SkillsPanel 的 `list`
-  // 报回真实结果。现在改探 `list`：它同样只读本机技能根、不发网络请求，而且是权威答案
-  // （`market` 当年也只是回答「服务在不在」）。代价是技能面打开时会各查一次，可忽略。
-  //
-  // 为什么要专门有一条：宿主可以禁掉 dsh-skill 内置插件，那种 profile 里技能面只是不可用，
-  // 但用户看到的是「技能页一直空着/一直加载」，没有任何线索指向原因（SPEC 约束 16）。
-  useEffect(() => {
-    let cancelled = false;
-    Promise.resolve(callSkills('list', { workspaces: [] })).then((res) => {
-      if (cancelled) return;
-      if (res && res.ok) {
-        // 探测成功只把 unknown 推进到 ready；已经有 SkillsPanel 报过结果就不覆盖它
-        // （list 才是权威，探针只回答「服务在不在」）。
-        setSkillsService((current) => (current.state === 'unknown' ? { state: 'ready', count: null, error: '' } : current));
-        return;
-      }
-      setSkillsService({ state: 'down', count: null, error: (res && res.error) || t('技能服务未连接') });
-    }).catch(() => { /* callSkills 自身不抛；真抛了也只是探测失败，不打扰面板 */ });
-    return () => { cancelled = true; };
-  }, [callSkills]);
-
-  const onSkillsSummary = useCallback((info) => {
-    setSkillsService((current) => ({ ...current, ...info }));
-  }, []);
+  // 所以外壳自己探一次；探针与面板摘要的归属由同一个 hook 管理。
+  const [skillsService, onSkillsSummary] = useSkillsService(callSkills);
 
   // ⚠️ item.label 必须过 t()：两张表（ABILITY_TABS / SKILL_MODES）存的是**中文原文**，
   // 在这里翻而不是在建表时翻——建表发生在 apply() 拿到 locale 之前，那时翻等于把语言
@@ -8733,6 +9747,7 @@ const McpTab = (props) => {
       className: 'dsh-mcp-btn' + (active === item.id ? ' sel' : ''),
       onClick: () => onSelect(item.id),
     },
+      item.icon ? h('span', { className: 'dsh-mcp-nav-ico', 'aria-hidden': true }, h(Icon, { d: ICONS[item.icon], size: 15 })) : null,
       t(item.label),
       item.count === undefined || item.count === null ? null : h('span', { className: 'dsh-mcp-seg-count' }, String(item.count)),
     )),
@@ -8742,7 +9757,7 @@ const McpTab = (props) => {
   // MCP 面**不显示数字**——跨作用域总数外壳拿不到（list 只回答当前作用域那批），
   // 编一个出来比不显示更糟：用户会拿它当「一共有几个 MCP」。
   const abilityTabs = seg(
-    ABILITY_TABS.map((tab) => (tab.id === 'skills' ? { ...tab, count: skillsService.count } : tab)),
+    ABILITY_TABS.map((tab) => ({ ...tab, icon: ABILITY_ICONS[tab.id], ...(tab.id === 'skills' ? { count: skillsService.count } : {}) })),
     ability,
     setAbility,
     t('能力层'),
@@ -8770,7 +9785,7 @@ const McpTab = (props) => {
   const skillsScopeTabs = skillsService.scopeTabs || [];
   // 「工具」与「上下文」两面都不吃第二行：它们管的是宿主全局注册的工具与会话，
   // 与当前选中哪个项目无关（工具页自带作用域行，上下文面只读一个最近活跃的会话）。
-  const bareAbility = ability === 'tool-loading' || ability === 'context';
+  const bareAbility = ability === 'tool-loading' || ability === 'compactor' || ability === 'context';
   const runtime = bareAbility
     ? null
     : ability === 'skills'
@@ -8791,7 +9806,7 @@ const McpTab = (props) => {
         : mode === 'manage'
           ? (ability === 'skills'
             ? (skillsScopeTabs.length > 1 ? h(ScopeTabs, { tabs: skillsScopeTabs, active: scopeFilter, onSelect: setScopeFilter }) : null)
-            : h(ScopeTabs, { tabs: scopeTabs, active: scope, onSelect: switchScope }))
+            : h(ScopeTabs, { tabs: scopeTabs, active: scopeKey, onSelect: switchScope }))
           : null,
     ),
     runtime ? h('div', { className: 'dsh-mcp-runtime' + runtime.cls, title: runtime.text }, h(Icon, { d: ICONS[runtime.icon], size: 13 }), runtime.text) : null,
@@ -8799,7 +9814,13 @@ const McpTab = (props) => {
 
   // ── 通知条 ──────────────────────────────────────────────────────────────
 
-  const notices = buildNotices({ skillsService, flash, error, mountErrors, scopeErrors, restrictError, scope, updateHint, upgradeState, runUpgrade, dismissUpdateHint, liveAgents, refreshing, load });
+  const notices = buildNotices({
+    skillsService, flash, error, mountErrors, scopeErrors, restrictError, scope, ability,
+    workspaceStatus, workspacePaths, updateHint, upgradeState, runUpgrade, dismissUpdateHint,
+    liveAgents, refreshing, load,
+    selectedWorkspaceInvalid: projectUnavailable,
+    sharedConfig: selectedWorkspace?.sharedConfig === true,
+  });
   // 顺序固定：降级 → 读取失败 → 项目级故障 → 更新。前三条是「现在有问题」，
   // 更新是纯增值信息，所以它排最后（也最容易被忽略，但它本来就不该抢注意力）。
 
@@ -8818,29 +9839,47 @@ const McpTab = (props) => {
   //
   // 3) **只有 .dsh-mcp-d-body 滚**：head / 通知条 / subRow 全是 flex:none。
   //    通知条进流（而不是浮在头部之上）也是为了让 Tab 行的位置恒定——有没有通知都一样。
+  // ── 左侧导航导轨（App-Shell Rail）+ 右侧内容区顶部栏 ──────────────────────
+  //
+  // 宽屏把 5 个一级能力面移入左侧 204px 导航导轨（窄屏 ≤900px 回落为顶部紧凑条），
+  // 让右侧主画布的标题栏只承载「当前页面标识 | 页面操作 | 关闭」三列：
+  //   · 不再把 12+ 个按钮挤在同一条横栏里导致中屏折行；
+  //   · 仍保持同一外壳结构（.dsh-mcp-panel-overlay > .dsh-mcp-panel > .dsh-mcp-wrap）；
+  //   · 关闭按钮继续作为 .dsh-mcp-head 的最后一个直接子元素钉在右上角，切面零漂移。
+  const activeTabMeta = ABILITY_TABS.find((tab) => tab.id === ability) || ABILITY_TABS[0];
+  const stageHeadingText = ability === 'compactor' ? t('输出精简') : t(activeTabMeta.label);
+  const rail = h('aside', { className: 'dsh-mcp-rail', 'aria-label': t('扩展中心') },
+    h('div', { className: 'dsh-mcp-brand' },
+      h('span', { className: 'dsh-mcp-brand-mark', 'aria-hidden': true }, h(Icon, { d: ICONS.panel, size: 15 })),
+      h('div', { className: 'dsh-mcp-title' }, t('扩展中心')),
+    ),
+    h('div', { className: 'dsh-mcp-rail-nav' }, abilityTabs),
+    h('div', { className: 'dsh-mcp-rail-foot' }, h(EntryMenu, null)),
+  );
+
   const head = h('div', { className: 'dsh-mcp-head' },
-    // 标题是**常量**「扩展中心」，能力名由旁边的分段控件承载。
-    // 之前这里写的是当前面的名字（「技能」/「MCP 市场」），标题随切面变、和分段控件
-    // 说的是同一件事，等于把同一信息说两遍，还让用户以为换了个地方。
-    h('div', { className: 'dsh-mcp-title' }, t('扩展中心')),
-    // 第二列：能力层。**单独一列**，不塞进操作区里——塞进去它就跟按钮一起被推到同一边，
-    // 而原型是「能力层贴标题在左、功能按钮贴右」。
-    abilityTabs,
-    // 第三列：功能按钮，内容右对齐。作用域由第二行的药丸承载，按钮文案不再重复项目名：
-    // 项目名长度不可控，塞进按钮会把工具栏挤到换行；完整作用域放在药丸的 title 里。
+    h('div', { className: 'dsh-mcp-stage-title' },
+      h('span', { className: 'dsh-mcp-stage-ico', 'aria-hidden': true }, h(Icon, { d: ICONS[ABILITY_ICONS[ability] || 'panel'], size: 16 })),
+      h('span', { className: 'dsh-mcp-stage-name' }, stageHeadingText),
+    ),
+    // 页面操作列，右对齐。作用域由第二行药丸承载，这里只放当前页真正需要的动作。
     h('div', { className: 'dsh-mcp-head-actions' },
       ability === 'mcp' && mode === 'manage'
         ? h(Btn, { icon: 'refresh', onClick: () => load(true), disabled: refreshing, children: refreshing ? t('刷新中…') : t('刷新') })
         : null,
-      ability === 'mcp' ? h(Btn, { onClick: () => setImportOpen(true), title: t('导入 MCP（{scope}）', { scope: scopeName }), children: t('导入 MCP') }) : null,
-      // 导出是导入的**逆向**动作（同一份整层 JSON 快照），所以它们住同一个位置、紧挨着。
-      // 为什么必须解释：全局层曾经把这颗按钮单独画成 .dsh-mcp-body 里的一个动作行，
-      // 而 .dsh-mcp-body 是 flex 行——多一个直接子元素就多一列，整个面板被挤窄一截
-      // （用户原话：「直接整体向右挤压，而且特别丑」）。动作行属于容器内部，不属于容器本身。
-      // 文案按作用域分开：全局导的是 profile patch（求值后的实际值），项目导的是 .dsh/mcp.json。
-      ability === 'mcp' && servers.length > 0
+      ability === 'mcp' ? h(Btn, {
+        icon: 'into',
+        disabled: busy || projectUnavailable,
+        onClick: () => setImportOpen(true),
+        title: t('导入 MCP（{scope}）', { scope: scopeName }),
+        children: t('导入 MCP'),
+      }) : null,
+      // 导出是导入的逆向动作（同一份整层 JSON 快照），紧挨着放在操作区：全局导的是 profile patch（求值后的实际值），项目导的是 .dsh/mcp.json。
+      // 空列表时也常驻可见（导出空模板 `{ "mcpServers": {} }`），避免用户误以为导出功能缺失。
+      ability === 'mcp'
         ? h(Btn, {
-          disabled: busy,
+          icon: 'out',
+          disabled: busy || projectUnavailable,
           title: scope === 'global'
             ? t('导出全局层的 MCP 配置（JSON，可备份或迁移）。注意：面板添加过的条目已是实际值，可能含明文凭据')
             : t('导出本项目的 MCP 配置（JSON，可备份、跨机器迁移或分享）'),
@@ -8849,16 +9888,11 @@ const McpTab = (props) => {
         })
         : null,
       ability === 'mcp'
-        ? h(Btn, { cls: 'primary', icon: 'plus', onClick: openAdd, title: (scope === 'global' ? t('添加 MCP') : t('添加项目 MCP')) + t('（{name}）', { name: scopeName }), children: scope === 'global' ? t('添加 MCP') : t('添加项目 MCP') })
-        // 技能面这里**不放「发现技能」**：市场已经是第二行那个模式分段（同一屏、同一位置）。
-        // 两个入口指向同一件事，正是「同一个概念两个渲染者」——用户会问「这两个按钮一样吗」。
-        // 技能面也没有「添加技能」这个动作（安装走市场，创建要新 RPC），所以主行为位留空。
+        ? h(Btn, { cls: 'primary', icon: 'plus', disabled: projectUnavailable, onClick: openAdd, title: (scope === 'global' ? t('添加 MCP') : t('添加项目 MCP')) + t('（{name}）', { name: scopeName }), children: scope === 'global' ? t('添加 MCP') : t('添加项目 MCP') })
         : null,
-      h(EntryMenu, null),
     ),
-    // 关闭按钮**不在**上面那一列里：它单独占 grid 第四列。与技能面来回切换时
-    // 操作区的按钮数量差 5 倍，一起 flex-end 会让「关闭」每次横移几百像素。
-    onClose ? h(Btn, { icon: 'x', onClick: onClose, children: t('关闭') }) : null,
+    // 关闭按钮单独占最后一列，与能力面操作数解耦，切面位置恒定。
+    onClose ? h(Btn, { cls: 'ghost', icon: 'x', onClick: onClose, children: t('关闭') }) : null,
   );
 
   // 统计取**当前看得见的那一批**（filtered），不是全量 servers。
@@ -8901,31 +9935,18 @@ const McpTab = (props) => {
         ? t('把当前 Web profile 的所有 MCP 的默认加载方式设为全量（{count} 个）；「工具」页的单独设置仍生效', { count: deferAll.total })
         : t('把该项目的所有 MCP 的默认加载方式设为全量（{count} 个）；「工具」页的单独设置仍生效', { count: deferAll.total }))
       : (scope === 'global'
-        ? t('把当前 Web profile 的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型经 tool_search 按需搜索；「工具」页的单独设置仍生效', { count: deferAll.total })
-        : t('把该项目的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型经 tool_search 按需搜索；「工具」页的单独设置仍生效', { count: deferAll.total }))),
+        ? t('把当前 Web profile 的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型通过工具搜索按需加载；「工具」页的单独设置仍生效', { count: deferAll.total })
+        : t('把该项目的所有 MCP 的默认加载方式设为延迟（{count} 个）：模型通过工具搜索按需加载；「工具」页的单独设置仍生效', { count: deferAll.total }))),
     disabled: deferAll.total === 0 || busy || deferAllLockTitle !== null,
     onClick: () => setDeferAll(!deferAll.all),
   };
-
-  // 市场里的「安装到」候选：全局 + 每个工作区。
-  // ⚠️ 与「已安装」模式的药丸是**同一份 state**（scope / switchScope）——
-  // 两个控件、两个模式，任一时刻只显示一个，所以不存在两个真值。
-  // MCP 的落盘位置只有 `<profile>/mcp.json`（全局）与 `<项目>/.dsh/mcp.json`（项目）
-  // 两种，没有 `.agents/` 变体（那是 skills 侧的社区约定，见 skillScopeOptions）。
-  const scopeChoices = useMemo(() => [
-    { key: 'global', label: t('全局（当前 profile）'), title: t('写入当前 Web profile 的 MCP 配置，所有项目共享') },
-    ...(Array.isArray(workspaces) ? workspaces : []).map((ws) => ({
-      key: ws.path,
-      label: t('项目 {name}', { name: ws.name || projectLabelOf(ws.path) }),
-      title: t('{path}（.dsh/mcp.json，只对该项目的会话生效）', { path: ws.path }),
-    })),
-  ], [workspaces]);
 
   const mcpBody = mode === 'market'
     ? h(McpMarketView, {
       call, busy, setBusy,
       onInstalled: onBuiltinsInstalled,
       scope, scopeName,
+      scopeKey,
       scopeOptions: scopeChoices,
       onScope: switchScope,
       knownNames: servers,
@@ -9072,6 +10093,7 @@ const McpTab = (props) => {
   const skillsBody = h(SkillsPanel, {
     call: callSkills,
     workspaces: workspacePaths,
+    workspaceRevision: workspaceStatus.revision,
     mode,
     scopeFilter,
     onScopeFilter: setScopeFilter,
@@ -9085,27 +10107,34 @@ const McpTab = (props) => {
   const inner = h(
     'div',
     { className: 'dsh-mcp-wrap' },
-    head,
-    ...notices,
-    bareAbility ? null : subRow,
-    ability === 'skills'
-      ? skillsBody
-      : ability === 'context'
-        ? h(ContextFace, { call, connectionGeneration })
-        : ability === 'tool-loading'
-        ? h(ToolLoadingModal, {
-          open: true,
-          inline: true,
-          onClose: () => {},
-          call,
-          scopes: scopeTabs,
-          scope,
-          onScope: switchScope,
-          focus: toolFocus,
-          onFocusConsumed: () => setToolFocus(null),
-          onSaved: (_fresh, note) => flash(note || t('已保存工具加载策略')),
-        })
-        : mcpBody,
+    rail,
+    h(
+      'div',
+      { className: 'dsh-mcp-stage' },
+      head,
+      ...notices,
+      bareAbility ? null : subRow,
+      ability === 'skills'
+        ? skillsBody
+        : ability === 'compactor'
+          ? h(CompactorFace, { call: callCompactor, flash })
+        : ability === 'context'
+          ? h(ContextFace, { call, connectionGeneration })
+          : ability === 'tool-loading'
+          ? h(ToolLoadingModal, {
+            open: true,
+            inline: true,
+            onClose: () => {},
+            call,
+            scopes: toolScopeTabs,
+            scope,
+            onScope: switchScope,
+            focus: toolFocus,
+            onFocusConsumed: () => setToolFocus(null),
+            onSaved: (_fresh, note) => flash(note || t('已保存工具加载策略')),
+          })
+          : mcpBody,
+    ),
     h(AddEditModal, { open: addOpen, onClose: () => { setAddOpen(false); setEditTarget(null); }, onSubmit, busy, initial: editTarget, onRevealValue: revealValue, revealEpoch: revealGeneration.current, scope, scopeName }),
     h(JsonImportModal, { open: importOpen, onClose: () => setImportOpen(false), call, busy, setBusy, onImported, scope, scopeName }),
     // 更新提示也挂在面板的弹层列表里：面板一开它就挂载，向宿主问一次「这次变了什么」。
@@ -9488,6 +10517,23 @@ function upgradeFailureText(error, exitCode, output) {
   return bits.length ? t('升级失败（{bits}）。', { bits: bits.join(t('，')) }) : t('升级失败。');
 }
 
+function renderInlineMarks(text) {
+  const source = String(text ?? '');
+  const parts = [];
+  const pattern = /\*\*((?:(?!\*\*).)+)\*\*|`([^`]+)`/g;
+  let last = 0;
+  let match;
+  let key = 0;
+  while ((match = pattern.exec(source)) !== null) {
+    if (match.index > last) parts.push(source.slice(last, match.index));
+    if (match[1] !== undefined) parts.push(h('strong', { key: 'b' + key++ }, match[1]));
+    else if (match[2] !== undefined) parts.push(h('code', { key: 'c' + key++, className: 'dsh-mcp-whatsnew-code' }, match[2]));
+    last = pattern.lastIndex;
+  }
+  if (last < source.length) parts.push(source.slice(last));
+  return parts.length ? parts : source;
+}
+
 function whatsNewFor(current, lastSeen, entries) {
   if (!current || !Array.isArray(entries) || entries.length === 0) return [];
   if (lastSeen === current) return [];
@@ -9580,7 +10626,7 @@ const WhatsNewModal = ({ call }) => {
               h('div', { key: position, className: 'dsh-mcp-whatsnew-item' },
                 h('span', { className: 'dsh-mcp-whatsnew-dot', 'aria-hidden': true }, '·'),
                 h('span', null,
-                  localized(item.text),
+                  renderInlineMarks(localized(item.text)),
                   item.where ? h('span', { className: 'dsh-mcp-whatsnew-where' }, localized(item.where)) : null,
                 ),
               ),
@@ -9895,9 +10941,10 @@ const SkillDetailPane = (props) => {
  *
  * 落点用同一套「安装到」，身份是 `(source, root)`（见 installTargetId）。
  */
-const SkillInstallModal = ({ entry, scopeOptions, scope, onScope, onClose, onConfirm, busy, external = {} }) => {
+const SkillInstallModal = ({ entry, scopeOptions, scope, onScope, onClose, onConfirm, busy, targetInvalid = false, external = {} }) => {
   const [ack, setAck] = useState(false);
   if (!entry) return null;
+  const resolvedTarget = resolveInstallTarget(scopeOptions, scope);
   // 外壳沿用既有的 dsh-mcp-overlay 与 h3 标题、dsh-mcp-modal-actions 页脚——这是本仓库既有的
   // 模态约定（其它弹窗都这样）。**不要**另造 modal-h/-b/-f：那些类没有样式定义，
   // theme-contract 的「渲染出来的类都要有样式」会直接红（实测抓到过）。
@@ -9977,7 +11024,7 @@ const SkillInstallModal = ({ entry, scopeOptions, scope, onScope, onClose, onCon
       // 两条规则已被当作死 CSS 删掉，弹窗里这一整块因此是裸的（label 堆叠、无 hover）。
       scopeOptions.length
         ? h('div', { className: 'dsh-mcp-radio-row' },
-          ...scopeOptions.map((option) => h('label', { key: option.id },
+          ...scopeOptions.map((option) => h('label', { key: option.id, className: scope === option.id ? 'sel' : '' },
             h('input', {
               type: 'radio',
               name: 'dsh-skills-scope',
@@ -10006,8 +11053,10 @@ const SkillInstallModal = ({ entry, scopeOptions, scope, onScope, onClose, onCon
         h(Btn, {
           cls: 'primary',
           onClick: () => onConfirm(entry),
-          disabled: busy || !scopeOptions.length || !ack,
-          title: !scopeOptions.length ? t('没有可写入的技能目录') : (!ack ? t('先勾选上面的确认') : undefined),
+          disabled: busy || !resolvedTarget || !ack,
+          title: targetInvalid
+            ? t('所选安装目标已不可用')
+            : !scopeOptions.length ? t('没有可写入的技能目录') : (!ack ? t('先勾选上面的确认') : undefined),
         }, busy ? t('安装中…') : t('确认并安装')),
       ),
     ),
@@ -10025,7 +11074,7 @@ const HubCard = ({ entry, installed, onInstall }) => h(
   'div',
   { className: 'dsh-mcp-mcard' + (installed ? ' installed' : '') },
   h('div', { className: 'dsh-mcp-mcard-top' },
-    h('div', { className: 'dsh-mcp-mcard-icon' }, h(Icon, { d: ICONS[installed ? 'check' : 'box'], size: 16 })),
+    h('div', { className: 'dsh-mcp-mcard-icon tone-' + (installed ? 'ok' : 'violet') }, h(Icon, { d: ICONS[installed ? 'check' : 'navSkills'], size: 16 })),
     h('div', { className: 'dsh-mcp-mcard-main' },
       h('div', { className: 'dsh-mcp-mcard-name', title: entry.name }, entry.name),
       h('div', { className: 'dsh-mcp-mcard-meta' },
@@ -10116,10 +11165,12 @@ function useSkillsHub({ call, localeV }) {
   // （双击按钮、滚动事件连续 fire）会并发打同一页——去重后第二次响应全是重复项，
   // 会被误判成 done，翻页提前终止。所以这道闸必须是同步的。
   const hubInFlight = useRef(false);
+  const searchGeneration = useRef(0);
+  const detailGeneration = useRef(0);
   const [hubCategory, setHubCategory] = useState('');
   const [hubCategoryLabels, setHubCategoryLabels] = useState({});
   // 外部源条目被选中时的披露信息（点安装时按 slug 拉一次 detail）。
-  const [hubDetail, setHubDetail] = useState(null);
+  const [hubDetail, setHubDetailState] = useState(null);
   // 市场的关键字分**草稿**与**已提交**两份。为什么要分开：
   // `searchHub` 是 useCallback，而挂载/切分类/提交都靠 `useEffect([call, searchHub])` 触发——
   // 把输入框直接绑到 searchHub 的依赖上，就等于「每敲一个字打一次上游」，
@@ -10129,15 +11180,26 @@ function useSkillsHub({ call, localeV }) {
   // 共用一份状态会让「管理面筛选词」出现在市场搜索框里，也会让两边互相触发。
   const [marketDraft, setMarketDraft] = useState('');
   const [hubKeyword, setHubKeyword] = useState('');
+  useLayoutEffect(() => {
+    return () => {
+      searchGeneration.current += 1;
+      detailGeneration.current += 1;
+      hubInFlight.current = false;
+    };
+  }, [call]);
 
   const searchHub = useCallback(async () => {
+    const generation = ++searchGeneration.current;
+    hubInFlight.current = false;
     setHub((current) => ({ ...current, loading: true, error: '', kind: '' }));
     try {
       // page: 1 是**重置搜索**：换关键字/分类时整体替换，翻页态归零。
       const result = await call('skillHubSearch', { keyword: hubKeyword, category: hubCategory, page: 1, pageSize: HUB_PAGE_SIZE, locale: contentLocale() });
+      if (generation !== searchGeneration.current) return;
       if (!result.ok) throw new Error(result.error || t('搜索失败'));
       setHub({ items: dedupeHubSkills(result.skills), total: result.total || 0, page: 1, done: false, loading: false, loadingMore: false, error: '', kind: '' });
     } catch (error) {
+      if (generation !== searchGeneration.current) return;
       const message = String(error?.message || error);
       setHub({ items: [], total: 0, page: 1, done: false, loading: false, loadingMore: false, error: message, kind: classifyHubError(message) });
     }
@@ -10148,10 +11210,12 @@ function useSkillsHub({ call, localeV }) {
     const current = hubRef.current;
     // 没有更多就不发：done（上游该给新条目的页全是重复项）或已显示满 total。
     if (hubInFlight.current || current.loading || current.loadingMore || current.done || current.items.length >= current.total) return;
+    const generation = searchGeneration.current;
     hubInFlight.current = true;
     setHub((prev) => ({ ...prev, loadingMore: true, error: '', kind: '' }));
     try {
       const result = await call('skillHubSearch', { keyword: hubKeyword, category: hubCategory, page: current.page + 1, pageSize: HUB_PAGE_SIZE, locale: contentLocale() });
+      if (generation !== searchGeneration.current) return;
       if (!result.ok) throw new Error(result.error || t('搜索失败'));
       setHub((prev) => {
         // 一条不变式表达两种重复：拼接后整体去重，新增的尾部就是这一页的净增。
@@ -10161,10 +11225,11 @@ function useSkillsHub({ call, localeV }) {
         return { ...prev, items: merged, page: prev.page + 1, loadingMore: false, done: merged.length === prev.items.length };
       });
     } catch (error) {
+      if (generation !== searchGeneration.current) return;
       const message = String(error?.message || error);
       setHub((prev) => ({ ...prev, loadingMore: false, error: message, kind: classifyHubError(message) }));
     } finally {
-      hubInFlight.current = false;
+      if (generation === searchGeneration.current) hubInFlight.current = false;
     }
   }, [call, hubCategory, hubKeyword, localeV]);
 
@@ -10177,20 +11242,41 @@ function useSkillsHub({ call, localeV }) {
   useEffect(() => {
     // try/catch 不能省，理由同上面的安装目标：RPC 抛错时没有它就会逃逸成
     // `Uncaught (in promise)`，而"取不到就用原始 key"只覆盖了 ok:false 那一条路。
+    let cancelled = false;
     void (async () => {
       try {
         const result = await call('skillHubCategories', { locale: contentLocale() });
         // 分类只是显示层：取不到就用原始 key，不该因此让市场打不开。
-        if (result.ok) setHubCategoryLabels(result.labels || {});
+        if (!cancelled && result.ok) setHubCategoryLabels(result.labels || {});
       } catch { /* 分类标签只是增强：保持空映射即显示原始 key，不该把市场带下去 */ }
     })();
+    return () => { cancelled = true; };
   }, [call, localeV]);
 
   useEffect(() => { void searchHub(); }, [searchHub]);
 
+  const setHubDetail = useCallback((next) => {
+    detailGeneration.current += 1;
+    setHubDetailState(next);
+  }, []);
+
+  const loadHubDetail = useCallback(async (target) => {
+    const generation = ++detailGeneration.current;
+    try {
+      const result = await call('skillHubDetail', { slug: target.slug, locale: contentLocale() });
+      if (generation !== detailGeneration.current) return;
+      setHubDetailState(result.ok
+        ? result
+        : { pageUrl: target.pageUrl, publisher: null, security: null, requiresApiKey: target.requiresApiKey });
+    } catch {
+      if (generation !== detailGeneration.current) return;
+      setHubDetailState({ pageUrl: target.pageUrl, publisher: null, security: null, requiresApiKey: target.requiresApiKey });
+    }
+  }, [call]);
+
   return {
     hub, hubCategory, setHubCategory, hubCategoryLabels,
-    hubDetail, setHubDetail,
+    hubDetail, setHubDetail, loadHubDetail,
     marketDraft, setMarketDraft, hubKeyword, setHubKeyword,
     searchHub, loadMoreHub, hubHasMore,
   };
@@ -10211,7 +11297,7 @@ function useSkillsHub({ call, localeV }) {
  *   ③ 选中存**身份**（行 key）而不是行对象：存对象会留住上一次取数时的快照，启停之后详情
  *      仍渲染旧值（真机实测过）。
  */
-function useSkillsManage({ call, workspaces, onSummary, flash }) {
+function useSkillsManage({ call, workspaces, workspaceRevision, onSummary, flash }) {
   const [rows, setRows] = useState([]);
   // ⚠️ 选中存的是**身份**（行 key），行对象从当前 rows **派生**——不存对象本身。
   // 存对象会留住"上一次取数时的那个对象"：面板里刚启停一个技能后列表刷新，详情却还在渲染
@@ -10220,13 +11306,28 @@ function useSkillsManage({ call, workspaces, onSummary, flash }) {
   const [selectedKey, setSelectedKeyState] = useState('');
   const selectionRef = useRef('');
   const bodyRequest = useRef(null);
-  const activeCall = useRef(null);
-  // 销毁或更换调用源时，不再接收旧详情。切换条目在事件中同步撤销，不等 effect。
+  const listSequence = useRef(0);
+  const targetSequence = useRef(0);
+  const workspacesRef = useRef(workspaces);
+  const workspaceKey = Array.isArray(workspaces) ? workspaces.join('\u0000') : '';
+  const scopeToken = useMemo(
+    () => ({ call, workspaceKey, workspaceRevision: workspaceRevision ?? '' }),
+    [call, workspaceKey, workspaceRevision],
+  );
+  const activeScope = useRef(null);
+  useLayoutEffect(() => { workspacesRef.current = workspaces; }, [workspaces]);
+  // 销毁、换调用源或换工作区快照时，列表、目标与详情请求同时失去归属。
   useLayoutEffect(() => {
-    activeCall.current = call;
-    return () => { activeCall.current = null; bodyRequest.current = null; };
-  }, [call]);
+    activeScope.current = scopeToken;
+    return () => {
+      if (activeScope.current === scopeToken) activeScope.current = null;
+      listSequence.current += 1;
+      targetSequence.current += 1;
+      bodyRequest.current = null;
+    };
+  }, [scopeToken]);
   const [body, setBody] = useState({ status: 'idle' });
+  useEffect(() => { bodyRequest.current = null; setBody({ status: 'idle' }); }, [scopeToken]);
   const setSelectedKey = useCallback((key) => {
     bodyRequest.current = null;
     selectionRef.current = key;
@@ -10238,6 +11339,7 @@ function useSkillsManage({ call, workspaces, onSummary, flash }) {
   const [scope, setScope] = useState('');
   // 宿主支持的**全部**落盘位置（含还没建的）。老宿主没有这个方法 → 空数组 → 退回发现集。
   const [targets, setTargets] = useState([]);
+  const [targetsFailed, setTargetsFailed] = useState(false);
 
   const summaryRef = useRef(onSummary);
   useEffect(() => { summaryRef.current = onSummary; }, [onSummary]);
@@ -10249,22 +11351,35 @@ function useSkillsManage({ call, workspaces, onSummary, flash }) {
     // 永远不出现」。这个缺陷由「面板只调 skillsManager 真实存在的方法」用例抓出。
     // SPEC 约束 13：每个工作区各查一次 list({cwd}) 再合并（宿主传 cwd 时返回合并视图，
     // 所以按 source 过滤在宿主侧完成，客户端只负责把列表传下去）。
-    const result = await call('list', { workspaces: workspaces || [] });
-    if (!result.ok) {
-      // 服务不可用：把原因与「一个技能都没有」分开——前者要一条降级提示，后者是空状态。
-      summaryRef.current?.({ state: 'down', count: null, error: result.error || '', scopeTabs: [] });
+    const requestScope = scopeToken;
+    const requestCall = call;
+    const requestWorkspaces = Array.isArray(workspacesRef.current) ? [...workspacesRef.current] : [];
+    const sequence = ++listSequence.current;
+    const owns = () => activeScope.current === requestScope && listSequence.current === sequence;
+    try {
+      const result = await requestCall('list', { workspaces: requestWorkspaces });
+      if (!owns()) return null;
+      if (!result?.ok) {
+        // 服务不可用：把原因与「一个技能都没有」分开——前者要一条降级提示，后者是空状态。
+        summaryRef.current?.({ state: 'down', count: null, error: result?.error || '', scopeTabs: [] });
+        return result;
+      }
+      // 宿主返回的是**一个**数组：停用不再是「在另一个数组里」，而是行上的派生态
+      // （enabled = 两个调用面是否都关掉，见 lib/skills-registry.js 的 toView）。
+      // 旧版是两个数组、停用件由宿主扫盘补一份——那套做法的代价见 SkillsManagerGateway.list。
+      const next = skillRows(result.skills || []);
+      setRows(next);
+      // 计数就是行数：已停用的技能也是技能（面板里看得见、也点得动），
+      // 只数可调用的会让「能力层写着 8、列表里有 11 行」这种自相矛盾出现。
+      summaryRef.current?.({ state: 'ready', count: next.length, error: '', scopeTabs: skillScopeTabs(next) });
       return result;
+    } catch (error) {
+      if (!owns()) return null;
+      const message = String(error?.message || error);
+      summaryRef.current?.({ state: 'down', count: null, error: message, scopeTabs: [] });
+      return { ok: false, error: message };
     }
-    // 宿主返回的是**一个**数组：停用不再是「在另一个数组里」，而是行上的派生态
-    // （enabled = 两个调用面是否都关掉，见 lib/skills-registry.js 的 toView）。
-    // 旧版是两个数组、停用件由宿主扫盘补一份——那套做法的代价见 SkillsManagerGateway.list。
-    const next = skillRows(result.skills || []);
-    setRows(next);
-    // 计数就是行数：已停用的技能也是技能（面板里看得见、也点得动），
-    // 只数可调用的会让「能力层写着 8、列表里有 11 行」这种自相矛盾出现。
-    summaryRef.current?.({ state: 'ready', count: next.length, error: '', scopeTabs: skillScopeTabs(next) });
-    return result;
-  }, [call, workspaces]);
+  }, [call, scopeToken, workspaceKey]);
 
   useEffect(() => { void load(); }, [load]);
   // 切回这个标签页时重取一次列表：**宿主侧本来就已经自动发现**（它用 chokidar 监听技能根，
@@ -10284,33 +11399,48 @@ function useSkillsManage({ call, workspaces, onSummary, flash }) {
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, [load]);
   useEffect(() => {
-    // 安装目标：问宿主「可以写到哪里」。拿不到（老宿主）就留空，由 skillTargetOptions 退回归发现集。
-    // ⚠️ try/catch 不能省：RPC **抛错**（宿主没这个 endpoint、传输失败）时没有它，
-    // 这个 async IIFE 会 reject 成 `Uncaught (in promise)`——注释承诺的"拿不到就留空"
-    // 对抛错那条路根本不成立。真机 console 实测过（stack 经 prepareInvocation）。
+    const requestScope = scopeToken;
+    const requestCall = call;
+    const requestWorkspaces = Array.isArray(workspacesRef.current) ? [...workspacesRef.current] : [];
+    const sequence = ++targetSequence.current;
+    const owns = () => activeScope.current === requestScope && targetSequence.current === sequence;
+    // 安装目标同样只认最后一次请求：旧语言/旧工作区晚到时不能把已失效候选恢复出来。
+    setTargets([]);
+    setTargetsFailed(true);
     void (async () => {
       try {
-        const result = await call('skillTargets', { workspaces: workspaces || [] });
-        if (result.ok) setTargets(result.targets || []);
-      } catch { /* 安装目标只是增强：留空即退回归发现集，不该把面板带下去 */ }
+        const result = await requestCall('skillTargets', { workspaces: requestWorkspaces });
+        if (owns()) {
+          setTargets(result?.ok ? (result.targets || []) : []);
+          setTargetsFailed(result?.ok !== true);
+        }
+      } catch {
+        if (owns()) {
+          setTargets([]);
+          setTargetsFailed(true);
+        }
+      }
     })();
-  }, [call, workspaces]);
+  }, [call, scopeToken, workspaceKey]);
 
   const loadBody = useCallback(async (row) => {
-    if (!row || activeCall.current !== call || selectionRef.current !== row.key) return;
-    const request = { key: row.key, call };
+    const requestScope = scopeToken;
+    if (!row || activeScope.current !== requestScope || selectionRef.current !== row.key) return;
+    const request = { key: row.key, call, scope: requestScope };
     bodyRequest.current = request;
     setBody({ ...request, status: 'loading' });
     try {
       const result = await call('detail', skillDetailRequest(row));
-      if (bodyRequest.current !== request) return;
+      if (bodyRequest.current !== request || activeScope.current !== requestScope) return;
       setBody(result?.ok
         ? { ...request, status: 'ok', text: result.skill?.content || '', hub: result.skill?.hub ?? null, hubError: result.skill?.hubError || '' }
         : { ...request, status: 'error', text: result?.error || t('宿主未返回原因') });
     } catch (error) {
-      if (bodyRequest.current === request) setBody({ ...request, status: 'error', text: String(error?.message || error) });
+      if (bodyRequest.current === request && activeScope.current === requestScope) {
+        setBody({ ...request, status: 'error', text: String(error?.message || error) });
+      }
     }
-  }, [call]);
+  }, [call, scopeToken]);
 
   const selectRow = useCallback((row) => {
     setSelectedKey(row?.key ?? '');
@@ -10370,7 +11500,7 @@ function useSkillsManage({ call, workspaces, onSummary, flash }) {
 
   return {
     rows, selectedKey, body, busy, entry, setEntry,
-    scope, setScope, targets,
+    scope, setScope, targets, targetsFailed,
     load, loadBody, selectRow, act,
     toggleRow, toggleModelInvocable, toggleUserInvocable, removeRow,
   };
@@ -10410,7 +11540,169 @@ async function importSkillFile({ file, target, act, flash }) {
   }
 }
 
-const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', onScopeFilter, sortKey = 'default', onSort, onSummary, flash }) => {
+const renderSkillsManageView = ({
+  rows, visibleRows, groups, collapsedGroups, toggleGroup, selectedKey, selectRow, toggleRow,
+  busy, shadowed, twinCounts, load, query, setQuery, statusFilter, setStatusFilter, onImportFile,
+  selected, body, call, loadBody, toggleModelInvocable, toggleUserInvocable, removeRow,
+  sortKey, onSort,
+}) => {
+  const detailBody = body.key === selected?.key && body.call === call
+    ? body
+    : { status: selected ? 'loading' : 'idle' };
+  return h('div', { className: 'dsh-mcp-body' },
+    h('div', { className: 'dsh-mcp-side' },
+      h('div', { className: 'dsh-mcp-search' }, h(Icon, { d: ICONS.search }), h('input', { placeholder: t('搜索技能…'), value: query, onChange: (e) => setQuery(e.target.value) })),
+      h('div', { className: 'dsh-mcp-filters' },
+        h(Select, {
+          value: statusFilter,
+          'aria-label': t('按状态过滤'),
+          options: [
+            { value: 'all', label: t('全部状态') },
+            { value: 'enabled', label: t('已启用') },
+            { value: 'disabled', label: t('已停用') },
+          ],
+          onChange: (e) => setStatusFilter(e.target.value),
+        }),
+        h('label', { className: 'dsh-mcp-btn sm dsh-skills-local-import', title: t('从本机选择技能文件（.md 或压缩包）导入到当前落点') },
+          t('导入本机技能'),
+          h('input', {
+            type: 'file',
+            'aria-label': t('选择要导入的技能文件'),
+            onChange: (event) => {
+              const file = event?.target?.files && event.target.files[0];
+              if (event?.target) event.target.value = '';
+              if (file) onImportFile(file);
+            },
+          }),
+        ),
+      ),
+      h('div', { className: 'dsh-mcp-list' },
+        visibleRows.length === 0
+          ? h('div', { className: 'dsh-mcp-empty-list' }, rows.length === 0 ? t('没有发现技能。检查宿主是否挂载了 dsh-skill 内置插件。') : t('没有匹配的技能'))
+          : null,
+        ...groups.flatMap((group) => collapsedGroups.has(group.key)
+          ? [h(SkillGroupHeader, { key: group.key, group, collapsed: true, onToggleCollapse: toggleGroup })]
+          : [
+            h(SkillGroupHeader, { key: group.key, group, collapsed: false, onToggleCollapse: toggleGroup }),
+            ...group.rows.map((row) => h(SkillRow, {
+              key: row.key,
+              row,
+              selected: row.key === selectedKey,
+              onSelect: selectRow,
+              onToggle: toggleRow,
+              busy,
+              shadowedBy: shadowed.find((item) => item.key === row.key)?.shadowedBy,
+              twins: twinCounts.get(row.key),
+            })),
+          ]),
+      ),
+      h(ListFooter, {
+        text: skillStatsText(visibleRows),
+        sortKey,
+        onSort,
+        onRefresh: () => void load(),
+        refreshing: busy,
+        sortTitle: t('排序技能'),
+      }),
+    ),
+    h(SkillDetailPane, {
+      row: selected,
+      shadowedBy: shadowed.find((item) => item.key === selectedKey)?.shadowedBy,
+      body: detailBody,
+      busy,
+      onRetry: () => void loadBody(selected),
+      onToggle: toggleRow,
+      onModelInvocable: toggleModelInvocable,
+      onUserInvocable: toggleUserInvocable,
+      onRemove: removeRow,
+    }),
+  );
+};
+
+const renderSkillsMarketView = ({
+  hub, hubCategory, setHubCategory, hubCategoryLabels,
+  marketDraft, setMarketDraft, hubKeyword, setHubKeyword,
+  searchHub, loadMoreHub, hubHasMore, rows, installTarget, scope, setEntry, setScope,
+  setHubDetail, loadHubDetail,
+}) => h('div', {
+  className: 'dsh-mcp-market-view', role: 'region', 'aria-label': t('技能发现市场'),
+  onScroll: (event) => {
+    const box = event.currentTarget;
+    if (box.scrollTop + box.clientHeight < box.scrollHeight - 200) return;
+    void loadMoreHub();
+  },
+},
+  h('div', { className: 'dsh-mcp-market-toolbar' },
+    h('div', { className: 'dsh-mcp-market-head' },
+      h('div', { className: 'dsh-mcp-search' },
+        h(Icon, { d: ICONS.search }),
+        h('input', {
+          value: marketDraft,
+          placeholder: t('搜索 skillhub.cn（回车）'),
+          'aria-label': t('搜索技能'),
+          onChange: (event) => setMarketDraft(event.target.value),
+          onKeyDown: (event) => { if (event.key === 'Enter') setHubKeyword(marketDraft); },
+        }),
+      ),
+    ),
+    h('div', { className: 'dsh-mcp-chips', role: 'tablist', 'aria-label': t('按分类浏览') },
+      ...[['', t('全部')], ...Object.entries(hubCategoryLabels)].map(([key, label]) => h('button', {
+        key: key || 'all',
+        type: 'button',
+        role: 'tab',
+        'aria-selected': hubCategory === key,
+        className: 'dsh-mcp-chip' + (hubCategory === key ? ' sel' : ''),
+        onClick: () => setHubCategory(key),
+      }, label)),
+    ),
+  ),
+  h('div', { className: 'dsh-mcp-market-section' },
+    h('b', null, t('skillhub.cn（外部源）')),
+    h('span', null, hub.loading ? t('正在搜索…') : installTarget
+      ? t('已显示 {shown} / 共 {total} 条 · 装入{scope}', { shown: hub.items.length, total: hub.total, scope: installTarget.scope === 'global' ? t('全局') : installTarget.label })
+      : t('已显示 {shown} / 共 {total} 条', { shown: hub.items.length, total: hub.total })),
+  ),
+  hub.items.length === 0
+    ? (hub.error
+      ? (hub.kind === 'missing'
+        ? h(Notice, {
+          tone: 'warn', icon: 'warn',
+          title: t('当前宿主进程还没有外部源接口'),
+          children: t('面板已更新，但这个正在运行的宿主进程是在更新之前启动的，所以它不认识 skillHubSearch。重启宿主（dsh 进程）后即可使用。'),
+        })
+        : h(Notice, {
+          tone: 'warn', icon: 'warn', title: t('连接 skillhub.cn 失败'), children: hub.error,
+          actions: [h(Btn, { key: 'retry', cls: 'sm', disabled: hub.loading, onClick: () => void searchHub(), children: t('重试') })],
+        }))
+      : h(SkillsEmpty, { text: hub.loading ? t('正在搜索…') : t('没有匹配的外部技能。') }))
+    : h('div', { className: 'dsh-mcp-grid' },
+      ...hub.items.map((item) => h(HubCard, {
+        key: item.slug,
+        entry: item,
+        installed: rows.some((row) => row.name === item.name || row.name === item.slug),
+        onInstall: (target) => {
+          setEntry(target);
+          setScope(installTarget ? installTarget.id : scope);
+          setHubDetail(null);
+          void loadHubDetail(target);
+        },
+      }))),
+  hub.error && hub.items.length > 0
+    ? h(Notice, {
+      tone: 'warn', icon: 'warn', title: t('加载更多失败'), children: hub.error,
+      actions: [h(Btn, { key: 'retry-more', cls: 'sm', disabled: hub.loadingMore, onClick: () => void loadMoreHub(), children: t('重试') })],
+    })
+    : null,
+  hubHasMore
+    ? h('div', { className: 'dsh-skills-hub-more' },
+      h(Btn, { cls: 'sm', disabled: hub.loadingMore, onClick: () => void loadMoreHub(), children: hub.loadingMore ? t('加载中…') : t('加载更多') }))
+    : null,
+  h('div', { className: 'dsh-skills-note' },
+    h('b', null, t('外部源，本插件未核验。')),
+    t('skillhub.cn 上的技能由任何人发布，条目里没有许可信息；安装前会把上游给的发布方认证与安全扫描结论摆出来，但那不等于本插件的审查结论。收录 ≠ 背书。')),
+);
+
+const SkillsPanel = ({ call, workspaces, workspaceRevision = null, mode = 'manage', scopeFilter = 'all', onScopeFilter, sortKey = 'default', onSort, onSummary, flash }) => {
   // 市场只有**一个**来源：skillhub.cn（直连上游、本插件只做披露）。
   // page/done 是翻页的真值来源：上游 total=192936（实测，深页有货），只取首页就会
   // 「计数写着 19 万、屏幕只有一页」——数字与实物对不上，用户以为下拉会刷新。
@@ -10422,7 +11714,7 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
   // 与管理面（本地列表 + 技能文件读写）没有共享状态，只有 confirmInstall 一处交汇（留在组件）。
   const {
     hub, hubCategory, setHubCategory, hubCategoryLabels,
-    hubDetail, setHubDetail,
+    hubDetail, setHubDetail, loadHubDetail,
     marketDraft, setMarketDraft, hubKeyword, setHubKeyword,
     searchHub, loadMoreHub, hubHasMore,
   } = useSkillsHub({ call, localeV });
@@ -10431,10 +11723,10 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
   // 但它的收尾要同时影响市场面的披露弹窗——那一处由 onInstalled 通知，不把两个面的 state 缠在一起。
   const {
     rows, selectedKey, body, busy, entry, setEntry,
-    scope, setScope, targets,
+    scope, setScope, targets, targetsFailed,
     load, loadBody, selectRow, act,
     toggleRow, toggleModelInvocable, toggleUserInvocable, removeRow,
-  } = useSkillsManage({ call, workspaces, onSummary, flash });
+  } = useSkillsManage({ call, workspaces, workspaceRevision, onSummary, flash });
   // 管理面列表的筛选词：只管**本地**那张表，不发任何网络请求。
   // 它刻意与市场的 marketDraft / hubKeyword 分开：两个面本来就是两个互不相干的搜索框，
   // 共用一份状态会让管理面的筛选词出现在市场搜索框里（反之亦然）。
@@ -10451,13 +11743,14 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
   // 而输入框改的是 marketDraft —— 所以击键不会让它换身份、也就不会有请求。
   // 远端目录不可用时只把错误留在结果区，面板照旧（约束 11 的降级纪律）。
 
-  const scopeOptions = skillTargetOptions(targets, skillScopeOptions(rows));
+  const scopeOptions = skillTargetOptions(targets, targetsFailed ? [] : skillScopeOptions(rows));
   // 安装目标 = 候选里**可写**的那些。内置目录（bundled）只读，既不该进候选、
   // 更不该像第一版那样因为排在前面而成为默认目标（真机实测：默认就指向内置目录，
   // 而 importSkill 不传 writable 时宿主按可写处理 → 会直接写进内置目录）。
   const installTargets = scopeOptions.filter((option) => option.writable !== false);
   // 摘要、弹窗默认选项与最终写入共用这一个目标；scope 是身份，作用域语义来自 option.scope。
-  const installTarget = installTargets.find((option) => option.id === scope) || installTargets[0];
+  const installTarget = resolveInstallTarget(installTargets, scope);
+  const installTargetInvalid = scope !== '' && installTarget === null;
 
   // 浏览器只能给内容：读字节/文本 → payload 的事在模块级做（可单测），这里只接线。
   // 落点用 installTarget——它是**渲染派生值**，所以这一步必须留组件（同 confirmInstall 的理由）。
@@ -10469,7 +11762,11 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
   const confirmInstall = useCallback(async (target) => {
     // 落点按**安装目标的唯一身份**（source + root）解析：两个工作区会有同一个 source，
     // 按 source `find` 会静默装进第一个（用户以为选了项目 B，实际写进项目 A）。
-    const option = installTarget || {};
+    if (!installTarget) {
+      flash?.(t('所选安装目标已不可用'), 'err');
+      return false;
+    }
+    const option = installTarget;
     // writable 是显式声明：宿主默认按可写处理，所以这里的 true 必须与
     // 「只列可写目标」这个前提一致，不能靠默认值蒙。
     //
@@ -10487,7 +11784,7 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
     // 装失败时弹窗留在原地（用户要能看到失败原因、能重试），只有成功才收起来。
     // 装成功才收起弹窗：失败时留在原地，用户要能看到原因并重试。
     if (ok) { setEntry(null); setHubDetail(null); }
-  }, [act, installTarget, setEntry, setHubDetail]);
+  }, [act, flash, installTarget, setEntry, setHubDetail]);
 
   const shadowed = shadowedSkills(rows);
 
@@ -10538,184 +11835,29 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
   }, []);
 
   return h('section', { className: 'dsh-skills-root', 'aria-label': t('技能面板') },
+    installTargetInvalid
+      ? h(Notice, {
+        key: 'skill-install-target-invalid', tone: 'warn', icon: 'warn',
+        title: t('所选安装目标已不可用'),
+        children: t('所选项目已不在已登记列表中。不会自动改为全局，请重新选择安装目标。'),
+      })
+      : null,
     // ⚠️ 第二行**不在这里**：模式分段、作用域药丸、连接状态都由外壳（McpTab）渲染，
     // 这一层只负责「技能面这具身体」。技能面自己画第二行，正是当初「两套 UI」的来源
     // ——标题栏上会并排出现 MCP | 技能 | 管理 | 市场 四个标签，其中「技能」还是死按钮。
     mode === 'manage'
-      ? h('div', { className: 'dsh-mcp-body' },
-        // 左栏与 MCP 面同一张卡片（.dsh-mcp-side），并且**管理模式下也有搜索**——
-        // 技能只会越装越多，MCP 面常驻的搜索在这里同样必需（原先只有市场模式有，自身就不一致）。
-        h('div', { className: 'dsh-mcp-side' },
-          h('div', { className: 'dsh-mcp-search' }, h(Icon, { d: ICONS.search }), h('input', { placeholder: t('搜索技能…'), value: query, onChange: (e) => setQuery(e.target.value) })),
-          h('div', { className: 'dsh-mcp-filters' },
-            h('select', { value: statusFilter, onChange: (e) => setStatusFilter(e.target.value), 'aria-label': t('按状态过滤') },
-              h('option', { value: 'all' }, t('全部状态')),
-              h('option', { value: 'enabled' }, t('已启用')),
-              h('option', { value: 'disabled' }, t('已停用')),
-            ),
-            // 本机导入：原生文件控件保留焦点和键盘激活；标签只负责外观。
-            // 它传的是内容而不是路径，服务端继续走与 SkillHub 同一条落盘路径。
-            h('label', { className: 'dsh-mcp-btn sm dsh-skills-local-import', title: t('从本机选择技能文件（.md 或压缩包）导入到当前落点') },
-              t('导入本机技能'),
-              h('input', {
-                type: 'file',
-                'aria-label': t('选择要导入的技能文件'),
-                onChange: (event) => {
-                  const file = event?.target?.files && event.target.files[0];
-                  // 先清空再读：同一个文件连选两次时必须都能触发 change（不清会静默无反应）。
-                  if (event?.target) event.target.value = '';
-                  if (file) onImportFile(file);
-                },
-              }),
-            ),
-          ),
-          h('div', { className: 'dsh-mcp-list' },
-            visibleRows.length === 0
-              ? h('div', { className: 'dsh-mcp-empty-list' }, rows.length === 0 ? t('没有发现技能。检查宿主是否挂载了 dsh-skill 内置插件。') : t('没有匹配的技能'))
-              : null,
-            // 按作用域分组：组头整行放得下路径，行内不再重复一份被裁断的标签。
-            ...groups.flatMap((group) => collapsedGroups.has(group.key)
-              ? [h(SkillGroupHeader, { key: group.key, group, collapsed: true, onToggleCollapse: toggleGroup })]
-              : [
-                h(SkillGroupHeader, { key: group.key, group, collapsed: false, onToggleCollapse: toggleGroup }),
-                ...group.rows.map((row) => h(SkillRow, {
-                  key: row.key,
-                  row,
-                  selected: row.key === selectedKey,
-                  onSelect: selectRow,
-                  onToggle: toggleRow,
-                  busy,
-                  shadowedBy: shadowed.find((item) => item.key === row.key)?.shadowedBy,
-                  twins: twinCounts.get(row.key),
-                })),
-              ]),
-          ),
-          // 底栏：统计 + 排序/刷新，与 MCP 面同一副（ListFooter）。
-          // 统计同样只数**看得见的行**（visibleRows）：作用域药丸筛出 12 行时，
-          // 底栏必须写 12——写成全量就与屏幕上的行数对不上了。
-          h(ListFooter, {
-            text: skillStatsText(visibleRows),
-            sortKey,
-            onSort,
-            onRefresh: () => void load(),
-            refreshing: busy,
-            sortTitle: t('排序技能'),
-          }),
-        ),
-        // 右栏与 MCP 面同一张卡片（.dsh-mcp-detail）。
-        h(SkillDetailPane, {
-          row: selected,
-          shadowedBy: shadowed.find((item) => item.key === selectedKey)?.shadowedBy,
-          body: body.key === selected?.key && body.call === call ? body : { status: selected ? 'loading' : 'idle' },
-          busy,
-          onRetry: () => void loadBody(selected),
-          onToggle: toggleRow,
-          onModelInvocable: toggleModelInvocable,
-          onUserInvocable: toggleUserInvocable,
-          onRemove: removeRow,
-        }),
-      )
-      // 市场与 MCP 面同一副骨架：分类药丸 + 搜索 | 说明 | 网格 + 卡片。
-      // 曾经这一面用的是 .dsh-skills-bar / .dsh-skills-tags / .dsh-skills-grid / .dsh-skills-card
-      // 一整套私有原语——同一个「发现市场」在两个能力面长得不一样，于是切换时像换了个产品。
-      // 滚动监听挂在滚动容器**自己**身上（React 对 scroll 是原生直挂，不靠事件委托），
-      // 不在 effect 里挂：宿主外壳在持续高频重渲染本面板（真机 wire 上 list/skillTargets
-      // 每秒一轮、连续上百次渲染），被动 effect 的重跑会被饿住——IntersectionObserver
-      // 版的观察器在首屏搜索完成后迟迟创建不出来，实测「首次滚动不加载、交互过一次才加载」。
-      // onScroll 的处理器每次渲染都是新闭包，读的也是当次渲染的 loadMoreHub，不过期。
-      : h('div', {
-        className: 'dsh-mcp-market-view', role: 'region', 'aria-label': t('技能发现市场'),
-        onScroll: (event) => {
-          const box = event.currentTarget;
-          // 离底部还有 200px 以上就什么都不做——给一点提前量，用户看到的就是「到底就有」。
-          if (box.scrollTop + box.clientHeight < box.scrollHeight - 200) return;
-          void loadMoreHub();
-        },
-      },
-        h('div', { className: 'dsh-mcp-market-toolbar' },
-          h('div', { className: 'dsh-mcp-market-head' },
-            h('div', { className: 'dsh-mcp-search' },
-              h(Icon, { d: ICONS.search }),
-              h('input', {
-                value: marketDraft,
-                placeholder: t('搜索 skillhub.cn（回车）'),
-                'aria-label': t('搜索技能'),
-                // 击键只改草稿；回车才提交（提交后 searchHub 换身份 → effect 发一次请求）。
-                onChange: (event) => setMarketDraft(event.target.value),
-                onKeyDown: (event) => { if (event.key === 'Enter') setHubKeyword(marketDraft); },
-              }),
-            ),
-          ),
-          // 分类 key 来自上游、标签来自它的分类接口（取不到就显示原始 key）。
-          h('div', { className: 'dsh-mcp-chips', role: 'tablist', 'aria-label': t('按分类浏览') },
-            ...[['', t('全部')], ...Object.entries(hubCategoryLabels)].map(([key, label]) => h('button', {
-              key: key || 'all',
-              type: 'button',
-              role: 'tab',
-              'aria-selected': hubCategory === key,
-              className: 'dsh-mcp-chip' + (hubCategory === key ? ' sel' : ''),
-              onClick: () => setHubCategory(key),
-            }, label)),
-          ),
-        ),
-        h('div', { className: 'dsh-mcp-market-section' },
-          h('b', null, t('skillhub.cn（外部源）')),
-          // 计数说清「已显示 / 共」：只写总数就是 19 万条结果旁边只摆一页卡片——
-          // 数字是真的，用户在面板里却到不了其余条目，看着就像没有。
-          h('span', null, hub.loading ? t('正在搜索…') : installTarget
-            ? t('已显示 {shown} / 共 {total} 条 · 装入{scope}', { shown: hub.items.length, total: hub.total, scope: installTarget.scope === 'global' ? t('全局') : installTarget.label })
-            : t('已显示 {shown} / 共 {total} 条', { shown: hub.items.length, total: hub.total })),
-        ),
-        // 两种失败**分开说**：宿主没这个接口 ≠ 上游挂了。混成一句会让用户去查网络，
-        // 而真正要做的是重启宿主加载新版插件。
-        // 错误 Notice 只在**一页都没有**时替换整个结果区：首屏失败 = 市场打不开，这么摆；
-        // 加载更多失败是另一回事——已加载的页面要留着，错误与重试放在结果区上方，
-        // 否则上游抖一下，用户已翻的几百张卡就全没了（追加失败是翻页引入的新失败面）。
-        hub.items.length === 0
-          ? (hub.error
-            ? (hub.kind === 'missing'
-              ? h(Notice, {
-                tone: 'warn', icon: 'warn',
-                title: t('当前宿主进程还没有外部源接口'),
-                children: t('面板已更新，但这个正在运行的宿主进程是在更新之前启动的，所以它不认识 skillHubSearch。重启宿主（dsh 进程）后即可使用。'),
-              })
-              : h(Notice, {
-                tone: 'warn', icon: 'warn', title: t('连接 skillhub.cn 失败'), children: hub.error,
-                actions: [h(Btn, { key: 'retry', cls: 'sm', disabled: hub.loading, onClick: () => void searchHub(), children: t('重试') })],
-              }))
-            : h(SkillsEmpty, { text: hub.loading ? t('正在搜索…') : t('没有匹配的外部技能。') }))
-          : h('div', { className: 'dsh-mcp-grid' },
-              ...hub.items.map((item) => h(HubCard, {
-                key: item.slug,
-                entry: item,
-                installed: rows.some((row) => row.name === item.name || row.name === item.slug),
-                onInstall: (target) => {
-                  setEntry(target);
-                  setScope(installTarget?.id || '');
-                  setHubDetail(null);
-                  // 装之前拉一次详情：披露块要的是发布方认证与安全扫描，列表里没有。
-                  void (async () => {
-                    const result = await call('skillHubDetail', { slug: target.slug, locale: contentLocale() });
-                    setHubDetail(result.ok ? result : { pageUrl: target.pageUrl, publisher: null, security: null, requiresApiKey: target.requiresApiKey });
-                  })();
-                },
-              }))),
-        hub.error && hub.items.length > 0
-          ? h(Notice, {
-            tone: 'warn', icon: 'warn', title: t('加载更多失败'), children: hub.error,
-            actions: [h(Btn, { key: 'retry-more', cls: 'sm', disabled: hub.loadingMore, onClick: () => void loadMoreHub(), children: t('重试') })],
-          })
-          : null,
-        // 翻页区：显式按钮（兜底，键盘可达）。滚动到底的自动加载挂在上面那个滚动
-        // 容器的 onScroll 上——没有更多时整块消失，摆一个点不动的按钮比不摆更糟。
-        hubHasMore
-          ? h('div', { className: 'dsh-skills-hub-more' },
-              h(Btn, { cls: 'sm', disabled: hub.loadingMore, onClick: () => void loadMoreHub(), children: hub.loadingMore ? t('加载中…') : t('加载更多') }))
-          : null,
-        h('div', { className: 'dsh-skills-note' },
-          h('b', null, t('外部源，本插件未核验。')),
-          t('skillhub.cn 上的技能由任何人发布，条目里没有许可信息；安装前会把上游给的发布方认证与安全扫描结论摆出来，但那不等于本插件的审查结论。收录 ≠ 背书。')),
-      ),
+      ? renderSkillsManageView({
+        rows, visibleRows, groups, collapsedGroups, toggleGroup, selectedKey, selectRow, toggleRow,
+        busy, shadowed, twinCounts, load, query, setQuery, statusFilter, setStatusFilter, onImportFile,
+        selected, body, call, loadBody, toggleModelInvocable, toggleUserInvocable, removeRow,
+        sortKey, onSort,
+      })
+      : renderSkillsMarketView({
+        hub, hubCategory, setHubCategory, hubCategoryLabels,
+        marketDraft, setMarketDraft, hubKeyword, setHubKeyword,
+        searchHub, loadMoreHub, hubHasMore, rows, installTarget, scope, setEntry, setScope,
+        setHubDetail, loadHubDetail,
+      }),
     // 关闭时**真的卸载**，而不是进到组件内部再 return null：
     // 许可确认的勾选必须随弹窗一起消失。复用实例会让「关掉再开同一个技能」
     // 时 ack 仍是 true——那等于闸门白设。key 保证换一张卡也必是新实例。
@@ -10729,6 +11871,7 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
       onClose: () => { setEntry(null); setHubDetail(null); },
       onConfirm: confirmInstall,
       busy,
+      targetInvalid: installTargetInvalid,
       // 外部源：披露块用详情接口拿到的发布方/安全扫描；未到位时先按列表字段说「未提供」。
       external: entry.source === 'skillhub'
         ? {
@@ -10742,7 +11885,636 @@ const SkillsPanel = ({ call, workspaces, mode = 'manage', scopeFilter = 'all', o
   );
 };
 
-const McpOverlay = ({ call, callSkills, timer, pluginManager, connectionGeneration }) => {
+// ── 输出精简面（「精简」能力层）──────────────────────────────────────────────
+//
+// 只经 outputCompactor RPC 命名空间读写宿主状态，不耦合 MCP / ToolSearch / Skills。
+// 这是给普通用户的面：只展示模式、节省、趋势与原文回读。内部规则、评估器与估算器
+// 仍由宿主提供并自动工作，不在界面上出现。
+// 常量表只存中文原文，渲染点过 t()（满足 test/client-i18n.test.mjs）。
+
+const COMPACTOR_MODE_OPTIONS = [
+  {
+    id: 'off',
+    label: '关闭',
+    description: '保持原始输出',
+    about: '不处理工具输出，也不改写任何内容。',
+  },
+  {
+    id: 'shadow',
+    label: '只观察',
+    description: '看看能省多少',
+    about: '不改模型看到的输出，只记录预计能节省多少。',
+  },
+  {
+    id: 'active',
+    label: '开启精简',
+    description: '自动精简并保留原文',
+    about: '自动精简已支持的输出；需要时可按范围回读原文。',
+  },
+];
+
+function formatCompactorBytes(bytes) {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1) + ' MB';
+  if (bytes >= 1024) return (bytes / 1024).toFixed(bytes >= 100 * 1024 ? 0 : 1) + ' KB';
+  return String(Math.round(bytes)) + ' B';
+}
+
+function compactorNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function formatCompactorTokens(tokens) {
+  if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens < 0) return '—';
+  if (tokens >= 1000000) return (tokens / 1000000).toFixed(tokens >= 10000000 ? 0 : 1) + 'M';
+  if (tokens >= 1000) return (tokens / 1000).toFixed(tokens >= 100000 ? 0 : 1) + 'K';
+  return String(Math.round(tokens));
+}
+
+function formatCompactorShortDate(isoDate) {
+  if (typeof isoDate !== 'string') return '';
+  const parts = isoDate.split('-');
+  return parts.length === 3 ? parts[1] + '-' + parts[2] : isoDate;
+}
+
+function compactorSavingsRate(rawBytes, savedBytes) {
+  if (typeof rawBytes !== 'number' || rawBytes <= 0 || typeof savedBytes !== 'number' || savedBytes < 0) return null;
+  const pct = Math.min(100, Math.round((savedBytes / rawBytes) * 100));
+  return pct + '%';
+}
+
+function compactorSettingsSnapshot(value) {
+  const recall = value?.recall;
+  if (!value || !recall
+    || typeof recall.enabled !== 'boolean'
+    || !Number.isFinite(recall.ttlHours)
+    || !Number.isFinite(recall.maxTotalBytes)
+    || !Number.isFinite(recall.maxEntryBytes)) return null;
+  return {
+    mode: value.mode,
+    recall: {
+      enabled: recall.enabled,
+      ttlHours: recall.ttlHours,
+      maxTotalBytes: recall.maxTotalBytes,
+      maxEntryBytes: recall.maxEntryBytes,
+    },
+  };
+}
+
+function useCompactorState({ call, flash }) {
+  const [status, setStatus] = useState(null);
+  const [settings, setSettings] = useState(null);
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [error, setError] = useState('');
+  const mountedRef = useRef(true);
+  const readSequence = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      readSequence.current += 1;
+    };
+  }, []);
+
+  const load = useCallback(async (notify = false) => {
+    const sequence = ++readSequence.current;
+    if (typeof call !== 'function') {
+      if (!mountedRef.current || sequence !== readSequence.current) return;
+      setLoading(false);
+      setError(t('输出精简服务未连接'));
+      return;
+    }
+    setLoading(true);
+    try {
+      const [statusRes, settingsRes, statsRes] = await Promise.all([
+        call('status'),
+        call('settings'),
+        call('stats'),
+      ]);
+      if (!mountedRef.current || sequence !== readSequence.current) return;
+      if (!statusRes?.ok) throw new Error(statusRes?.error || t('读取输出精简状态失败'));
+      if (!settingsRes?.ok) throw new Error(settingsRes?.error || t('读取输出精简配置失败'));
+      if (!statsRes?.ok) throw new Error(statsRes?.error || t('读取输出精简统计失败'));
+      setStatus(statusRes);
+      setSettings(settingsRes.settings || null);
+      setStats(statsRes);
+      setError('');
+      if (notify && flash) flash(t('已刷新输出精简状态'));
+    } catch (err) {
+      if (!mountedRef.current || sequence !== readSequence.current) return;
+      setError(String(err?.message || err));
+    } finally {
+      if (mountedRef.current && sequence === readSequence.current) setLoading(false);
+    }
+  }, [call, flash]);
+
+  useEffect(() => { load(false); }, [load]);
+
+  const applySnapshotResponse = useCallback((res) => {
+    if (res?.settings) setSettings(res.settings);
+    setStatus((prev) => {
+      if (!prev) return prev;
+      const live = res?.liveSettings;
+      const nextMode = live?.mode ?? res?.settings?.mode ?? prev.mode;
+      return {
+        ...prev,
+        mode: nextMode,
+        recall: live?.recall ?? res?.settings?.recall ?? prev.recall,
+        effectiveSettings: res?.effectiveSettings ?? res?.settings ?? prev.effectiveSettings,
+        liveSettings: live ?? prev.liveSettings,
+        runtimeMismatch: typeof res?.runtimeMismatch === 'boolean' ? res.runtimeMismatch : prev.runtimeMismatch,
+        recallToolRegistered: typeof res?.recallToolRegistered === 'boolean'
+          ? res.recallToolRegistered
+          : prev.recallToolRegistered,
+      };
+    });
+  }, []);
+
+  const applySettings = useCallback(async (patch, successMessage) => {
+    if (typeof call !== 'function') return null;
+    const expectedSettings = compactorSettingsSnapshot(settings);
+    if (!expectedSettings) {
+      const message = t('无法确认当前设置快照，请刷新后重试');
+      setError(message);
+      if (flash) flash(message, 'err');
+      return null;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const res = await call('updateSettings', { settings: patch, expectedSettings });
+      if (!mountedRef.current) return null;
+      if (!res?.ok) throw new Error(res?.error || t('保存输出精简配置失败'));
+      applySnapshotResponse(res);
+      const diag = Array.isArray(res.diagnostics) && res.diagnostics.length > 0 ? res.diagnostics[0] : '';
+      if (flash) flash(diag ? t('{message} · 提示：{detail}', { message: successMessage, detail: diag }) : successMessage, diag ? 'warn' : 'ok');
+      return res;
+    } catch (err) {
+      const raw = String(err?.message || err);
+      const conflictMessage = raw === '输出精简设置已在其他窗口更新，请刷新后同步或切换'
+        ? t('输出精简设置已在其他窗口更新，请刷新后同步或切换')
+        : '';
+      const conflict = conflictMessage !== '';
+      if (conflict) await load(false);
+      if (!mountedRef.current) return null;
+      const msg = conflict ? conflictMessage : raw;
+      setError(msg);
+      if (flash) flash(msg, 'err');
+      return null;
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
+  }, [call, flash, load, applySnapshotResponse, settings]);
+
+  const setMode = useCallback((nextMode) => {
+    if (!nextMode) return;
+    const savedMode = settings?.mode ?? status?.effectiveSettings?.mode ?? status?.mode ?? 'off';
+    const liveMode = status?.liveSettings?.mode ?? status?.mode ?? settings?.mode ?? 'off';
+    if (nextMode === savedMode && nextMode === liveMode) return;
+    const option = COMPACTOR_MODE_OPTIONS.find((item) => item.id === nextMode);
+    applySettings({ mode: nextMode }, t('已切换为「{mode}」', { mode: t(option ? option.label : nextMode) }));
+  }, [settings, status, applySettings]);
+
+  const syncLiveSettings = useCallback(async () => {
+    if (typeof call !== 'function') return null;
+    setSaving(true);
+    setError('');
+    try {
+      const res = await call('syncLive');
+      if (!mountedRef.current) return null;
+      if (!res?.ok) throw new Error(res?.error || t('同步已保存设置失败'));
+      applySnapshotResponse(res);
+      if (res.runtimeMismatch === true) throw new Error(t('同步已保存设置失败'));
+      if (flash) flash(t('已同步运行设置'));
+      return res;
+    } catch (err) {
+      if (!mountedRef.current) return null;
+      const msg = String(err?.message || err);
+      setError(msg);
+      if (flash) flash(msg, 'err');
+      return null;
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
+  }, [call, flash, applySnapshotResponse]);
+
+  const clearSidecar = useCallback(async () => {
+    if (typeof call !== 'function') return;
+    setClearing(true);
+    setError('');
+    try {
+      const res = await call('clearSidecar');
+      if (!mountedRef.current) return;
+      if (!res?.ok) throw new Error(res?.error || t('清理原文缓存失败'));
+      if (res.sidecar) {
+        setStatus((prev) => (prev ? {
+          ...prev,
+          sidecar: res.sidecar,
+          ...(typeof res.recallToolRegistered === 'boolean'
+            ? { recallToolRegistered: res.recallToolRegistered }
+            : {}),
+        } : prev));
+        setStats((prev) => (prev ? { ...prev, sidecar: res.sidecar } : prev));
+      }
+      if (flash) flash(t('已清理 {count} 条原文缓存', { count: res.removed ?? 0 }));
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const msg = String(err?.message || err);
+      setError(msg);
+      if (flash) flash(msg, 'err');
+    } finally {
+      if (mountedRef.current) setClearing(false);
+    }
+  }, [call, flash]);
+
+  return {
+    status,
+    settings,
+    stats,
+    loading,
+    saving,
+    clearing,
+    error,
+    load,
+    setMode,
+    syncLiveSettings,
+    clearSidecar,
+  };
+}
+
+const CompactorFace = ({ call, flash }) => {
+  const {
+    status,
+    settings,
+    stats,
+    loading,
+    saving,
+    clearing,
+    error,
+    load,
+    setMode,
+    syncLiveSettings,
+    clearSidecar,
+  } = useCompactorState({ call, flash });
+
+  const liveSettings = status?.liveSettings ?? null;
+  const savedSettingsView = settings ?? status?.effectiveSettings ?? null;
+  const activeMode = liveSettings?.mode ?? status?.mode ?? settings?.mode ?? 'off';
+  const savedMode = settings?.mode ?? status?.effectiveSettings?.mode ?? activeMode;
+  const settingsSignature = (value) => value && typeof value === 'object'
+    ? JSON.stringify({
+      mode: value.mode ?? null,
+      recall: value.recall ?? null,
+    })
+    : '';
+  const runtimeMismatch = status?.runtimeMismatch === true
+    || (liveSettings !== null && savedSettingsView !== null
+      && settingsSignature(liveSettings) !== settingsSignature(savedSettingsView));
+  const compactorModeLabel = (mode) => t(
+    (COMPACTOR_MODE_OPTIONS.find((option) => option.id === mode) || { label: mode }).label,
+  );
+  const sidecar = stats?.sidecar ?? status?.sidecar ?? { count: 0, totalBytes: 0, directory: '' };
+  const wasm = status?.wasm ?? null;
+  const shadowView = activeMode === 'shadow';
+
+  const statsData = stats ?? {};
+  const totalCalls = compactorNumber(statsData.totalCalls);
+  const replaced = compactorNumber(statsData.replaced);
+  const shadowMatches = compactorNumber(statsData.shadowMatches);
+  const recalled = compactorNumber(statsData.recalled);
+  const rawBytes = compactorNumber(statsData.rawBytes);
+  const savedBytes = compactorNumber(statsData.savedBytes);
+  const shadowRawBytes = compactorNumber(statsData.shadowRawBytes);
+  const shadowSavedBytes = compactorNumber(statsData.shadowSavedBytes);
+  const shadowSavedTokens = compactorNumber(statsData.shadowSavedTokens);
+  const recallBytes = compactorNumber(statsData.recallBytes);
+  const recallRequestBytes = compactorNumber(statsData.recallRequestBytes);
+  const recallCostBytes = recallBytes !== null && recallRequestBytes !== null
+    ? recallBytes + recallRequestBytes
+    : (recallBytes !== null ? recallBytes : null);
+  const netSavedBytes = compactorNumber(statsData.netSavedBytes);
+  const savedTokens = compactorNumber(statsData.savedTokens);
+  const savingsPct = compactorSavingsRate(rawBytes, savedBytes);
+  const shadowSavingsPct = compactorSavingsRate(shadowRawBytes, shadowSavedBytes);
+  const auditErrors = (Number(statsData.auditReadErrors) || 0) + (Number(statsData.auditWriteErrors) || 0);
+
+  const daily = Array.isArray(statsData.daily) ? statsData.daily : [];
+  const todayEntry = daily.length > 0 ? daily[daily.length - 1] : null;
+  const activeToday = compactorNumber(todayEntry?.savedTokens);
+  const activeValues = daily.map((day) => compactorNumber(day.savedTokens)).filter((value) => value !== null);
+  const activePeak = activeValues.length > 0 ? Math.max(...activeValues) : null;
+  const shadowToday = compactorNumber(todayEntry?.shadowSavedTokens);
+  const shadowValues = daily.map((day) => compactorNumber(day.shadowSavedTokens)).filter((value) => value !== null);
+  const shadowPeak = shadowValues.length > 0 ? Math.max(...shadowValues) : null;
+  const hasActiveDaily = daily.some((day) => day.observed !== false
+    && ((compactorNumber(day.activeCalls) ?? 0) > 0
+      || (compactorNumber(day.savedTokens) ?? 0) > 0
+      || (Array.isArray(day.metrics?.activeEstimators) && day.metrics.activeEstimators.length > 0)));
+  const hasShadowDaily = daily.some((day) => day.observed !== false
+    && ((compactorNumber(day.shadowCalls) ?? 0) > 0
+      || (compactorNumber(day.shadowSavedTokens) ?? 0) > 0
+      || (Array.isArray(day.metrics?.shadowEstimators) && day.metrics.shadowEstimators.length > 0)));
+
+  const renderDailyChart = () => {
+    const peak = shadowView ? shadowPeak : activePeak;
+    const hasValues = peak > 0;
+    const today = shadowView ? shadowToday : activeToday;
+    const valueOf = (day) => (shadowView
+      ? (compactorNumber(day.shadowSavedTokens) ?? 0)
+      : (compactorNumber(day.savedTokens) ?? 0));
+    const tipOf = (day) => {
+      if (day.observed === false) return t('{date}：未采样', { date: day.date });
+      if (shadowView) {
+        const tokens = compactorNumber(day.shadowSavedTokens);
+        if (tokens === null) return t('{date}：未采样', { date: day.date });
+        return tokens > 0
+          ? t('{date}：预计可省 {tokens} token（命中 {shadow} 次）', {
+            date: day.date,
+            tokens: formatCompactorTokens(tokens),
+            shadow: day.shadowMatches ?? '—',
+          })
+          : t('{date}：0 token', { date: day.date });
+      }
+      const tokens = compactorNumber(day.savedTokens);
+      if (tokens === null) return t('{date}：未采样', { date: day.date });
+      return tokens > 0
+        ? t('{date}：节省 {tokens} token（精简 {replaced} 次 · {bytes}）', {
+          date: day.date,
+          tokens: formatCompactorTokens(tokens),
+          replaced: day.replaced ?? '—',
+          bytes: formatCompactorBytes(day.savedBytes),
+        })
+        : t('{date}：0 token', { date: day.date });
+    };
+    return h('div', { className: 'dsh-mcp-compactor-chart' },
+      h('div', { className: 'dsh-mcp-compactor-chart-head' },
+        h('div', { className: 'dsh-mcp-compactor-chart-title-wrap' },
+          h('span', { className: 'dsh-mcp-compactor-chart-title' },
+            shadowView
+              ? t('每日预计节省 Token（近 {days} 天）', { days: daily.length })
+              : t('每日节省 Token（近 {days} 天）', { days: daily.length })),
+          h('span', { className: 'dsh-mcp-compactor-chart-legend' },
+            h('span', { className: 'dsh-mcp-compactor-legend-item' },
+              h('span', { className: 'dsh-mcp-compactor-legend-dot ' + (shadowView ? 'is-shadow' : 'is-active') }),
+              shadowView ? t('预计节省') : t('实际节省'),
+            ),
+          ),
+        ),
+        h('span', { className: 'dsh-mcp-compactor-card-meta' },
+          shadowView
+            ? t('今日预计 {today} · 峰值 {peak}', {
+              today: formatCompactorTokens(shadowToday),
+              peak: formatCompactorTokens(shadowPeak),
+            })
+            : t('今日 {today} · 峰值 {peak}', {
+              today: formatCompactorTokens(activeToday),
+              peak: formatCompactorTokens(activePeak),
+            })),
+      ),
+      h('div', {
+        className: 'dsh-mcp-compactor-chart-bars' + (hasValues ? '' : ' is-empty'),
+        role: 'img',
+        'aria-label': shadowView
+          ? t('近 {days} 天每日预计节省 Token 柱状图', { days: daily.length })
+          : t('近 {days} 天每日节省 Token 柱状图', { days: daily.length }),
+      },
+        daily.map((day) => {
+          const value = valueOf(day);
+          const heightPct = hasValues && value > 0
+            ? Math.max(8, Math.round((value / peak) * 100))
+            : 0;
+          return h('span', {
+            key: day.date,
+            className: 'dsh-mcp-compactor-bar-slot',
+            title: tipOf(day),
+          },
+            heightPct > 0
+              ? h('span', {
+                className: 'dsh-mcp-compactor-bar-fill' + (shadowView ? ' is-shadow' : ''),
+                style: { height: heightPct + '%' },
+              })
+              : h('span', { className: 'dsh-mcp-compactor-bar-empty' }),
+          );
+        }),
+      ),
+      h('div', { className: 'dsh-mcp-compactor-chart-axis' },
+        h('span', null, formatCompactorShortDate(daily[0].date)),
+        daily.length >= 6
+          ? h('span', null, formatCompactorShortDate(daily[Math.floor(daily.length / 2)].date))
+          : null,
+        h('span', null, t('今天 ({date})', { date: formatCompactorShortDate(daily[daily.length - 1].date) })),
+      ),
+    );
+  };
+
+  return h('div', { className: 'dsh-mcp-compactor' },
+    h('div', { className: 'dsh-mcp-compactor-head' },
+      h('div', { className: 'dsh-mcp-compactor-title-wrap' },
+        h('div', { className: 'dsh-mcp-compactor-title' },
+          t('输出精简'),
+          h(HintMarker, { text: t('在工具执行后精简输出，原始内容会保留，需要时可以按需回读。不改写命令，也不需要安装外部工具。') }),
+        ),
+      ),
+      h('div', { className: 'dsh-mcp-compactor-head-right' },
+        h(Btn, {
+          cls: 'sm',
+          icon: 'refresh',
+          onClick: () => load(true),
+          disabled: loading || saving,
+          children: loading ? t('刷新中…') : t('刷新'),
+        }),
+      ),
+    ),
+
+    error
+      ? h(Notice, {
+        tone: 'err',
+        icon: 'warn',
+        title: t('输出精简状态不可用'),
+        children: error,
+        actions: [h(Btn, { key: 'retry', cls: 'sm', onClick: () => load(false), disabled: loading, children: t('重试') })],
+      })
+      : null,
+
+    runtimeMismatch
+      ? h(Notice, {
+        tone: 'warn',
+        icon: 'warn',
+        title: t('运行状态与保存设置不一致'),
+        children: activeMode !== savedMode
+          ? t('当前实例仍按「{live}」执行，已保存设置为「{saved}」。请显式停用当前运行或同步已保存设置。', {
+            live: compactorModeLabel(activeMode),
+            saved: compactorModeLabel(savedMode),
+          })
+          : t('当前实例的运行设置与已保存设置不同。请显式同步已保存设置。'),
+        actions: [
+          activeMode !== 'off'
+            ? h(Btn, {
+              key: 'stop-live',
+              cls: 'sm',
+              disabled: saving || loading,
+              onClick: () => setMode('off'),
+              children: t('停用当前运行'),
+            })
+            : null,
+          h(Btn, {
+            key: 'sync-live',
+            cls: 'sm',
+            disabled: saving || loading,
+            onClick: syncLiveSettings,
+            children: t('同步已保存设置'),
+          }),
+        ],
+      })
+      : null,
+
+    wasm?.degraded
+      ? h(Notice, {
+        tone: 'warn',
+        icon: 'warn',
+        title: t('暂时无法精简'),
+        children: t('输出会保持原样，工具仍可正常使用。'),
+      })
+      : null,
+
+    loading && !status
+      ? h(Notice, {
+        tone: 'info',
+        icon: 'refresh',
+        title: t('正在读取输出精简状态…'),
+      })
+      : null,
+
+    auditErrors > 0
+      ? h(Notice, {
+        tone: 'warn',
+        icon: 'warn',
+        title: t('部分统计可能不准确'),
+        children: t('有 {count} 次统计记录写入失败，保存的记录可能不完整。', { count: auditErrors }),
+      })
+      : null,
+
+    h('div', { className: 'dsh-mcp-compactor-card' },
+      h('div', { className: 'dsh-mcp-compactor-card-head' },
+        h('div', { className: 'dsh-mcp-compactor-card-title' }, t('运行模式')),
+        h('span', { className: 'dsh-mcp-compactor-card-meta' }, t('保存后立即生效')),
+      ),
+      h('div', { className: 'dsh-mcp-compactor-modes', role: 'radiogroup', 'aria-label': t('运行模式') },
+        COMPACTOR_MODE_OPTIONS.map((option) => {
+          const selected = activeMode === option.id;
+          return h('button', {
+            key: option.id,
+            type: 'button',
+            role: 'radio',
+            'aria-checked': selected,
+            title: t(option.about),
+            className: 'dsh-mcp-compactor-mode' + (selected ? ' sel' : ''),
+            disabled: saving || loading,
+            onClick: () => setMode(option.id),
+          },
+            h('span', { className: 'dsh-mcp-compactor-mode-name' }, t(option.label)),
+            h('span', { className: 'dsh-mcp-compactor-mode-desc' }, t(option.description)),
+          );
+        }),
+      ),
+      h('div', { className: 'dsh-mcp-compactor-note' },
+        t('开启后会自动识别并精简受支持的命令、测试与构建输出，无需手动配置。')),
+    ),
+
+    h('div', { className: 'dsh-mcp-compactor-card' },
+      h('div', { className: 'dsh-mcp-compactor-card-head' },
+        h('div', { className: 'dsh-mcp-compactor-card-title' }, shadowView ? t('预计节省') : t('实际节省')),
+        totalCalls !== null && totalCalls > 0
+          ? h('span', { className: 'dsh-mcp-compactor-card-meta' }, t('共观察 {count} 次调用', { count: totalCalls }))
+          : null,
+      ),
+      shadowView
+        ? h('div', { className: 'dsh-mcp-compactor-stats-strip' },
+          h('div', { className: 'dsh-mcp-ctx-stat' },
+            h('div', { className: 'dsh-mcp-ctx-stat-value' }, formatCompactorBytes(shadowSavedBytes)),
+            h('div', { className: 'dsh-mcp-ctx-stat-label' }, t('预计可减少')),
+            h('div', { className: 'dsh-mcp-ctx-stat-note' },
+              shadowSavedBytes === null
+                ? t('数据未知')
+                : shadowSavingsPct
+                  ? t('约可缩减 {rate} · 命中 {count} 次', { rate: shadowSavingsPct, count: shadowMatches ?? '—' })
+                  : t('命中 {count} 次', { count: shadowMatches ?? '—' })),
+          ),
+          h('div', { className: 'dsh-mcp-ctx-stat' },
+            h('div', { className: 'dsh-mcp-ctx-stat-value' }, formatCompactorTokens(shadowSavedTokens)),
+            h('div', { className: 'dsh-mcp-ctx-stat-label' }, t('预计节省 Token')),
+            h('div', { className: 'dsh-mcp-ctx-stat-note' }, t('按输出文本估算')),
+          ),
+          h('div', { className: 'dsh-mcp-ctx-stat' },
+            h('div', { className: 'dsh-mcp-ctx-stat-value' }, shadowMatches === null ? '—' : String(shadowMatches)),
+            h('div', { className: 'dsh-mcp-ctx-stat-label' }, t('预计精简次数')),
+            h('div', { className: 'dsh-mcp-ctx-stat-note' }, t('未改动模型看到的输出')),
+          ),
+        )
+        : h('div', { className: 'dsh-mcp-compactor-stats-strip' },
+          h('div', { className: 'dsh-mcp-ctx-stat' },
+            h('div', { className: 'dsh-mcp-ctx-stat-value' }, formatCompactorBytes(savedBytes)),
+            h('div', { className: 'dsh-mcp-ctx-stat-label' }, t('实际减少')),
+            h('div', { className: 'dsh-mcp-ctx-stat-note' },
+              savedBytes === null
+                ? t('数据未知')
+                : replaced !== null && replaced > 0
+                  ? (savingsPct
+                    ? t('缩减 {rate} · 精简 {count} 次', { rate: savingsPct, count: replaced })
+                    : t('已精简 {count} 次', { count: replaced }))
+                  : t('还没有精简过输出')),
+          ),
+          h('div', { className: 'dsh-mcp-ctx-stat' },
+            h('div', { className: 'dsh-mcp-ctx-stat-value' }, formatCompactorTokens(savedTokens)),
+            h('div', { className: 'dsh-mcp-ctx-stat-label' }, t('节省 Token')),
+            h('div', { className: 'dsh-mcp-ctx-stat-note' },
+              savedTokens === null ? t('数据未知') : t('按输出文本估算')),
+          ),
+          h('div', { className: 'dsh-mcp-ctx-stat' },
+            h('div', { className: 'dsh-mcp-ctx-stat-value' },
+              netSavedBytes === null ? '—' : formatCompactorBytes(Math.abs(netSavedBytes))),
+            h('div', { className: 'dsh-mcp-ctx-stat-label' },
+              netSavedBytes !== null && netSavedBytes < 0 ? t('回读后多用') : t('回读后净节省')),
+            h('div', { className: 'dsh-mcp-ctx-stat-note' },
+              netSavedBytes === null
+                ? t('数据未知')
+                : recalled !== null && recalled > 0
+                  ? (recallCostBytes !== null
+                    ? t('回读 {count} 次 · 回读 {bytes}', { count: recalled, bytes: formatCompactorBytes(recallCostBytes) })
+                    : t('回读 {count} 次', { count: recalled }))
+                  : t('未回读原文')),
+          ),
+        ),
+      daily.length > 0 && (shadowView ? hasShadowDaily : hasActiveDaily)
+        ? renderDailyChart()
+        : h('div', { className: 'dsh-mcp-compactor-note' }, t('还没有可显示的每日趋势')),
+    ),
+
+    h('div', { className: 'dsh-mcp-compactor-card' },
+      h('div', { className: 'dsh-mcp-compactor-card-head' },
+        h('div', { className: 'dsh-mcp-compactor-card-title' }, t('原文回读')),
+        h('span', { className: 'dsh-mcp-compactor-card-meta' },
+          t('已保留 {count} 条 · {bytes}', { count: sidecar.count ?? 0, bytes: formatCompactorBytes(sidecar.totalBytes ?? 0) })),
+      ),
+      h('div', { className: 'dsh-mcp-compactor-sidecar-meta' },
+        h('span', null, t('已保留 {count} 条', { count: sidecar.count ?? 0 })),
+        h('span', null, t('占用空间 {bytes}', { bytes: formatCompactorBytes(sidecar.totalBytes ?? 0) })),
+        h(Btn, {
+          cls: 'sm',
+          icon: 'trash',
+          disabled: clearing || loading || (sidecar.count ?? 0) === 0,
+          onClick: clearSidecar,
+          children: clearing ? t('清理中…') : t('清理缓存'),
+        }),
+      ),
+    ),
+  );
+};
+const McpOverlay = ({ remotes, timer, pluginManager, connectionGeneration }) => {
   const open = usePanelOpen();
   const mode = useEntryMode();
   const seats = overlaySeats(mode, open);
@@ -10817,7 +12589,7 @@ const McpOverlay = ({ call, callSkills, timer, pluginManager, connectionGenerati
   return h(
     React2.Fragment,
     null,
-    seats.panel ? h(McpTab, { call, callSkills, timer, pluginManager, connectionGeneration, onClose: () => panelVisibility.set(false), floating: true }) : null,
+    seats.panel ? h(McpTab, { remotes, timer, pluginManager, connectionGeneration, onClose: () => panelVisibility.set(false), floating: true }) : null,
     seats.fab ? h(
       'button',
       {
@@ -10961,9 +12733,23 @@ const MCP_CONTRIBUTION = {
     sk('skillHubCategories', [skParam('payload', 'SkillPayload')], 'SkillHubCategoriesResult'),
     sk('skillHubInstall', [skParam('payload', 'SkillPayload')], 'SkillMutationResult'),
     sk('conflictingManager', [], 'SkillConflictResult'),
+    { id: 'dsh-toolbox-ui#outputCompactor/status', service: 'outputCompactor', namespace: 'outputCompactor', method: 'status', invocation: { kind: 'direct' }, parameters: [], result: mcpCodec('CompactorStatusResult') },
+    { id: 'dsh-toolbox-ui#outputCompactor/settings', service: 'outputCompactor', namespace: 'outputCompactor', method: 'settings', invocation: { kind: 'direct' }, parameters: [], result: mcpCodec('CompactorSettingsResult') },
+    { id: 'dsh-toolbox-ui#outputCompactor/updateSettings', service: 'outputCompactor', namespace: 'outputCompactor', method: 'updateSettings', invocation: { kind: 'direct' }, parameters: [mcpParam('payload', 'CompactorSettingsPayload')], result: mcpCodec('CompactorUpdateResult') },
+    { id: 'dsh-toolbox-ui#outputCompactor/stats', service: 'outputCompactor', namespace: 'outputCompactor', method: 'stats', invocation: { kind: 'direct' }, parameters: [], result: mcpCodec('CompactorStatsResult') },
+    { id: 'dsh-toolbox-ui#outputCompactor/startEvaluation', service: 'outputCompactor', namespace: 'outputCompactor', method: 'startEvaluation', invocation: { kind: 'direct' }, parameters: [mcpParam('payload', 'CompactorEvaluationPayload')], result: mcpCodec('CompactorEvaluationResult') },
+    { id: 'dsh-toolbox-ui#outputCompactor/stopEvaluation', service: 'outputCompactor', namespace: 'outputCompactor', method: 'stopEvaluation', invocation: { kind: 'direct' }, parameters: [], result: mcpCodec('CompactorEvaluationResult') },
+    { id: 'dsh-toolbox-ui#outputCompactor/syncLive', service: 'outputCompactor', namespace: 'outputCompactor', method: 'syncLive', invocation: { kind: 'direct' }, parameters: [], result: mcpCodec('CompactorUpdateResult') },
+    { id: 'dsh-toolbox-ui#outputCompactor/clearSidecar', service: 'outputCompactor', namespace: 'outputCompactor', method: 'clearSidecar', invocation: { kind: 'direct' }, parameters: [], result: mcpCodec('CompactorClearResult') },
     // <rpc-contract:end>
   ].map((descriptor) => ({ ...descriptor, sourceLocation: { file: 'dsh-toolbox-ui/lib/typert.js', line: 7, column: 1 } }))
 };
+function associatedRemote(ctx, namespace) {
+  if (typeof ctx?.get !== 'function') return null;
+  // Cordis 4.2.2-alpha 起规范名是 remote:<namespace>，旧点号仍由宿主归一化；
+  // 4.2.1 只认点号，所以这里先取规范名，再取兼容名。
+  return ctx.get('remote:' + namespace) ?? ctx.get('remote.' + namespace) ?? null;
+}
 async function apply(ctx) {
   // 文案层接线**排在整个 apply 最前面**（早于 await，也早于任何组件注册）：
   //   · 早于组件注册：槽位一注册就渲染，渲染时 t() 已经在用 localeT 了——晚接线会让
@@ -11007,7 +12793,7 @@ async function apply(ctx) {
     // 检测失败一律视为「无冲突」（fail-open，SPEC 约束 10）——见 callSkills 的降级形态。
     let conflict = null;
     try {
-      const svc = typeof ctx.get === 'function' ? ctx.get('remote.skillsManager') : null;
+      const svc = associatedRemote(ctx, 'skillsManager');
       if (svc && typeof svc.conflictingManager === 'function') {
         const probe = await svc.conflictingManager();
         const value = probe && probe.ok ? probe.value : probe;
@@ -11023,27 +12809,20 @@ async function apply(ctx) {
     // 合并同时也让 client-lifecycle 的 document.styles.length === 1 断言继续成立。
     disposeCss = __injectCss(MCP_CSS + '\n' + SKILLS_CSS);
     timer = createTimer();
-    const call = async (method, args) => {
-      // 服务名从**生成段**读（`lib/rpc-contract.js` 的 MCP_SERVICE），不在这里再写一遍：
-      // 曾经写死 `remote.mcpManager`，而那个名字是宿主自己的（0.2.2-rc.2 起被
-      // @deepseek-ai/dsh-mcp-manager 占用），两边撞名会让对方的插件起不来。
-      const svc = (typeof ctx.get === 'function' ? ctx.get('remote.' + MCP_CONTRIBUTION.descriptors[0].namespace) : null) || null;
-      if (!svc || typeof svc[method] !== 'function') return { ok: false, error: t('MCP 市场服务未连接（面板仍可用）') };
+    const createRemoteCall = (namespace, getOfflineMessage) => async (method, args) => {
+      const svc = associatedRemote(ctx, namespace);
+      if (!svc || typeof svc[method] !== 'function') return { ok: false, error: getOfflineMessage() };
       const r = args === undefined || args === null ? await svc[method]() : await svc[method](args);
       if (r && r.ok) return { ok: true, ...((r.value && typeof r.value === 'object') ? r.value : {}) };
       if (r && !r.ok) return { ok: false, error: (r.error && (r.error.message || r.error.code)) || t('调用失败') };
       return r;
     };
-    // 技能侧**独立的** call：skillsManager 与 mcpManager 是两个服务，取不到时降级成
-    // 「技能服务未连接」，MCP 面板照常可用（SPEC 约束 16：宿主可禁用 dsh-skill 内置插件，
-    // 那种 profile 里技能面必须只是不可用，不能连累 MCP 面）。
-    const callSkills = async (method, args) => {
-      const svc = (typeof ctx.get === 'function' ? ctx.get('remote.skillsManager') : null) || null;
-      if (!svc || typeof svc[method] !== 'function') return { ok: false, error: t('技能服务未连接（需要宿主挂载 dsh-skill）') };
-      const r = args === undefined || args === null ? await svc[method]() : await svc[method](args);
-      if (r && r.ok) return { ok: true, ...((r.value && typeof r.value === 'object') ? r.value : {}) };
-      if (r && !r.ok) return { ok: false, error: (r.error && (r.error.message || r.error.code)) || t('调用失败') };
-      return r;
+    // 统一 remotes 映射：各能力面各自连接独立命名空间，任一服务缺席只降级对应能力面。
+    // MCP 服务名从生成段读（`lib/rpc-contract.js` 的 MCP_SERVICE），不在这里重复写死。
+    const remotes = {
+      mcp: createRemoteCall(MCP_CONTRIBUTION.descriptors[0].namespace, () => t('MCP 市场服务未连接（面板仍可用）')),
+      skills: createRemoteCall('skillsManager', () => t('技能服务未连接（需要宿主挂载 dsh-skill）')),
+      compactor: createRemoteCall('outputCompactor', () => t('输出精简服务未连接')),
     };
     // 一键升级要用官方 pluginManager，而它只在 apply 的 ctx 上取得到（面板组件拿不到 ctx——
     // 它的 props 来自 slot 的 inject）。所以在这里取好、随 inject 传进面板，与 call 同一手法；
@@ -11055,7 +12834,7 @@ async function apply(ctx) {
       );
       return cleanup;
     }
-    const pluginManager = (typeof ctx.get === 'function' ? ctx.get('remote.' + UPGRADE_NAMESPACE) : null)
+    const pluginManager = associatedRemote(ctx, UPGRADE_NAMESPACE)
       || (ctx.remote && ctx.remote[UPGRADE_NAMESPACE])
       || null;
     // 同一个 Remote 和 call 可以跨物理重连；ContextFace 直接订阅公开的连接代次。
@@ -11063,7 +12842,7 @@ async function apply(ctx) {
     const connectionGeneration = typeof generation?.getSnapshot === 'function' && typeof generation.subscribe === 'function'
       ? generation : undefined;
     ctx.slots.inject('shell.overlay', () =>
-      ctx.slots.register({ name: 'shell.overlay', id: 'mcp-fab', order: 1000, label: () => t('工具箱'), inject: () => ({ call, callSkills, timer, pluginManager, connectionGeneration }) }, McpOverlay),
+      ctx.slots.register({ name: 'shell.overlay', id: 'mcp-fab', order: 1000, label: () => t('工具箱'), inject: () => ({ remotes, timer, pluginManager, connectionGeneration }) }, McpOverlay),
     );
     // 官方标准侧栏入口（sidebar.footer.action，0.1.5 起声明）：与悬浮按钮共享同一个
       // 面板和开关状态。用 inject 而不是直接 register：它声明感知，会等侧边栏把 slot 声明出来
@@ -11087,6 +12866,8 @@ async function apply(ctx) {
 // 插件声明式依赖。局部名特意不叫 `inject`：所有分片拼进**同一个工厂作用域**，
 // 顶层 `const inject` 会让 `ctx.inject(...)`（20-locale.js 的迟到 locale 补接）在
 // 「分片依赖方向」扫描里被当成对后置分片的引用——那是属性名，不是这个模块的符号。
+// inject 保留点号：它同时被 4.2.1 识别，并在新 Cordis 中被 normalizeServiceName 归一到
+// remote:pluginManager；静态依赖无法同时声明两套名字，否则旧宿主会永久等一个不存在的服务。
 const pluginInject = ['slots', 'remote', 'typert', 'remote.pluginManager'];
 exports.apply = apply;
 exports.inject = pluginInject;

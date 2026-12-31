@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "migrations": [
+    {
+      "engine": "openai",
+      "packageName": "dsh-free-search-engine-openai",
+      "movedIn": "1.3.3",
+      "requiresKey": ["OPENAI_API_KEY"],
+      "legacyConfigFields": { "OPENAI_API_KEY": "openaiApiKey" }
+    },
+    {
+      "engine": "gemini",
+      "packageName": "dsh-free-search-engine-gemini",
+      "movedIn": "1.3.3",
+      "requiresKey": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+      "legacyConfigFields": { "GEMINI_API_KEY": "geminiApiKey" }
+    },
+    {
+      "engine": "claude",
+      "packageName": "dsh-free-search-engine-claude",
+      "movedIn": "1.3.3",
+      "requiresKey": ["ANTHROPIC_API_KEY"],
+      "legacyConfigFields": { "ANTHROPIC_API_KEY": "claudeApiKey" }
+    },
+    {
+      "engine": "specstream",
+      "packageName": "dsh-free-search-engine-specstream",
+      "movedIn": "1.7.10",
+      "requiresKey": ["SPECSTREAM_API_KEY"],
+      "legacyConfigFields": { "SPECSTREAM_API_KEY": "specstreamApiKey" }
+    },
+    {
+      "engine": "tapline",
+      "packageName": "dsh-free-search-engine-tapline",
+      "movedIn": "1.7.10",
+      "requiresKey": ["TAPLINE_API_KEY"],
+      "legacyConfigFields": { "TAPLINE_API_KEY": "taplineApiKey" }
+    }
+  ]
+}

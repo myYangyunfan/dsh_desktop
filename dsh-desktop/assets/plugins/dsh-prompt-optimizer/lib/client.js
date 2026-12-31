@@ -312,7 +312,7 @@ var import_react3 = require("react");
 
 // src/client/host-faces.ts
 async function sessionCatalog(ctx) {
-  const models = ctx.get("remote.models");
+  const models = ctx.get("remote:models") ?? ctx.get("remote.models");
   if (models) return models.catalog();
   const rpc = ctx.connection?.rpc;
   if (!rpc) return { ok: false, error: "\u8FDE\u63A5\u5C42 RPC \u901A\u9053\u5728\u5F53\u524D dsh \u7248\u672C\u7F3A\u5E2D" };

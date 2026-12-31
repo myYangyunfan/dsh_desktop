@@ -163,7 +163,7 @@ const TYPERT_HOST_STRICT_INSERT = [
 // 4b. descriptor 条目（原生 'workspace/unarchiveSession' 收尾之后插 deleteSession 条目；
 // 锚点取该条目的 sourceLocation(line 170) + 收尾两行，实测全文件唯一）。
 const TYPERT_HOST_INVOKE_ANCHOR = [
-  '      sourceLocation: {"file":"packages/api/workspace-controller/src/index.ts","line":172,"column":3},',
+  '      sourceLocation: {"file":"packages/api/workspace-controller/src/index.ts","line":207,"column":3},',
   '    },',
 ].join('\n');
 const TYPERT_HOST_INVOKE_INSERT = [

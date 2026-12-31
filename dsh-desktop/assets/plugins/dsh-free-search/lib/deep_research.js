@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFile } from "node:child_process";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { toolLanguageOf } from "./prompt_i18n.js";
 import { createResearchHost } from "./research_host.js";
@@ -119,7 +120,7 @@ export function reportPath(dir, query, date = new Date()) {
 }
 
 /** Markdown body used on disk: YAML frontmatter plus the extension's report. */
-export function reportDocument({ query, report, provider, sources = [], date = new Date(), timedOut = false }) {
+export function reportDocument({ query, report, provider, sources = [], date = new Date(), timedOut = false, runDir = "", citationPassRate = null }) {
   const front = [
     "---",
     `query: ${JSON.stringify(String(query ?? ""))}`,
@@ -127,17 +128,150 @@ export function reportDocument({ query, report, provider, sources = [], date = n
     `provider: ${JSON.stringify(String(provider ?? ""))}`,
     `sources: ${sources.length}`,
     ...(timedOut ? ["timedOut: true"] : []),
+    ...(runDir ? [`runDir: ${JSON.stringify(String(runDir))}`] : []),
+    ...(typeof citationPassRate === "number" ? [`citationPassRate: ${citationPassRate}`] : []),
     "---",
     "",
   ].join("\n");
   return `${front}${String(report ?? "").trim()}\n`;
 }
 
-export function writeReport({ dir, query, report, provider, sources = [], date = new Date(), timedOut = false } = {}) {
+export function writeReport({ dir, query, report, provider, sources = [], date = new Date(), timedOut = false, runDir = "", citationPassRate = null } = {}) {
   const target = reportPath(dir, query, date);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(target, reportDocument({ query, report, provider, sources, date, timedOut }), "utf8");
+  fs.writeFileSync(target, reportDocument({ query, report, provider, sources, date, timedOut, runDir, citationPassRate }), "utf8");
   return target;
+}
+
+/** Parse YAML frontmatter written by `reportDocument`. */
+export function parseReportFrontmatter(content) {
+  const raw = String(content ?? "");
+  const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+  const meta = {};
+  const body = m ? raw.slice(m[0].length) : raw;
+  if (m) {
+    for (const line of m[1].split(/\r?\n/)) {
+      const idx = line.indexOf(":");
+      if (idx < 0) continue;
+      const key = line.slice(0, idx).trim();
+      const val = line.slice(idx + 1).trim();
+      try {
+        meta[key] = JSON.parse(val);
+      } catch {
+        meta[key] = val;
+      }
+    }
+  }
+  return { meta, body };
+}
+
+/** List saved Markdown reports newest-first (read-only). */
+export function listReports(dir, limit = 20) {
+  const resolved = path.resolve(String(dir ?? ""));
+  if (!fs.existsSync(resolved)) return [];
+  let entries;
+  try {
+    entries = fs.readdirSync(resolved, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const files = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".md")) continue;
+    const full = path.join(resolved, entry.name);
+    try {
+      const stat = fs.statSync(full);
+      files.push({ name: entry.name, full, mtimeMs: stat.mtimeMs, size: stat.size });
+    } catch {
+      // Skip unreadable file.
+    }
+  }
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return files.slice(0, Math.max(1, Math.min(50, limit))).map((item) => {
+    let raw = "";
+    try {
+      raw = fs.readFileSync(item.full, "utf8").slice(0, 4096);
+    } catch {
+      raw = "";
+    }
+    const { meta, body } = parseReportFrontmatter(raw);
+    const summary = summarizeReport(body, 220);
+    return {
+      name: item.name,
+      path: item.full,
+      query: String(meta.query ?? item.name.replace(/\.md$/i, "")),
+      generated: typeof meta.generated === "string" ? meta.generated : new Date(item.mtimeMs).toISOString(),
+      provider: String(meta.provider ?? ""),
+      sources: Number.isFinite(Number(meta.sources)) ? Number(meta.sources) : 0,
+      timedOut: meta.timedOut === true,
+      citationPassRate: typeof meta.citationPassRate === "number" ? meta.citationPassRate : null,
+      runDir: String(meta.runDir ?? ""),
+      summary: summary.text,
+    };
+  });
+}
+
+function resolveReportTarget(dir, name) {
+  const raw = String(name ?? "");
+  const safeBase = path.basename(raw);
+  if (!safeBase || !safeBase.toLowerCase().endsWith(".md") || safeBase !== raw) {
+    throw new Error("invalid report name");
+  }
+  const root = path.resolve(String(dir ?? ""));
+  const target = path.resolve(root, safeBase);
+  if (path.dirname(target) !== root) {
+    throw new Error("report not found");
+  }
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch {
+    throw new Error("report not found");
+  }
+  if (!stat.isFile()) {
+    throw new Error("report not found");
+  }
+  return { safeBase, target };
+}
+
+/** Read a single report strictly inside `dir` (prevents path traversal). */
+export function readReportFile(dir, name) {
+  const { safeBase, target } = resolveReportTarget(dir, name);
+  const content = fs.readFileSync(target, "utf8");
+  const { meta, body } = parseReportFrontmatter(content);
+  return {
+    name: safeBase,
+    path: target,
+    meta,
+    body: body.trim(),
+  };
+}
+
+/** Delete a single report Markdown file strictly inside `dir`. */
+export function deleteReportFile(dir, name) {
+  const { safeBase, target } = resolveReportTarget(dir, name);
+  fs.unlinkSync(target);
+  return { name: safeBase, deleted: true };
+}
+
+/** Reveal a report file in the local file manager (no shell). */
+export function revealReportFile(dir, name, { execFileImpl = execFile, platform = process.platform } = {}) {
+  const { safeBase, target } = resolveReportTarget(dir, name);
+  let cmd;
+  let args;
+  if (platform === "win32") {
+    cmd = "explorer.exe";
+    args = [`/select,${target}`];
+  } else if (platform === "darwin") {
+    cmd = "open";
+    args = ["-R", target];
+  } else {
+    cmd = "xdg-open";
+    args = [path.dirname(target)];
+  }
+  const child = execFileImpl(cmd, args, { windowsHide: false }, () => {});
+  if (typeof child?.unref === "function") child.unref();
+  return { name: safeBase, path: target, opened: true };
 }
 
 /** First paragraph(s) of the report, bounded to keep tool output small. */
@@ -188,6 +322,7 @@ export async function runDeepResearch({
   config = {},
   hostFactory,
   signal,
+  onProgress,
   logger,
   now = new Date(),
 } = {}) {
@@ -203,7 +338,7 @@ export async function runDeepResearch({
     );
   }
   if (typeof hostFactory !== "function") throw new Error("deep research host factory is missing");
-  const host = hostFactory({ provider, config });
+  const host = hostFactory({ provider, config, onProgress });
   let result;
   try {
     result = await provider.research({ query: topic, rounds, host, signal });
@@ -216,8 +351,13 @@ export async function runDeepResearch({
   if (report === "") throw new Error("the research extension finished without a report");
   const sources = normalizeSources(typeof result === "object" && result !== null ? result.sources : []);
   const timedOut = typeof result === "object" && result !== null && result.timedOut === true;
+  const runDir = typeof result === "object" && result !== null ? String(result.runDir ?? "") : "";
+  const citationPassRate =
+    typeof result === "object" && result !== null && typeof result.audit?.passRate === "number"
+      ? result.audit.passRate
+      : null;
   const dir = resolveReportDir(config);
-  const reportPath = writeReport({ dir, query: topic, report, provider: provider.id, sources, date: now, timedOut });
+  const reportPath = writeReport({ dir, query: topic, report, provider: provider.id, sources, date: now, timedOut, runDir, citationPassRate });
   const summary = summarizeReport(report);
   logger?.info?.(`free-search: deep research report written to ${reportPath} (${sources.length} sources)`);
   return {

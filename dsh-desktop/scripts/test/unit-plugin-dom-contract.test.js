@@ -946,6 +946,9 @@ function propReadsOf(params, body) {
 // 保留空表而不是删掉机制：新增豁免必须写理由，且下面 G10 会反向咬「登记已不对应
 // 任何实际读取」的过期条目。
 const OPTIONAL_PROP_READS = new Map([
+  ['dsh-pocket/PocketSettingsTab::sponsorSlot',
+    'dsh-pocket 2.16.4 把 PocketSettingsTab 同时挂到 settings.section 与 sidebar 面板；'
+    + 'settings.section 不传 sponsorSlot，组件用 `sponsorSlot ?? null` 显式兜底（可选展示位）。'],
 ]);
 
 /** 跑一条判据：entries = [{ label, raw }]。 */

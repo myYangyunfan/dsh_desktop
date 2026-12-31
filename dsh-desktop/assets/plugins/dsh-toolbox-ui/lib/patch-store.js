@@ -1,4 +1,4 @@
-import { profilePatchPath } from './host-runtime.js';
+import { loaderOf, profilePatchPath } from './host-runtime.js';
 import { rootContextOf } from './host-context.js';
 // profile patch 的存储层：读-改-写、HMR 锁、托管条目定位、以及从 patch 内容派生的视图。
 //
@@ -190,7 +190,8 @@ function entryIdOf(patchContent, name) {
 	return Object.hasOwn(ids, name) ? ids[name] : null;
 }
 function profileMcpEntries(ctx) {
-	const include = [...ctx.loader.entries()].find((entry) => entry.id === ROOT_INCLUDE_ID && entry.options.name === "cordis:include");
+	const loader = loaderOf(ctx);
+	const include = [...(loader?.entries?.() ?? [])].find((entry) => entry.id === ROOT_INCLUDE_ID && entry.options.name === "cordis:include");
 	const entries = include?.subtree?.entries?.();
 	return entries ? new Set(entries) : null;
 }

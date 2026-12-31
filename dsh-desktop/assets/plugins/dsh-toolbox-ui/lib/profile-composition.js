@@ -22,6 +22,7 @@
 // 只读的 `createLiveEntries` / `restoreLiveEntry` 之类的旁路已经删掉：同一件事只有这一个实现。
 
 import { rootContextOf } from './host-context.js'
+import { loaderOf } from './host-runtime.js'
 
 const API_PACKAGE = '@deepseek-ai/dsh-app-boot'
 // profile 的 bin 名：只影响诊断前缀，与启动器一致即可（宿主 CLI 也叫 dsh）。
@@ -218,6 +219,18 @@ export function composedRow(api, patches, entryId) {
 }
 
 /**
+ * Read one plugin row's effective config from the host's complete profile
+ * composition. Deployments without a profile launcher return undefined so
+ * callers can use the persisted local patch as their explicit fallback.
+ */
+export async function composedPluginConfig(ctx, entryId) {
+  const sources = await compositionApi(ctx)
+  if (sources.api === undefined || typeof entryId !== 'string' || entryId === '') return undefined
+  const patches = sources.api.readProfilePatches(BIN_NAME, sources.profileContext)
+  return composedRow(sources.api, patches, entryId)?.config
+}
+
+/**
  * 键序无关的深比较。`JSON.stringify` 依赖对象键的插入顺序，两侧顺序不同就会误报"被覆盖"。
  * @param {unknown} left
  * @param {unknown} right
@@ -291,7 +304,8 @@ export async function composedRowVisible(ctx, entryId) {
 }
 
 function liveEntries(ctx, entryId) {
-  return [...ctx.loader.entries()].filter((entry) => entry.options.id === entryId)
+  const loader = loaderOf(ctx)
+  return [...(loader?.entries?.() ?? [])].filter((entry) => entry.options.id === entryId)
 }
 
 /**
@@ -362,6 +376,8 @@ export class ProfileMutationError extends Error {
  *   的活值用（例如 defer 遮罩：它不参与连接，为它重启 mcp-client 是纯代价）。事务语义不变：
  *   它抛错同样回滚。
  * @param {(entries: object[]) => void} [options.verifyLive] - reconcile 之后对运行中条目的额外断言。
+ * @param {(api: object, patches: object[]) => {ok: true} | {ok: false, reason: string}} [options.verifyComposition]
+ *   - 在写盘后的完整组合上校验业务语义（例如某一配置键的有效值）。返回不匹配时在 applyLive/reconcile 前回滚。
  * @returns {Promise<ProfileMutationResult>}
  */
 export async function commitProfilePatches(ctx, patch, nextContent, options = {}) {
@@ -387,6 +403,18 @@ export async function commitProfilePatches(ctx, patch, nextContent, options = {}
       cause: error,
     })
   }
+  const verifyComposed = () => {
+    if (sources.api === undefined) return
+    const composed = sources.api.readProfilePatches(BIN_NAME, sources.profileContext)
+    if (options.entryId !== undefined && options.expect !== undefined) {
+      const verdict = checkComposedRow(sources.api, composed, options.entryId, options.expect)
+      if (!verdict.ok) throw new Error(verdict.reason)
+    }
+    if (typeof options.verifyComposition === 'function') {
+      const verdict = options.verifyComposition(sources.api, composed)
+      if (!verdict?.ok) throw new Error(verdict?.reason ?? '组合校验失败')
+    }
+  }
   // 活值路径（defer 遮罩这类"不改变行生命周期"的值）：不需要组合 API，也不重建任何条目。
   // 但事务语义照样成立——它抛错就把盘上的内容写回上一份。
   if (liveOnly) {
@@ -394,11 +422,7 @@ export async function commitProfilePatches(ctx, patch, nextContent, options = {}
       // 覆盖判定只需要**纯函数**（readProfilePatches / composeEntries），不需要那次探测。
       // 被更高配置层盖住时照样回滚——与 reconcile 路径同一条语义，不能因为"只是翻个开关"
       // 就少判一步：那样盘上写了、运行中却是旧值，而面板还说成功。
-      if (sources.api !== undefined && options.entryId !== undefined && options.expect !== undefined) {
-        const composed = sources.api.readProfilePatches(BIN_NAME, sources.profileContext)
-        const verdict = checkComposedRow(sources.api, composed, options.entryId, options.expect)
-        if (!verdict.ok) throw new Error(verdict.reason)
-      }
+      verifyComposed()
       await options.applyLive()
       return { persisted: changed ? 'applied' : 'unchanged', live: 'applied', diagnostics, version: write?.version }
     } catch (error) {
@@ -426,11 +450,7 @@ export async function commitProfilePatches(ctx, patch, nextContent, options = {}
   }
   const doomedIds = options.doomedIds ?? []
   try {
-    if (options.entryId !== undefined && options.expect !== undefined) {
-      const composed = sources.api.readProfilePatches(BIN_NAME, sources.profileContext)
-      const verdict = checkComposedRow(sources.api, composed, options.entryId, options.expect)
-      if (!verdict.ok) throw new Error(verdict.reason)
-    }
+    verifyComposed()
     const applied = await applyPatches(ctx, sources, doomedIds, options.requiredIds ?? [])
     for (const message of applied.warnings) diagnostics.push({ code: 'RECONCILE_WARNING', message })
     if (typeof options.verifyLive === 'function') options.verifyLive(liveEntries(ctx, options.entryId))

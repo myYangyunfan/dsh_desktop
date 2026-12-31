@@ -23,48 +23,174 @@
  * instance path). `free` is gone; cost is a quota question and belongs in
  * docs/engine-quota-tiers.md, not here.
  */
-import { SERP_ENGINE_IDS, SERP_TIME_ENGINES } from "./serp_engines.js";
+import { SERP_ENGINE_ENTRIES, SERP_ENGINE_IDS, SERP_TIME_ENGINES } from "./serp_meta.js";
 
 // Base order is the order the settings page and prompts have always used.
+// Single canonical source of truth for engine IDs, capabilities, UI labels, links, and env var slots.
 const BASE_ENGINES = [
-  { id: "ddg", keyless: true, time: true },
-  { id: "ddg-lite", keyless: true, time: true },
-  { id: "bing", keyless: true, time: false },
-  { id: "searxng", keyless: true, time: true, optionalKey: true },
-  { id: "degoog", keyless: true, time: true, optionalKey: true, setup: "instance" },
-  { id: "anysearch", keyless: true, time: false, optionalKey: true },
-  { id: "exa", keyless: true, time: true, optionalKey: true },
-  { id: "tavily", keyless: true, time: true, optionalKey: true },
-  { id: "keenable", keyless: true, time: true, optionalKey: true },
-  { id: "firecrawl", keyless: true, time: true, optionalKey: true },
-  { id: "parallel", keyless: true, time: true, optionalKey: true },
-  { id: "zhipu", keyless: false, time: true },
-  { id: "perplexity", keyless: false, time: false },
-  { id: "serpbase", keyless: false, time: false },
-  { id: "serply", keyless: false, time: false },
-  { id: "serper", keyless: false, time: true },
-  { id: "google", keyless: false, time: true },
-  { id: "metaso", keyless: false, time: false, explicitOnly: true },
-  { id: "yandex", keyless: false, time: false, explicitOnly: true },
-  { id: "yuanbao", keyless: false, time: true, explicitOnly: true },
-  { id: "specstream", keyless: false, time: false, explicitOnly: true },
-  { id: "tapline", keyless: false, time: true, explicitOnly: true },
-  { id: "searchapi", keyless: false, time: true, explicitOnly: true },
-  { id: "serpapi", keyless: false, time: true, explicitOnly: true },
-  { id: "deepseek-official", keyless: false, time: false },
-  { id: "deepseek-tools", keyless: false, time: true },
-  { id: "you", keyless: true, time: false, optionalKey: true },
-  { id: "doubao", keyless: false, time: true },
-  { id: "zhihu_global", keyless: false, time: true },
-  { id: "zhihu_site", keyless: false, time: false },
-  { id: "agy", keyless: true, time: false, setup: "cli" },
-  { id: "openai", keyless: false, time: false, explicitOnly: true },
-  { id: "gemini", keyless: false, time: false, explicitOnly: true },
-  { id: "claude", keyless: false, time: false, explicitOnly: true },
+  { id: "ddg", keyless: true, time: true, tier: "free", label: "DuckDuckGo · HTML", badge: "FREE", link: "https://duckduckgo.com", envVars: [] },
+  { id: "ddg-lite", keyless: true, time: true, tier: "free", label: "DuckDuckGo · Lite", badge: "FREE", link: "https://duckduckgo.com", envVars: [] },
+  { id: "bing", keyless: true, time: false, tier: "free", label: "Bing", badge: "FREE", link: "https://www.bing.com", envVars: [] },
+  {
+    id: "searxng", keyless: true, time: true, optionalKey: true, tier: "keyless",
+    label: "SearXNG · 元搜索", labelEn: "SearXNG · Metasearch", badge: "FREE",
+    link: "https://github.com/searxng/searxng", note: "Comma-separated custom instance URLs",
+    envVars: [{ envVar: "MCP_SEARXNG_INSTANCES", label: "SearXNG Instances (comma-separated)" }, { envVar: "MCP_SEARXNG_BEARER_TOKEN", label: "SearXNG Bearer Token" }],
+  },
+  {
+    id: "degoog", keyless: true, time: true, optionalKey: true, setup: "instance", tier: "setup",
+    label: "Degoog · 自建聚合", labelEn: "Degoog · Self-hosted aggregator", badge: "FREE",
+    link: "https://github.com/degoog-org/degoog", note: "Comma-separated self-hosted instance URLs",
+    envVars: [{ envVar: "MCP_DEGOOG_INSTANCES", label: "Degoog Instances (comma-separated)" }, { envVar: "MCP_DEGOOG_API_KEY", label: "Degoog API Key" }],
+  },
+  {
+    id: "anysearch", keyless: true, time: false, optionalKey: true, tier: "keyless",
+    label: "AnySearch · AI", badge: "FREE", link: "https://anysearch.com",
+    envVars: [{ envVar: "ANYSEARCH_API_KEY", label: "AnySearch API Key" }],
+  },
+  {
+    id: "exa", keyless: true, time: true, optionalKey: true, tier: "keyless",
+    label: "Exa", badge: "FREE", link: "https://dashboard.exa.ai/api-keys", note: "Anonymous MCP fallback available",
+    envVars: [{ envVar: "EXA_API_KEY", label: "Exa API Key" }],
+  },
+  {
+    id: "tavily", keyless: true, time: true, optionalKey: true, tier: "keyless",
+    label: "Tavily", badge: "FREE", link: "https://app.tavily.com/home", note: "Anonymous fallback available",
+    envVars: [{ envVar: "TAVILY_API_KEY", label: "Tavily API Key" }],
+  },
+  {
+    id: "keenable", keyless: true, time: true, optionalKey: true, tier: "keyless",
+    label: "Keenable", badge: "FREE", link: "https://keenable.ai/login",
+    envVars: [{ envVar: "KEENABLE_API_KEY", label: "Keenable API Key" }],
+  },
+  {
+    id: "firecrawl", keyless: true, time: true, optionalKey: true, tier: "keyless",
+    label: "Firecrawl", badge: "FREE", link: "https://www.firecrawl.dev",
+    envVars: [{ envVar: "FIRECRAWL_API_KEY", label: "Firecrawl API Key" }],
+  },
+  {
+    id: "parallel", keyless: true, time: true, optionalKey: true, tier: "keyless",
+    label: "Parallel", badge: "FREE", link: "https://platform.parallel.ai",
+    envVars: [{ envVar: "PARALLEL_API_KEY", label: "Parallel API Key" }],
+  },
+  {
+    id: "zhipu", keyless: false, time: true, tier: "keyed",
+    label: "Zhipu · 智谱搜索", labelEn: "Zhipu · Search", badge: "API KEY", link: "https://bigmodel.cn/apikey/platform",
+    envVars: [{ envVar: "ZHIPU_API_KEY", label: "Zhipu API Key" }],
+  },
+  {
+    id: "perplexity", keyless: false, time: false, tier: "keyed",
+    label: "Perplexity", badge: "API KEY", link: "https://www.perplexity.ai/settings/api",
+    envVars: [{ envVar: "PERPLEXITY_API_KEY", label: "Perplexity API Key" }],
+  },
+  {
+    id: "serpbase", keyless: false, time: false, tier: "keyed",
+    label: "SerpBase · Google", badge: "API KEY", link: "https://serpbase.dev",
+    envVars: [{ envVar: "SERPBASE_API_KEY", label: "SerpBase API Key" }],
+  },
+  {
+    id: "serply", keyless: false, time: false, tier: "keyed",
+    label: "Serply · Google", badge: "API KEY", link: "https://serply.io",
+    envVars: [{ envVar: "SERPLY_API_KEY", label: "Serply API Key" }],
+  },
+  {
+    id: "serper", keyless: false, time: true, tier: "keyed",
+    label: "Serper.dev · Google", labelEn: "Serper.dev · Google", badge: "API KEY", link: "https://serper.dev",
+    envVars: [{ envVar: "SERPER_API_KEY", label: "Serper API Key" }],
+  },
+  {
+    id: "google", keyless: false, time: true, tier: "keyed",
+    label: "Google · 自定义搜索", labelEn: "Google · Custom Search", badge: "API KEY",
+    link: "https://developers.google.com/custom-search/v1/overview",
+    envVars: [{ envVar: "GOOGLE_CSE_API_KEY", label: "Google CSE API Key" }, { envVar: "GOOGLE_CSE_ID", label: "Google CSE ID (CX)" }],
+  },
+  {
+    id: "metaso", keyless: false, time: false, explicitOnly: true, tier: "keyed",
+    label: "Metaso · 秘塔搜索", labelEn: "Metaso · Search", badge: "API KEY", link: "https://metaso.cn/api",
+    envVars: [{ envVar: "METASO_API_KEY", label: "Metaso API Key" }],
+  },
+  {
+    id: "yandex", keyless: false, time: false, explicitOnly: true, tier: "keyed",
+    label: "Yandex · 搜索 API", labelEn: "Yandex · Search API", badge: "API KEY", link: "https://aistudio.yandex.cloud",
+    envVars: [{ envVar: "YANDEX_API_KEY", label: "Yandex API Key" }, { envVar: "YANDEX_FOLDER_ID", label: "Yandex Folder ID" }],
+  },
+  {
+    id: "yuanbao", keyless: false, time: true, explicitOnly: true, tier: "keyed",
+    label: "腾讯元宝 · 搜索", labelEn: "Tencent Yuanbao · Search", badge: "API KEY", link: "https://console.cloud.tencent.com/wsapi",
+    envVars: [{ envVar: "TENCENTCLOUD_WSA_APIKEY", label: "Tencent Yuanbao WSA Key" }],
+  },
+  {
+    id: "searchapi", keyless: false, time: true, explicitOnly: true, tier: "keyed",
+    label: "SearchApi · Google", badge: "API KEY", link: "https://www.searchapi.io",
+    envVars: [{ envVar: "SEARCHAPI_API_KEY", label: "SearchApi Key" }],
+  },
+  {
+    id: "serpapi", keyless: false, time: true, explicitOnly: true, tier: "keyed",
+    label: "SerpApi · Google", badge: "API KEY", link: "https://serpapi.com",
+    envVars: [{ envVar: "SERPAPI_API_KEY", label: "SerpApi Key" }],
+  },
+  {
+    id: "deepseek-official", keyless: false, time: false, tier: "keyed",
+    label: "DeepSeek Official", badge: "API KEY", link: "https://platform.deepseek.com/api_keys",
+    envVars: [{ envVar: "DEEPSEEK_API_KEY", label: "DeepSeek API Key" }],
+  },
+  {
+    id: "deepseek-tools", keyless: false, time: true, tier: "keyed",
+    label: "DeepSeek Tools API", badge: "API KEY", link: "https://api-docs.deepseek.com/zh-cn/guides/search",
+    envVars: [{ envVar: "DEEPSEEK_API_KEY", label: "DeepSeek API Key" }, { envVar: "DEEPSEEK_TOOLS_API_KEY", label: "DeepSeek Tools API Key" }],
+  },
+  {
+    id: "you", keyless: true, time: false, optionalKey: true, tier: "keyless",
+    label: "You.com", badge: "FREE", link: "https://you.com/platform/api-keys",
+    envVars: [{ envVar: "YDC_API_KEY", label: "You.com API Key" }],
+  },
+  {
+    id: "doubao", keyless: false, time: true, tier: "keyed",
+    label: "Doubao · 豆包搜索", labelEn: "Doubao · Search", badge: "API KEY", link: "https://console.volcengine.com/search-infinity/web-search",
+    envVars: [{ envVar: "DOUBAO_SEARCH_API_KEY", label: "Doubao Search Key" }],
+  },
+  {
+    id: "zhihu_global", keyless: false, time: true, tier: "keyed",
+    label: "Zhihu · 知乎全网", labelEn: "Zhihu · Web search", badge: "API KEY", link: "https://developer.zhihu.com",
+    envVars: [{ envVar: "ZHIHU_API_KEY", label: "Zhihu API Key" }],
+  },
+  {
+    id: "zhihu_site", keyless: false, time: false, tier: "keyed",
+    label: "Zhihu · 知乎站内", labelEn: "Zhihu · Site search", badge: "API KEY", link: "https://developer.zhihu.com",
+    envVars: [{ envVar: "ZHIHU_API_KEY", label: "Zhihu API Key" }],
+  },
+  {
+    id: "agy", keyless: true, time: false, setup: "cli", tier: "setup",
+    label: "Antigravity · agy", badge: "CLI", link: "https://antigravity.google", note: "Requires local agy CLI",
+    envVars: [],
+  },
 ];
 
+/** Canonical registry of every built-in engine (base + HTML SERP family). */
+export const ENGINE_REGISTRY = [
+  ...BASE_ENGINES,
+  ...SERP_ENGINE_ENTRIES.map((entry) => ({ ...entry, envVars: [] })),
+];
+
+/** Lookup map of built-in engine metadata by id. */
+export const ENGINE_BY_ID = Object.fromEntries(ENGINE_REGISTRY.map((entry) => [entry.id, entry]));
+
+/** Unique credential / instance env var slots derived from ENGINE_REGISTRY. */
+export const KEY_SLOTS = (() => {
+  const seen = new Set();
+  const slots = [];
+  for (const engine of ENGINE_REGISTRY) {
+    for (const slot of engine.envVars ?? []) {
+      if (seen.has(slot.envVar)) continue;
+      seen.add(slot.envVar);
+      slots.push(slot);
+    }
+  }
+  return slots;
+})();
+
 /** Every engine id, base engines first and the HTML SERP family last. */
-export const ALL_ENGINES = [...BASE_ENGINES.map((engine) => engine.id), ...SERP_ENGINE_IDS];
+export const ALL_ENGINES = ENGINE_REGISTRY.map((engine) => engine.id);
 
 /**
  * Engines that run without any credential.
@@ -124,7 +250,6 @@ export const TIME_ENGINES = [
   "ddg",
   "ddg-lite",
   "yuanbao",
-  "tapline",
   "searchapi",
   "serpapi",
   "doubao",
@@ -233,4 +358,31 @@ export const DEFAULT_CHAIN_ENABLED = [
   "ddg-lite",
   "searxng",
 ];
+
+// 首次安装的默认白名单：免 KEY + 选 KEY + 网页抓取里「装了就能用、不要钱」的引擎。
+export const DEFAULT_ALLOWED_ENGINES = [
+  "ddg",
+  "ddg-lite",
+  "bing",
+  "anysearch",
+  "searxng",
+  "exa",
+  "tavily",
+  "keenable",
+  "firecrawl",
+  "parallel",
+  "you",
+  "baidu-html",
+  "so360",
+  "so360-baike",
+  "so360-image",
+  "so360-news",
+  "sogou",
+  "wechat",
+  "toutiao",
+];
+
+// 语言分池的默认值；设置页与提示词预览共用。
+export const DEFAULT_ZH_POOL = ["bing", "anysearch", "exa", "tavily"];
+export const DEFAULT_EN_POOL = ["bing", "exa", "tavily"];
 

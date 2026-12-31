@@ -8,7 +8,7 @@ import { PARALLEL_USER_AGENT } from "./engines/shared.js";
 import { mcpContentText, parseMcpResponseText } from "./mcp_adapter.js";
 
 // ---------- 受控替身注入点（测试基建；默认全 null = 生产直连真实服务，行为不变） ----------
-export const CONTROLLED_STUBS = { exa: null, firecrawl: null, crawl4ai: null, deepseekFetch: null, parallel: null };
+export const CONTROLLED_STUBS = { exa: null, firecrawl: null, crawl4ai: null, deepseekFetch: null, parallel: null, yuanbaoPro: null };
 
 export function htmlToText(html) {
   return String(html)
@@ -30,8 +30,8 @@ export function htmlToText(html) {
 
 // ---------- 云端抓取（node:https，保留头大小写；undici 会被 crawl4ai 网关拦） ----------
 
-export function httpsJson(method, url, { headers = {}, body, timeoutMs = 30000, signal } = {}) {
-  return jsonRequest(method, url, { headers, body, timeoutMs, signal });
+export function httpsJson(method, url, { headers = {}, body, timeoutMs = 30000, signal, maxBytes = Infinity } = {}) {
+  return jsonRequest(method, url, { headers, body, timeoutMs, signal, maxBytes });
 }
 
 /** Format a Retry-After header for an error message: seconds get an `s`, dates pass through. */
@@ -228,8 +228,71 @@ export async function fetchViaExa(url, apiKey, signal) {
   return text;
 }
 
+/**
+ * Tencent Cloud Yuanbao Search (WSA) - Enhanced Web Page Parsing (FetchPro).
+ * Supports JS rendering and PDF <=30MB; reuses TENCENTCLOUD_WSA_APIKEY.
+ * Returns Data.Main.Content (Markdown). Keep NeedHtml/NeedImages/NeedLinks off.
+ */
+export async function fetchViaYuanbaoPro(url, apiKey, signal, { pageTimeoutMs = 10000 } = {}) {
+  const target = String(url ?? "").trim();
+  if (!/^https?:\/\//i.test(target) || target.length > 2048) {
+    throw new Error("yuanbao-pro: URL must be http(s) and at most 2048 characters");
+  }
+  const timeout = Math.min(Math.max(Math.floor(Number(pageTimeoutMs) || 10000), 1000), 25000);
+  const r = await httpsJson("POST", "https://api.wsa.cloud.tencent.com/FetchPro", {
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "User-Agent": "deepseek-harness/free-search",
+    },
+    body: JSON.stringify({
+      Url: target,
+      PageTimeout: timeout,
+      NeedHtml: false,
+      NeedImages: false,
+      NeedLinks: false,
+    }),
+    timeoutMs: Math.min(35000, timeout + 10000),
+    signal,
+    maxBytes: 8 * 1024 * 1024,
+  });
+  let parsed = null;
+  try {
+    parsed = JSON.parse(r.text);
+  } catch {
+    parsed = null;
+  }
+  if (r.status === 401 || r.status === 403) {
+    const detail = parsed?.Message ?? parsed?.Response?.Error?.Message ?? "";
+    throw new Error(`yuanbao-pro HTTP ${r.status}: invalid or unauthorized API key${detail ? ` (${String(detail).slice(0, 160)})` : ""}`);
+  }
+  if (r.status === 429) {
+    const detail = parsed?.Message ?? parsed?.Response?.Error?.Message ?? "";
+    throw new Error(`yuanbao-pro HTTP 429: quota/rate limit exceeded${detail ? ` (${String(detail).slice(0, 160)})` : ""}`);
+  }
+  if (r.status !== 200) {
+    const detail = parsed?.Message ?? parsed?.Response?.Error?.Message ?? "";
+    throw new Error(`yuanbao-pro HTTP ${r.status}${detail ? `: ${String(detail).slice(0, 160)}` : ""}`);
+  }
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("yuanbao-pro: invalid JSON response");
+  }
+  const errCode = String(parsed.Code ?? parsed.Response?.Error?.Code ?? "").trim();
+  if (errCode) {
+    const errMsg = String(parsed.Message ?? parsed.Response?.Error?.Message ?? errCode).slice(0, 180);
+    throw new Error(`yuanbao-pro API error (${errCode}): ${errMsg}`);
+  }
+  const content = parsed?.Data?.Main?.Content;
+  if (typeof content !== "string" || !content.trim()) {
+    throw new Error("yuanbao-pro: empty content");
+  }
+  return content;
+}
+
 export const callFirecrawl = (u, k, s) => (CONTROLLED_STUBS.firecrawl ?? fetchViaFirecrawl)(u, k, s);
 export const callCrawl4ai = (u, k, s) => (CONTROLLED_STUBS.crawl4ai ?? fetchViaCrawl4ai)(u, k, s);
 export const callExa = (u, k, s) => (CONTROLLED_STUBS.exa ?? fetchViaExa)(u, k, s);
 export const callParallel = (u, k, s) => (CONTROLLED_STUBS.parallel ?? fetchViaParallel)(u, k, s);
 export const callDeepSeekFetch = (u, k, s, base) => (CONTROLLED_STUBS.deepseekFetch ?? fetchViaDeepSeek)(u, k, s, base);
+export const callYuanbaoPro = (u, k, s, opts) => (CONTROLLED_STUBS.yuanbaoPro ?? fetchViaYuanbaoPro)(u, k, s, opts);

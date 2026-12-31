@@ -14,7 +14,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { createPocketProxy } from './proxy.mjs';
 import { startQuickTunnel, startNamedTunnel, probeTunnelReady } from './tunnel.mjs';
-import { isValidIpv4 } from './ip.mjs';
+import { isValidIpv4, upstreamHost } from './ip.mjs';
 import { lanBlacklist } from './settings.mjs';
 
 const require = createRequire(import.meta.url);
@@ -203,6 +203,8 @@ export function createPocketService({
   launchToken = () => '',
   /** 隧道配置（issue #66）：() => ({ mode:'quick'|'named', token, hostname })；named 用固定域名 */
   getTunnelConfig,
+  /** 「不使用隧道」模式公网访问开关（issue #268）：() => boolean；默认关。off 模式下代理据此拦截公网 Host */
+  getOffPublicEnabled = () => false,
   /** 隧道就绪回调（lib/index.js 用它轮换公网密码；参数为 'quick'|'named'） */
   onTunnelReady,
   /** 就绪度探活间隔（ms）。<=0 关闭自愈（测试/兼容用）；默认 20s。 */
@@ -220,6 +222,12 @@ export function createPocketService({
    *  默认 10 分钟——避免「能启动但马上死 / 永远不健康」时把 5 次预算当成每轮都能重置，
    *  导致无限重建（换地址 + 轮换密码，等于把用户踢来踢去）。 */
   healthStableMs = 10 * 60_000,
+  /** 快速隧道 provisioning 撞 Cloudflare 429 时的冷却时长（ms，issue #271）。
+   *  限流窗口由 Cloudflare 控制、可超 30 分钟，突发重试只会续期限流；
+   *  退避耗尽后进入长冷却并有限次自动重试，冷却期间手动点击不发起新 provisioning。 */
+  rateLimitCooldownMs = 10 * 60_000,
+  /** 429 冷却自动重试次数上限（默认 3 次，即最多约 40 分钟内自行恢复）。 */
+  rateLimitMaxRetries = 3,
   /** 日志（DSH 宿主 ctx.logger 有 info/warn/error；默认 console 无 info，自动退回 log）。
    *  隧道自动恢复的成败必须走这里：console 输出在 DSH Desktop 里不进日志文件，
    *  出问题时无法排查（2026-09-07 实测教训）。 */
@@ -249,6 +257,10 @@ export function createPocketService({
   };
 
   let proxy = null;
+  /** 在途代理启动（单飞）：应用启动与隧道自愈可能并发调用 startProxy，
+   *  若不复用同一次 in-flight，会创建第二个监听（port+1）并覆盖 proxy 引用，
+   *  泄漏第一个代理，还会让隧道指向与二维码不同的端口。 */
+  let proxyPromise = null;
   // issue #254：startProxy 是异步的，若插件在 createProxy 完成前被卸载，dispose()
   // 看到的 proxy 仍是 null、什么都不关，随后代理照常在 0.0.0.0 上起来（还可能接着
   // 自动拉起公网隧道），从此游离于任何插件实例之外。disposed 栅栏让卸载可以等待
@@ -258,8 +270,19 @@ export function createPocketService({
   let tunnelAbort = null;
   /** in-flight 隧道启动（单飞）：并发调用复用同一次，避免 spawn 多个 cloudflared 孤儿进程 */
   let tunnelPromise = null;
-  /** 隧道进度：{ phase: idle|downloading|starting|registering|ready|restarting|error, detail, startedAt } */
-  const tunnelState = { phase: 'idle', detail: '', startedAt: null };
+  /** 隧道进度：{ phase: idle|downloading|starting|registering|ready|restarting|rate-limited|error, detail, startedAt, retryAt } */
+  const tunnelState = { phase: 'idle', detail: '', startedAt: null, retryAt: null };
+  /** 429 冷却排程与已自动重试次数（issue #271） */
+  let rateLimitTimer = null;
+  let rateLimitAttempts = 0;
+  const clearRateLimitCooldown = () => {
+    if (rateLimitTimer) clearTimeout(rateLimitTimer);
+    rateLimitTimer = null;
+    rateLimitAttempts = 0;
+    tunnelState.retryAt = null;
+  };
+  /** Cloudflare 快速隧道 provisioning 限流（429）识别：只匹配明确的状态码，避免误判普通网络错误。 */
+  const isProvisioningRateLimit = (err) => /\b429\b/.test(String(err?.message ?? err ?? ''));
   /** 用户是否希望隧道开着（stopTunnel → false）：自愈只在 true 时进行 */
   let tunnelWanted = false;
   /** 自愈重建单飞；预算跨事件累计（稳定健康/用户手动开启才清零） */
@@ -292,12 +315,17 @@ export function createPocketService({
         const oldest = qrCache.keys().next().value;
         qrCache.delete(oldest);
       }
-      qrCache.set(text, encodeQr(text).catch((err) => {
-        const code = err?.code ?? 'UNKNOWN';
-        const detail = err?.message ?? String(err);
-        logWarn('dsh-pocket: QR generation failed (%s): %s | 二维码生成失败（%s）：%s', code, detail, code, detail);
-        return null;
-      }));
+      const pending = Promise.resolve()
+        .then(() => encodeQr(text))
+        .catch((err) => {
+          // 临时失败（如内存抖动）不永久缓存 null，否则该地址再也不会重试生成二维码
+          if (qrCache.get(text) === pending) qrCache.delete(text);
+          const code = err?.code ?? 'UNKNOWN';
+          const detail = err?.message ?? String(err);
+          logWarn('dsh-pocket: QR generation failed (%s): %s | 二维码生成失败（%s）：%s', code, detail, code, detail);
+          return null;
+        });
+      qrCache.set(text, pending);
     }
     return qrCache.get(text);
   }
@@ -457,45 +485,61 @@ export function createPocketService({
 
   const api = {
     dshPort,
-    /** 启动局域网代理（幂等）。端口被占（EADDRINUSE，如桌面版与普通环境同时运行）时自动尝试下一个端口。 */
+    /** 启动局域网代理（幂等 + 并发单飞）。端口被占（EADDRINUSE，如桌面版与普通环境同时运行）时自动尝试下一个端口。 */
     async startProxy() {
       if (proxy) return proxy;
-      let lastErr = null;
-      for (let p = port; p < port + 10; p++) {
-        try {
-          const created = await createProxy({
-            port: p,
-            host: '0.0.0.0',
-            upstream: { host: '127.0.0.1', port: dshPort },
-            ...(injectHtml ? { injectHtml } : {}),
-            ...(auth ? { auth } : {}),
-            // 每次请求实时读开关：设置页切换后立即生效，无需重启代理
-            lanAccessEnabled: () => getLanEnabled(),
-            // dsh web 浏览器会话启动 token（issue #77）：实时取，新版 dsh 才有
-            ...(launchToken ? { launchToken } : {}),
-          });
-          // 启动期间插件已被卸载（issue #254）：立即关闭刚创建的代理，不留游离监听。
-          if (disposed) {
-            await created.close().catch(() => {});
-            throw new Error('service disposed during proxy start | 服务已在代理启动期间被卸载');
+      if (proxyPromise) return proxyPromise;
+      const my = (async () => {
+        let lastErr = null;
+        for (let p = port; p < port + 10; p++) {
+          try {
+            const created = await createProxy({
+              port: p,
+              host: '0.0.0.0',
+              upstream: { host: upstreamHost(), port: dshPort },
+              ...(injectHtml ? { injectHtml } : {}),
+              ...(auth ? { auth } : {}),
+              // 每次请求实时读开关：设置页切换后立即生效，无需重启代理
+              lanAccessEnabled: () => getLanEnabled(),
+              // 「不使用隧道」模式公网访问开关（issue #268）：仅 off 模式且开关关闭时
+              // 拦截公网 Host；quick/named 模式恒放行（公网入口就是隧道本身）。
+              publicAccessEnabled: () => (getTunnelConfig?.().mode === 'off' ? getOffPublicEnabled() : true),
+              // dsh web 浏览器会话启动 token（issue #77）：实时取，新版 dsh 才有
+              ...(launchToken ? { launchToken } : {}),
+            });
+            // 启动期间插件已被卸载（issue #254）：立即关闭刚创建的代理，不留游离监听。
+            if (disposed) {
+              await created.close().catch(() => {});
+              throw new Error('service disposed during proxy start | 服务已在代理启动期间被卸载');
+            }
+            proxy = created;
+            if (p !== port) {
+              logInfo(`dsh-pocket: port ${port} busy, proxy on ${p} | 端口 ${port} 被占用，代理改用 ${p}`);
+            }
+            break;
+          } catch (err) {
+            if (err?.code !== 'EADDRINUSE') throw err; // 非端口冲突直接失败
+            lastErr = err;
           }
-          proxy = created;
-          if (p !== port) {
-            logInfo(`dsh-pocket: port ${port} busy, proxy on ${p} | 端口 ${port} 被占用，代理改用 ${p}`);
-          }
-          break;
-        } catch (err) {
-          if (err?.code !== 'EADDRINUSE') throw err; // 非端口冲突直接失败
-          lastErr = err;
         }
+        if (!proxy) throw lastErr ?? new Error('proxy start failed | 代理启动失败');
+        return proxy;
+      })();
+      proxyPromise = my;
+      try {
+        return await my;
+      } finally {
+        // 只清自己的 in-flight：失败后立刻重试时可能已有新的启动在途
+        if (proxyPromise === my) proxyPromise = null;
       }
-      if (!proxy) throw lastErr ?? new Error('proxy start failed | 代理启动失败');
-      return proxy;
     },
 
     /** 启动公网隧道（幂等；返回公网 URL）。进度写进 tunnelState。并发调用单飞。 */
     async startTunnel() {
       if (disposed) return null; // issue #254：已卸载的服务不再拉起隧道
+      // issue #271：429 冷却期间手动再点「开启」不发起新 provisioning，
+      // 否则会持续续上 Cloudflare 的限流窗口，越点越糟。
+      if (rateLimitTimer) return null;
       tunnelWanted = true; // 用户明确希望隧道开着（自愈只在此前提下进行）
       // 用户手动开启 = 新一轮：作废仍在退避/重建中的旧自愈 loop（避免陈旧 restartPromise
       // 延迟新故障的恢复），并中断退避等待；预算清零。
@@ -543,6 +587,13 @@ export function createPocketService({
           // 命名隧道（issue #66）：固定域名模式——URL 由设置里的域名拼出（cloudflared 不打印）
           const cfg = typeof getTunnelConfig === 'function' ? (getTunnelConfig() ?? {}) : {};
           let result;
+          // 「不使用隧道」（issue #268）：用户自建反向代理，cloudflared 一律不拉。
+          if (cfg?.mode === 'off') {
+            throw new Error(
+              '当前地址模式为「不使用隧道」：请把你的反向代理指向本机代理端口 | '
+              + 'tunnel mode is "off": point your own reverse proxy at the local proxy port',
+            );
+          }
           if (cfg?.mode === 'named') {
             if (!cfg.token || !cfg.hostname) {
               throw new Error(
@@ -565,6 +616,7 @@ export function createPocketService({
             // 归一化：startTunnel 契约返回 {url, kill}（字符串也兼容）
             tunnel = typeof result === 'string' ? { url: result, kill: () => {} } : result;
           }
+          clearRateLimitCooldown(); // 隧道已恢复：清掉限流冷却状态与重试计数
           tunnelState.phase = 'ready';
           tunnelHealth.readyConnections = null;
           tunnelHealth.consecutiveFailures = 0;
@@ -605,6 +657,29 @@ export function createPocketService({
         } catch (err) {
           // stopTunnel 触发的 abort 不算错误：保持 idle，别把状态刷成 error
           if (!controller.signal.aborted) {
+            // issue #271：429 是 Cloudflare 侧的 provisioning 限流，窗口可长达 30 分钟以上。
+            // 突发退避耗尽后改走长冷却 + 有限次自动重试；冷却中 UI 显示倒计时并禁用按钮，
+            // 避免手动点击反复续期限流。stopTunnel/dispose 会立刻作废排程。
+            const quickMode = (typeof getTunnelConfig === 'function' ? getTunnelConfig()?.mode : 'quick') !== 'named';
+            if (quickMode && isProvisioningRateLimit(err) && rateLimitAttempts < rateLimitMaxRetries && rateLimitCooldownMs > 0) {
+              rateLimitAttempts += 1;
+              tunnelState.retryAt = Date.now() + rateLimitCooldownMs;
+              tunnelState.phase = 'rate-limited';
+              const mins = Math.ceil(rateLimitCooldownMs / 60_000);
+              tunnelState.detail = `被限流（429），${mins} 分钟后自动重试（第 ${rateLimitAttempts}/${rateLimitMaxRetries} 次）| rate limited (429), auto retry in ${mins} min (${rateLimitAttempts}/${rateLimitMaxRetries})`;
+              logWarn('dsh-pocket: quick tunnel provisioning rate limited (429) — cooling down %dms, auto retry %d/%d | 快速隧道被限流，冷却后自动重试', rateLimitCooldownMs, rateLimitAttempts, rateLimitMaxRetries);
+              if (rateLimitTimer) clearTimeout(rateLimitTimer);
+              rateLimitTimer = setTimeout(() => {
+                rateLimitTimer = null;
+                if (disposed || !tunnelWanted) return;
+                tunnelState.phase = 'starting';
+                tunnelState.detail = '限流冷却结束，正在自动重试… | cooldown finished, retrying automatically…';
+                void api.ensureTunnel().catch(() => {});
+              }, rateLimitCooldownMs);
+              rateLimitTimer.unref?.();
+              tunnelState.startedAt = null;
+              return null; // 已转入受控冷却，不把错误抛给 RPC 造成误报
+            }
             tunnelState.phase = 'error';
             tunnelState.detail = err?.message ?? String(err);
           }
@@ -694,6 +769,7 @@ export function createPocketService({
      */
     stopTunnel({ keepAutoMarker = false } = {}) {
       tunnelWanted = false; // 先置意图：正在等待退避的重建循环会据此退出
+      clearRateLimitCooldown(); // issue #271：停止操作立即作废 429 冷却排程，不自动复活
       restartGeneration += 1; // 作废旧自愈 loop（退避中/启动中都要立即失效）
       interruptRestartSleep();
       healthWarm = false;
@@ -712,6 +788,13 @@ export function createPocketService({
       if (disposed) return; // issue #254：已卸载的服务不再拉起隧道
       logInfo('dsh-pocket: auto-restore check | 自动恢复检查：读取上次隧道状态');
       if (!autoStatePath || tunnel || tunnelPromise) return;
+      // 「不使用隧道」（issue #268）：模式已切到 off 就不恢复，并把残留标记清掉，
+      // 免得每次启动都白读一遍标记再报错。
+      if (typeof getTunnelConfig === 'function' && getTunnelConfig()?.mode === 'off') {
+        void clearAutoTunnel();
+        logInfo('dsh-pocket: tunnel mode is off — auto-restore skipped | 地址模式为「不使用隧道」，跳过自动恢复');
+        return;
+      }
       let has = false;
       try {
         const raw = await readFile(autoStatePath, 'utf8');
@@ -754,11 +837,14 @@ export function createPocketService({
         tunnelConfig: (() => {
           const cfg = typeof getTunnelConfig === 'function' ? (getTunnelConfig() ?? {}) : {};
           return {
-            mode: cfg?.mode === 'named' ? 'named' : 'quick',
+            mode: cfg?.mode === 'named' || cfg?.mode === 'off' ? cfg.mode : 'quick',
             hostname: typeof cfg?.hostname === 'string' ? cfg.hostname : '',
             tokenSet: Boolean(cfg?.token),
           };
         })(),
+        // 「不使用隧道」模式公网访问开关（issue #268）：设置页据此渲染原版
+        // 「开启公网访问 / 关闭公网」按钮状态（off 模式下没有隧道地址可驱动）
+        offPublicEnabled: getOffPublicEnabled(),
         dshPort,
       };
     },
@@ -766,6 +852,7 @@ export function createPocketService({
     /** 停止一切（插件卸载时）。进程退出不是用户手动关闭：保留自动恢复标记。 */
     async dispose() {
       disposed = true; // issue #254：先立栅栏
+      clearRateLimitCooldown(); // issue #271：卸载即作废 429 冷却排程
       clearHealthTimer();
       api.stopTunnel({ keepAutoMarker: true });
       // startProxy 在途时 proxy 还没赋值，这里关不到——但 startProxy 在 createProxy

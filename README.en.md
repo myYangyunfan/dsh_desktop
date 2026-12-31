@@ -7,15 +7,15 @@ Install and go — no Node.js setup, no plugin hunting, no version-conflict arch
 
 [![Release](https://img.shields.io/github/v/release/myYangyunfan/dsh_desktop?color=4D6BFE&label=Release)](https://github.com/myYangyunfan/dsh_desktop/releases) [![Downloads](https://img.shields.io/github/downloads/myYangyunfan/dsh_desktop/total?color=4D6BFE)](https://github.com/myYangyunfan/dsh_desktop/releases) [![Stars](https://img.shields.io/github/stars/myYangyunfan/dsh_desktop?style=social)](https://github.com/myYangyunfan/dsh_desktop) [![Issues](https://img.shields.io/github/issues/myYangyunfan/dsh_desktop?color=4D6BFE)](https://github.com/myYangyunfan/dsh_desktop/issues) [![License](https://img.shields.io/badge/license-MIT-4D6BFE)](LICENSE) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%C2%B7%20macOS%2012%2B%20%C2%B7%20Linux-4D6BFE) [![Release CI](https://img.shields.io/github/actions/workflow/status/myYangyunfan/dsh_desktop/tauri-release.yml?color=4D6BFE&label=Release%20CI)](https://github.com/myYangyunfan/dsh_desktop/actions)
 
-[中文](README.md) · Latest **[v1.1.0](https://github.com/myYangyunfan/dsh_desktop/releases/latest)** (2026-11-13)
+[中文](README.md) · Latest **[v1.3.0](https://github.com/myYangyunfan/dsh_desktop/releases/latest)** (2026-12-31)
 
 > [!NOTE]
-> **v1.1.0 = kernel bump `0.2.2-rc.2` → `0.2.2-rc.3` + bundled Node fixed in the portable builds**. No Rust shell or UI
-> changes; the roster is still 33 plugins. It also closes a v1.0.10 gap: the two portable zips were byte-identical
-> (the bundled `node.exe` never made it into the payload). Now **Full ships Node, Lite is genuinely smaller**.
+> **v1.3.0 = kernel bump `0.3.0-rc.2` → `0.4.0-rc.2` + 7 bundled-plugin updates + portable data & stability fixes**.
+> The roster is still 33 plugins. This closes the gap where the portable build still wrote `DSH_HOME` to drive C:,
+> and adds stale temp-dir cleanup, a configurable stable window, CPU-busy zombie deferral, and Tauri 2.13.1 / tao 0.38.1.
 > The installer ships the complete dsh runtime plus 33 curated companion plugins; the shell is Tauri 2 + a bundled Node runtime,
 > so installers stay small, startup is fast, and **a broken plugin or config never leaves you with a blank window**.
-> Full changelog: [release notes](https://github.com/myYangyunfan/dsh_desktop/releases/tag/v1.1.0).
+> Full changelog: [release notes](https://github.com/myYangyunfan/dsh_desktop/releases/tag/v1.3.0).
 
 **Contents**: [Why](#-why-a-curated-plugin-bundle) · [Preview](#-app-preview) · [Get started](#-get-started) · [Bundled plugins](#-bundled-plugin-ecosystem) · [FAQ](#-faq) · [Community](#-community) · [Sponsor](#-sponsor--support) · [Build](#-build-from-source) · [Releases](#-releases--maintenance)
 
@@ -103,10 +103,10 @@ Every artifact has a matching `.sha256` sidecar file — verify it before runnin
 | Data | Location |
 | --- | --- |
 | Client settings, window state, logs | Windows installer `%APPDATA%\dsh-desktop\` · portable `data\` next to the executable · macOS `~/Library/Application Support/dsh-desktop/` |
-| Conversations, attachments, plugin profiles, API credentials | `<DSH_HOME>`, default `~/.dsh` — override with the `DSH_HOME` environment variable (same for every build) |
+| Conversations, attachments, plugin profiles, API credentials | `<DSH_HOME>` — installer default `~/.dsh`; the portable build defaults it to `data\` next to the executable. Override with the `DSH_HOME` environment variable. |
 
-Set `DSH_HOME` to override the dsh config directory — for the portable build, point it into `data\` to keep everything beside
-the executable. **Upgrades and over-the-top installs never touch this data.** What the app stores and when it uses the
+Set `DSH_HOME` to override the dsh config directory — the portable build already defaults both the shell userData and
+`DSH_HOME` to `data\` beside the executable, and an explicit `DSH_HOME` wins. **Upgrades and over-the-top installs never touch this data.** What the app stores and when it uses the
 network is documented in the [privacy policy](PRIVACY.md).
 
 ## 🧩 Bundled Plugin Ecosystem
@@ -126,7 +126,7 @@ network is documented in the [privacy policy](PRIVACY.md).
 | `@deepseek-ai/dsh-wsl-settings` | 0.1.0 | A "WSL backend" section in Settings: local/WSL switching, distro and install dir, liveness probe | In-house · MIT |
 | `ds-bot` | 0.2.0 | Bot team: a main bot plus long-lived bots and group chats, with @ handoffs and shared memory — a ready-to-use collaboration workspace (loader id `bot`) | [Fei2411/DeepSeek-Bot](https://github.com/Fei2411/DeepSeek-Bot) · Apache-2.0 |
 | `billion-context` | 0.1.219 | Context compression (unified upstream): model-driven compaction, four model tools and /acp-prune, plus a preset-level compaction gate | [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) · MIT |
-| `dsh-pocket` | 2.13.3 | Control the desktop web session from your phone by scanning a QR code (WebSocket passthrough + public tunnel) | [shaobeichen/dsh-pocket](https://github.com/shaobeichen/dsh-pocket) · GPL-2.0 |
+| `dsh-pocket` | 2.16.4 | Control the desktop web session from your phone by scanning a QR code (WebSocket passthrough + public tunnel) | [shaobeichen/dsh-pocket](https://github.com/shaobeichen/dsh-pocket) · GPL-2.0 |
 | `@deepseek-ai/dsh-openclaw-bridge` | 0.8.1 | Bridges WeChat / Feishu official channels into DSH agent sessions (chunked write-back, dedup, rate limit) | [hzhz314159/openclaw-dsh-bridge](https://github.com/hzhz314159/openclaw-dsh-bridge) · MIT |
 | `dsh-input-history` | 0.1.1 | Terminal-style ↑/↓ history of sent messages in the composer, scoped per session | In-house · MIT |
 | `dsh-easyrewrite` | 3.1.0 | Message recall and re-edit, a version pager, and its own settings centre | [Renzic-Stone/DSH-EasyRewrite](https://github.com/Renzic-Stone/DSH-EasyRewrite) · MIT |
@@ -138,16 +138,16 @@ network is documented in the [privacy policy](PRIVACY.md).
 | `@dsh-external/dsh-subagent-lens` | 0.1.1 | Expandable Task/subagent activity view plus a header bar aggregating commands and files (no extra backend calls) | In-house · MIT (borrows the @dsh-external scope, which has no repository) |
 | `dsh-basics-panel` | 0.4.2 | Visual management of MCP servers, skills, rules and archived sessions inside Settings | [yxsj245/dsh-Basics-Panel](https://github.com/yxsj245/dsh-Basics-Panel) · MIT |
 | `dsh-input-fold` | 0.1.1 | Collapses very long user prompts to a few lines with an "expand" overlay | In-house · MIT |
-| `dsh-prompt-optimizer` | 3.1.0 | One-click draft analysis and polishing next to the composer (SSE streaming; reuses the current session model in real time; template-based rewrite without context, intent-first polish with context; fidelity self-check and slash-command prefix protection; replace/undo/copy results; model, call-parameter and context settings in Settings) | [Y1X1n/dsh-prompt-optimizer](https://github.com/Y1X1n/dsh-prompt-optimizer) · MIT |
+| `dsh-prompt-optimizer` | 3.2.0 | One-click draft analysis and polishing next to the composer (SSE streaming; reuses the current session model in real time; template-based rewrite without context, intent-first polish with context; fidelity self-check and slash-command prefix protection; replace/undo/copy results; model, call-parameter and context settings in Settings) | [Y1X1n/dsh-prompt-optimizer](https://github.com/Y1X1n/dsh-prompt-optimizer) · MIT |
 | `dsh-builtin-manager` | 0.2.1 | Built-in plugin page under Settings → Plugins: search and state filters with a single-card list to view and toggle every bundled plugin (inline feedback; takes effect on next launch) | In-house · MIT |
 | `@deepseek-ai/dsh-goal-completion` | 0.1.0 | "Goal wrap-up" tab in the kernel right bar: the current session's goal state machine plus the `complete` verb the official GoalBar never exposes (two-click confirm) | In-house · MIT |
-| `dsh-free-search` | 1.3.0 | Free multi-engine web search: registers a `ctx.web` search provider that the built-in web_search picks up (loader id is `web-search-free`, not the package name) | [DDDMUC/dsh-free-search](https://github.com/DDDMUC/dsh-free-search) · MIT |
-| `dsh-plugin-shop` | 0.9.6 | Plugin shop: browse, install, enable/disable and update dsh plugins (loader id is `shop`; the client bundle id is the package name) | [LivXue/dsh-plugin-shop](https://github.com/LivXue/dsh-plugin-shop) · Apache-2.0 |
+| `dsh-free-search` | 1.8.2 | Free multi-engine web search: registers a `ctx.web` search provider that the built-in web_search picks up (loader id is `web-search-free`, not the package name) | [DDDMUC/dsh-free-search](https://github.com/DDDMUC/dsh-free-search) · SEE LICENSE IN LICENSE |
+| `dsh-plugin-shop` | 0.9.7 | Plugin shop: browse, install, enable/disable and update dsh plugins (loader id is `shop`; the client bundle id is the package name) | [LivXue/dsh-plugin-shop](https://github.com/LivXue/dsh-plugin-shop) · Apache-2.0 |
 | `@local/dsh-network-proxy` | 1.0.4 | HTTP proxy row under Settings → General: reads the system proxy and hot-swaps the fetch dispatcher (keeps the upstream `@local/*` name so GitHub updates still line up) | [baizhizzl/dsh-network-proxy](https://github.com/baizhizzl/dsh-network-proxy) · MIT |
-| `dsh-toolbox-ui` | 2.0.2 | MCP / skills toolbox: bottom-right floating panel with an MCP marketplace and skill management (loader id is `mcp-manager-ui`; its host half statically imports `smol-toml`) | [Imzl-zl/dsh-toolbox-ui](https://github.com/Imzl-zl/dsh-toolbox-ui) · MIT |
+| `dsh-toolbox-ui` | 2.5.0 | MCP / skills toolbox: bottom-right floating panel with an MCP marketplace and skill management (loader id is `mcp-manager-ui`; its host half statically imports `smol-toml`) | [Imzl-zl/dsh-toolbox-ui](https://github.com/Imzl-zl/dsh-toolbox-ui) · MIT |
 | `@bittersmilezzz/dsh-notify` | 0.4.5 | Desktop notifications: six renderer-side Web Notification events plus click-to-session, replacing the shell's "turn complete" toast from v1.0.7 | [bitterSmilezzz/dsh-notify](https://github.com/bitterSmilezzz/dsh-notify) · MIT |
-| `dsh-context` | 0.95.3 | Context insight: a right-pane context dashboard plus the `/context` command, breaking down what the current context is made of and how it evolves turn by turn | [bowenliang123/dsh-context](https://github.com/bowenliang123/dsh-context) · Apache-2.0 |
-| `ds-harness-remote` | 0.6.11 | End-to-end encrypted remote access: control this DSH from desktop / web / Android, with dsh-TUI Host support (inner dependency tree ships in the installer; WebRTC uses pure-JS werift) | [liguobao/ds-harness-remote](https://github.com/liguobao/ds-harness-remote) · MIT |
+| `dsh-context` | 0.103.0 | Context insight: a right-pane context dashboard plus the `/context` command, breaking down what the current context is made of and how it evolves turn by turn | [bowenliang123/dsh-context](https://github.com/bowenliang123/dsh-context) · Apache-2.0 |
+| `ds-harness-remote` | 0.6.13 | End-to-end encrypted remote access: control this DSH from desktop / web / Android, with dsh-TUI Host support (inner dependency tree ships in the installer; WebRTC uses pure-JS werift) | [liguobao/ds-harness-remote](https://github.com/liguobao/ds-harness-remote) · MIT |
 
 **Roster history** (per-plugin reasons for every add / removal, upstream reachability and licence text) lives in [the inventory](dsh-desktop/docs/builtin-plugins-inventory.md). One-line summary: 39 → 28 in v1.0.0; three removed on 2026-11-08 (`quest-ui` / `auto-compact` / `zcode-migrate`); two added on 2026-11-09 (`dsh-context` / `ds-harness-remote`) along with eight version bumps; and the context-compression plugin was replaced the same day by the unified upstream `billion-context`. Removed plugins have their sources deleted from `assets/plugins/`; existing installs get their patch rows and profile mirrors reclaimed by `RETIRED_COMPANIONS` on next launch.
 

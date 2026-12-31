@@ -1,6 +1,6 @@
 import { interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import { resolveDshHome, resolveAgentsHome } from '@deepseek-ai/dsh-home-paths'
-import { canonicalWorkspacePath, registeredWorkspacePaths } from './workspace-registry.js'
+import { selectRegisteredWorkspacePaths } from './workspace-registry.js'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -34,8 +34,21 @@ function resolveConfigLeaf(entry, ctx, key) {
 /** 技能 provider 真正被本插件消费的配置键；其余字段与插件无关，求值它们只会引入无关失败面。 */
 const SKILL_PROVIDER_KEYS = ['dshHome', 'agentsHome', 'customSkillDirs', 'bundledSkillDir', 'includeDefaultRoots']
 
+export function loaderOf(ctx) {
+  try {
+    if (ctx?.loader !== undefined && ctx?.loader !== null) return ctx.loader
+  } catch {
+    // Cordis ctx without `inject: ['loader']` throws on property access; fall back to ctx.get().
+  }
+  if (typeof ctx?.get === 'function') {
+    const value = ctx.get('loader')
+    if (value !== undefined && value !== null) return value
+  }
+  return undefined
+}
+
 export function skillProviderConfigs(ctx) {
-  const entries = [...(ctx?.loader?.entries?.() ?? [])].filter(entry =>
+  const entries = [...(loaderOf(ctx)?.entries?.() ?? [])].filter(entry =>
     (entry.options?.name === '@deepseek-ai/dsh-skill-filesystem' || entry.moduleNamespace?.name === 'skill-filesystem')
     && !(typeof entry.disabled === 'boolean' ? entry.disabled : entry.options.disabled === true))
   if (!entries.length) return [{}]
@@ -53,19 +66,17 @@ export function skillHomeRoots(config, env = process.env) {
   return { dshHome: resolveDshHome(config.dshHome, env), agentsHome: resolveAgentsHome(config.agentsHome, env) }
 }
 
-export function registeredSkillWorkspaces(ctx, requested) {
+export function registeredSkillWorkspaces(ctx, requested, registrySnapshot) {
   if (!requested.length) return []
-  const known = new Set(registeredWorkspacePaths(ctx))
-  return [...new Set(requested.map(canonicalWorkspacePath))].map(path => {
-    if (!known.has(path)) throw new Error('toolbox: project skill target is not a registered workspace')
-    return path
-  })
+  return selectRegisteredWorkspacePaths(ctx, requested, registrySnapshot ?? null).paths
 }
 
 export function profilePatchPath(ctx) {
   // Entry.options.id is local to each Include tree; only the fully qualified
   // root id identifies the Host-owned configuration include.
-  const includes = [...ctx.loader.entries()].filter(entry => entry.id === 'include' && entry.options?.name === 'cordis:include')
+  const loader = loaderOf(ctx)
+  if (!loader || typeof loader.entries !== 'function') throw new Error('toolbox: loader service is unavailable')
+  const includes = [...loader.entries()].filter(entry => entry.id === 'include' && entry.options?.name === 'cordis:include')
   if (includes.length !== 1) throw new Error('toolbox: exactly one Host root include is required')
   const path = resolveConfigLeaf(includes[0], ctx, 'path')
   if (typeof path !== 'string' || path === '') throw new Error('toolbox: root include config.path is missing')

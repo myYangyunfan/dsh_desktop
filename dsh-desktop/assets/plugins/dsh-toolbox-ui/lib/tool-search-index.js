@@ -54,12 +54,15 @@ export function tokenize(text) {
   return tokens
 }
 
-/** 工具名的可匹配变体：全名 + 去掉 mcp__<server>__ 前缀的裸名。 */
-export function toolNameVariants(name) {
+/** Exact spellings of a tool that the current authoritative owner can prove. */
+export function toolNameVariants(name, owner) {
   const variants = [name]
-  const separator = name.lastIndexOf('__')
-  if (separator !== -1 && separator + 2 < name.length) variants.push(name.slice(separator + 2))
-  return variants
+  if (typeof owner !== 'string' || owner === '') return variants
+  const prefix = `mcp__${owner}__`
+  if (!name.startsWith(prefix) || name.length === prefix.length) return variants
+  const bare = name.slice(prefix.length)
+  variants.push(bare, `${owner}.${bare}`, `${owner} ${bare}`)
+  return [...new Set(variants)]
 }
 
 /**
@@ -94,7 +97,7 @@ const SCHEMA_PROPERTY_MAPS = new Set(['properties', 'patternProperties'])
 const SCHEMA_NAMED_MAPS = new Set([...SCHEMA_PROPERTY_MAPS, '$defs', 'definitions', 'dependentSchemas', 'dependencies'])
 
 /** 只索引 schema 的语义文本；容器/类型/$ref 等结构仍原样保存在 parameters 中。 */
-function schemaText(parameters) {
+export function schemaText(parameters) {
   const texts = []
   const seen = new WeakSet()
   const pending = [{ value: parameters, literal: false }]
@@ -142,7 +145,7 @@ function catalogStatistics(catalog) {
     const tokens = doc.documentTokens
     for (const token of tokens) frequency.set(token, (frequency.get(token) ?? 0) + 1)
     for (const token of frequency.keys()) documentFrequency.set(token, (documentFrequency.get(token) ?? 0) + 1)
-    prepared.set(doc, { frequency, length: tokens.length, variants: toolNameVariants(doc.name) })
+    prepared.set(doc, { frequency, length: tokens.length })
     totalLength += tokens.length
   }
   const statistics = { documents, documentFrequency, prepared, averageLength: documents.length === 0 ? 0 : totalLength / documents.length }
@@ -189,7 +192,9 @@ export function parseQuery(query) {
       .split(',')
       .map((name) => name.trim())
       .filter((name) => name !== '')
-    return { kind: 'select', names, raw: trimmed }
+    return names.length === 0
+      ? { kind: 'select', names, raw: trimmed, issue: 'select-empty' }
+      : { kind: 'select', names, raw: trimmed }
   }
   const terms = tokenize(trimmed)
   if (trimmed.startsWith('+')) {
@@ -201,8 +206,25 @@ export function parseQuery(query) {
     const head = /^\+(\S+)/.exec(trimmed)
     const requiredTokens = head === null ? [] : [...new Set(tokenize(head[1]))]
     const rest = head === null ? trimmed : trimmed.slice(head[0].length)
+    const hasFilterSuffix = rest.trim() !== ''
+    const searchText = rest.trim()
+    const searchTerms = tokenize(rest)
+    const hasSearchTerms = contentTerms(searchTerms).length > 0
     // 约束段的词干化在 searchCatalog 里做（那里才知道 stem 开关），这里只负责切词。
-    return { kind: 'filter', requiredServer: head?.[1] ?? '', requiredTokens, terms: tokenize(rest), raw: trimmed }
+    const result = {
+      kind: 'filter',
+      requiredServer: head?.[1] ?? '',
+      requiredTokens,
+      terms: searchTerms,
+      hasFilterSuffix,
+      hasSearchTerms,
+      searchText,
+      raw: trimmed,
+    }
+    // `+source` 本来就是只限定来源；但后面明明写了非空文本、切词/过滤后却没有
+    // 任何检索意图时，不能把它悄悄当成“列出该来源全部工具并加载前 N 个”。
+    if (hasFilterSuffix && !hasSearchTerms) result.issue = 'filter-missing-terms'
+    return result
   }
   return { kind: 'keywords', terms, raw: trimmed }
 }
@@ -255,9 +277,130 @@ function compareNames(a, b) {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-/** `select:` 命中一条时的返回形状（`score: Infinity` 表示"按名精确取"，不参与排序）。 */
-function selectMatch(entry) {
-  return { name: entry.name, description: entry.description, parameters: entry.parameters, score: Infinity, found: true }
+/** A definition selected by explicit name evidence, independent of ranking score. */
+function exactMatch(entry, exact, requested) {
+  return {
+    name: entry.name,
+    description: entry.description,
+    parameters: entry.parameters,
+    found: true,
+    exact,
+    ...(requested === undefined ? {} : { requested }),
+  }
+}
+
+function assertOwnerMap(ownerOf) {
+  if (ownerOf !== undefined && !(ownerOf instanceof Map)) {
+    throw new TypeError('ownerOf must be a Map of tool names to server IDs')
+  }
+}
+
+function exactIndexFor(catalog, ownerOf) {
+  assertOwnerMap(ownerOf)
+  const index = new Map()
+  for (const entry of catalog.values()) {
+    const owner = ownerOf?.get(entry.name)
+    for (const alias of toolNameVariants(entry.name, owner)) {
+      const key = alias.toLowerCase()
+      const prefix = typeof owner === 'string' ? `mcp__${owner}__` : undefined
+      const matchedAs = alias === entry.name
+        ? 'public-name'
+        : prefix !== undefined && alias === entry.name.slice(prefix.length)
+          ? 'bare-name'
+          : 'joined-name'
+      const bucket = index.get(key)
+      const hit = { entry, matchedAs }
+      if (bucket === undefined) index.set(key, [hit])
+      else if (!bucket.some((item) => item.entry === entry)) bucket.push(hit)
+    }
+  }
+  return index
+}
+
+function uniqueExactMatches(hits) {
+  const seen = new Set()
+  return hits.filter((hit) => {
+    if (seen.has(hit.entry.name)) return false
+    seen.add(hit.entry.name)
+    return true
+  })
+}
+
+function ownerCountOf(hits, ownerOf) {
+  return new Set(hits.map((hit) => ownerOf?.get(hit.entry.name) ?? null)).size
+}
+
+/**
+ * Resolve which definitions a name string identifies before applying any
+ * source constraint. A literal public name wins over every alias; otherwise a
+ * case-insensitive public name wins over owner-qualified names, which in turn
+ * win over ownerless bare names.
+ */
+function identityHits(catalog, getIndex, requested) {
+  const direct = catalog.get(requested)
+  if (direct !== undefined) return { kind: 'public', hits: [{ entry: direct, matchedAs: 'public-name' }] }
+  const all = uniqueExactMatches(getIndex().get(requested.toLowerCase()) ?? [])
+  const publicHits = all.filter((hit) => hit.matchedAs === 'public-name')
+  if (publicHits.length > 0) return { kind: 'public', hits: publicHits }
+  const joinedHits = all.filter((hit) => hit.matchedAs === 'joined-name')
+  if (joinedHits.length > 0) return { kind: 'joined', hits: joinedHits }
+  return { kind: all.length > 0 ? 'bare' : 'none', hits: all }
+}
+
+export function resolveExactQuery(catalog, parsed, ownerOf) {
+  assertOwnerMap(ownerOf)
+  let index
+  const getIndex = () => index ??= exactIndexFor(catalog, ownerOf)
+  if (parsed?.kind === 'select') {
+    const matches = []
+    const seenRequests = new Set()
+    const seenNames = new Set()
+    let ambiguous = false
+    for (const requested of parsed.names ?? []) {
+      if (seenRequests.has(requested)) continue
+      seenRequests.add(requested)
+      const { hits } = identityHits(catalog, getIndex, requested)
+      if (hits.length === 0) {
+        matches.push({ name: requested, found: false })
+        continue
+      }
+      if (ownerCountOf(hits, ownerOf) > 1) ambiguous = true
+      for (const hit of hits) {
+        if (seenNames.has(hit.entry.name)) continue
+        seenNames.add(hit.entry.name)
+        matches.push(exactMatch(hit.entry, hit.matchedAs, requested))
+      }
+    }
+    return { matches, ambiguous, ownerConflict: false }
+  }
+  if (parsed === undefined || parsed?.kind === 'empty'
+    || (parsed?.issue !== undefined && parsed.issue !== 'filter-missing-terms')) {
+    return { matches: [], ambiguous: false, ownerConflict: false }
+  }
+  const requested = parsed.kind === 'filter' ? parsed.searchText : parsed.raw
+  if (typeof requested !== 'string' || requested === '') {
+    return { matches: [], ambiguous: false, ownerConflict: false }
+  }
+  const identity = identityHits(catalog, getIndex, requested)
+  if (parsed.kind !== 'filter') {
+    return {
+      matches: identity.hits.map((hit) => exactMatch(hit.entry, hit.matchedAs)),
+      ambiguous: ownerCountOf(identity.hits, ownerOf) > 1,
+      ownerConflict: false,
+    }
+  }
+  const matches = ownerOf === undefined
+    ? []
+    : identity.hits.filter((hit) => ownerOf.get(hit.entry.name) === parsed.requiredServer)
+  const completeIdentity = identity.kind === 'public' || identity.kind === 'joined'
+  return {
+    matches: matches.map((hit) => exactMatch(hit.entry, hit.matchedAs)),
+    ambiguous: false,
+    // A complete identity (public or owner-qualified name) whose source
+    // conflicts with +server is a miss, never a BM25 fallback. An ownerless
+    // bare word may still be searched as keywords inside the required source.
+    ownerConflict: completeIdentity && matches.length === 0,
+  }
 }
 
 /**
@@ -269,62 +412,6 @@ function selectMatch(entry) {
  * @param {string} requested - 模型写的名字，可以是全名、裸名，大小写不限。
  * @returns {object[]} 命中的目录条目；空数组表示确实不存在。
  */
-function resolveBareName(catalog, requested) {
-  const wanted = requested.toLowerCase()
-  const suffix = `__${wanted}`
-  const hits = []
-  for (const entry of catalog.values()) {
-    const name = entry.name.toLowerCase()
-    if (name === wanted || name.endsWith(suffix)) hits.push(entry)
-  }
-  return hits
-}
-
-/** 按名字取条目，大小写不敏感（先用精确键走 Map，未中再线性扫一次）。 */
-function entryByName(catalog, name) {
-  const exact = catalog.get(name)
-  if (exact !== undefined) return exact
-  const wanted = name.toLowerCase()
-  for (const entry of catalog.values()) {
-    if (entry.name.toLowerCase() === wanted) return entry
-  }
-  return undefined
-}
-
-/**
- * 把模型**自己拼出来的名字**还原成目录里真实存在的全名。
- *
- * 为什么值得做：目录把服务器放在组头、裸名放在列表项，模型很自然地连成
- * `browser.take_screenshot` / `browser take_screenshot` / `browser_take_screenshot`。这属于
- * **我们已经知道答案**的情形——拼回 `mcp__<server>__<tool>` 查一下在不在就知道了，不该靠提示词
- * 去劝它别这么写（靠模型的措辞没有确定性）。
- *
- * 为什么不是猜（红线 R2）——判据有两条，缺一不可：
- * ① **分隔符必须是"合法名字里不可能出现的字符"**。宿主把模型可见的工具名归一化成
- *    `[A-Za-z0-9_-]`（`mcp-client/src/tools.ts:51,83`：非法字符替换成 `_`），所以 `.` 与空格
- *    **不可能**是名字的一部分 ⇒ 用它们拆分只有**一种**解释，不存在"在两种意思里挑一个"。
- *    单个 `_` 是合法名字字符（`repo_read_file` 可能就是一张真工具的名字），所以**不认**——
- *    认了就是策略不是事实（早期版本认过，是错误）。
- * ② **反拼出来的名字必须真的在目录里**。不依赖服务器名单、不解析 `mcp__`/`__` 的结构；
- *    拼不回去就一个字都不返回，绝不返回"最像的那个"；同一串有多种拆法且都能对上时**全部返回**
- *    （消歧交给模型按描述挑，与裸名解析同一处置）。
- *
- * @param {Map<string, object>} catalog - 目录（键为公开全名）。
- * @param {string} requested - 模型写的名字（可能用 `.` 或空格把服务器与工具连起来）。
- * @returns {object[]} 命中的目录条目；空数组表示这种拼法对不上任何现有工具。
- */
-function resolveJoinedName(catalog, requested) {
-  const hits = []
-  // 只有这两个：它们在 `[A-Za-z0-9_-]` 之外，所以拆法唯一（见上方注释）。`_` 故意不在其中。
-  for (const separator of ['.', ' ']) {
-    for (let index = requested.indexOf(separator); index > 0; index = requested.indexOf(separator, index + 1)) {
-      const entry = entryByName(catalog, `mcp__${requested.slice(0, index)}__${requested.slice(index + 1)}`)
-      if (entry !== undefined && !hits.includes(entry)) hits.push(entry)
-    }
-  }
-  return hits
-}
-
 /**
  * 在目录上执行一次检索。select 形态按首次命中的请求顺序返回规范名（缺失的也回报，标注 found:false）；
  * 其余形态返回按分数降序的至多 maxResults 条。
@@ -335,46 +422,23 @@ function resolveJoinedName(catalog, requested) {
  * 命中可返回，空 map/缺失归属也不退回名字约束。省略 map 才保留旧名字 token 约束。
  */
 export function searchCatalog(catalog, query, maxResults = 5, stem = false, options = {}) {
-  const { ownerOf } = options
-  if (ownerOf !== undefined && !(ownerOf instanceof Map)) throw new TypeError('ownerOf must be a Map of tool names to server IDs')
+  const { ownerOf, parsed: supplied } = options
+  assertOwnerMap(ownerOf)
   const limit = Math.max(1, Math.floor(maxResults) || 1)
-  const parsed = parseQuery(query)
-  if (parsed.kind === 'empty') return []
-
-  if (parsed.kind === 'select') {
-    const matches = []
-    const seenRequests = new Set()
-    const seenNames = new Set()
-    for (const requested of parsed.names) {
-      if (seenRequests.has(requested)) continue
-      seenRequests.add(requested)
-      const exact = catalog.get(requested)
-      // 先按全名，再按目录中的裸名，最后支持能还原成真实目录项的点号/空格连接写法。
-      const direct = exact === undefined ? resolveBareName(catalog, requested) : [exact]
-      const hits = direct.length > 0 ? direct : resolveJoinedName(catalog, requested)
-      if (hits.length === 0) {
-        matches.push({ name: requested, found: false })
-        continue
-      }
-      for (const hit of hits) {
-        // Different spellings can resolve to the same schema. Only its first appearance
-        // counts toward the returned batch; other real tools with the same bare name still count.
-        if (seenNames.has(hit.name)) continue
-        seenNames.add(hit.name)
-        matches.push(selectMatch(hit))
-      }
-    }
-    return matches
-  }
-
-  // 目录统计、精确名判定与排序词准备**一起**做：停用词过滤后可能没有排序词，
-  // 但"整条查询就是一个工具名"必须照常置顶（名字是标识符，工具可能真叫 in / the / do）。
+  const parsed = supplied ?? parseQuery(query)
+  if (parsed.kind === 'empty' || (parsed.issue !== undefined && parsed.issue !== 'filter-missing-terms')) return []
+  if (parsed.kind === 'select') return resolveExactQuery(catalog, parsed, ownerOf).matches
   if (catalog.size === 0) return []
+  const exactResolution = resolveExactQuery(catalog, parsed, ownerOf)
+  if (exactResolution.ownerConflict) return []
+  const exact = exactResolution.matches
+  // 来源限定的精确名先于检索词判断：`+alpha the` 里的 `the` 可能是真实工具名。
+  // 只有没有精确命中时才把"后缀没有有效检索词"作为错误返回空。
+  if (parsed.issue === 'filter-missing-terms') return exact.slice(0, limit)
+  const exactNames = new Set(exact.map((match) => match.name))
   const { documents, averageLength, documentFrequency, prepared } = catalogStatistics(catalog)
-  const rawLower = parsed.raw.toLowerCase()
-  const exactDoc = documents.find((doc) => prepared.get(doc).variants.some((variant) => variant.toLowerCase() === rawLower))
   const terms = applyStem(contentTerms(parsed.terms), stem)
-  if (parsed.kind === 'keywords' && terms.length === 0 && exactDoc === undefined) return []
+  if (parsed.kind === 'keywords' && terms.length === 0 && exact.length === 0) return []
   if (parsed.kind === 'filter' && (parsed.requiredServer === '' || (ownerOf === undefined && parsed.requiredTokens.length === 0))) return []
 
   // 约束词**不做停用词过滤**：它是"只在这台服务器里找"的硬约束，去掉一个词就把
@@ -386,10 +450,9 @@ export function searchCatalog(catalog, query, maxResults = 5, stem = false, opti
   }))
 
   const scored = []
-  // 整条查询恰是某个工具的全名/裸名时确定性置顶：模型从目录 section 抄名字来搜是
-  // 设计的常见路径，不能靠 BM25 分数浮动——名字都对上了就没有"再排一排"的意义。
   for (const doc of documents) {
-    const { frequency, length, variants } = prepared.get(doc)
+    if (exactNames.has(doc.name)) continue
+    const { frequency, length } = prepared.get(doc)
     if (parsed.kind === 'filter') {
       if (ownerOf !== undefined) {
         // An explicit map is authoritative, including empty maps and unattributed tools.
@@ -398,10 +461,6 @@ export function searchCatalog(catalog, query, maxResults = 5, stem = false, opti
         // Compatibility without ownership metadata: retain the old name-token constraint.
         if (!required.every((token) => doc.nameTokens.has(token))) continue
       }
-    }
-    if (variants.some((variant) => variant.toLowerCase() === rawLower)) {
-      scored.push({ entry: doc, score: Infinity })
-      continue
     }
     if (terms.length === 0) {
       // 只有约束词没有排序词（如 "+slack"）：按目录序给中性分，全部候选平权返回。
@@ -416,8 +475,6 @@ export function searchCatalog(catalog, query, maxResults = 5, stem = false, opti
       const norm = tf * (BM25_K1 + 1) / (tf + BM25_K1 * (1 - BM25_B + BM25_B * length / averageLength))
       score += idf.get(token) * norm
       if (doc.nameTokens.has(token)) nameHit = true
-      // 精确全名/裸名命中：整条查询就是工具名（模型从目录 section 抄名字时最常见）。
-      if (variants.includes(token)) nameHit = true
     }
     if (nameHit) score += NAME_BONUS
     if (score > 0) scored.push({ entry: doc, score })
@@ -426,13 +483,16 @@ export function searchCatalog(catalog, query, maxResults = 5, stem = false, opti
   // 平手按 code-unit 序：localeCompare 依赖 ICU/区域，混合大小写会给出不同序，
   // 目录 section 因此不是字节稳定的（宿主 compareToolNames 用同一理由避开它）。
   scored.sort((left, right) => right.score - left.score || compareNames(left.entry.name, right.entry.name))
-  return scored.slice(0, limit).map(({ entry, score }) => ({
+  return [
+    ...exact,
+    ...scored.slice(0, Math.max(0, limit - exact.length)).map(({ entry, score }) => ({
     name: entry.name,
     description: entry.description,
     parameters: entry.parameters,
     score,
     found: true,
-  }))
+    })),
+  ]
 }
 
 /** `findNearToolNames` 的默认条数。与 magpie 的 `hubFindFull` 同量级：给几个抓手，不是给一屏。 */
@@ -453,18 +513,47 @@ const NEAR_MATCH_LIMIT = 5
  * @param {string} requested - 模型写错的名字。
  * @param {number} [limit] - 最多返回几条。
  * @param {boolean} [stem] - 必须与 buildCatalog 同一个值。
+ * @param {{ownerOf?: Map<string, string>}} [options] - 当前真实归属；提供后从名字里移除
+ *   权威 owner 前缀，避免 `mcp__<source>__` 或来源名本身制造近名假阳性。
  * @returns {{name: string, description: string}[]} 空数组 = 没有名字重合的候选。
  */
-export function findNearToolNames(catalog, requested, limit = NEAR_MATCH_LIMIT, stem = false) {
+export function findNearToolNames(catalog, requested, limit = NEAR_MATCH_LIMIT, stem = false, options = {}) {
   if (!(catalog instanceof Map) || catalog.size === 0) return []
-  // 请求名走**与文档名字同一套**切词 + 同一个 stem 开关，否则"重合"这件事不成立。
-  const keys = applyStem(contentTerms(tokenize(String(requested ?? ''))), stem)
-  if (keys.length === 0) return []
+  const { ownerOf } = options
+  if (ownerOf !== undefined && !(ownerOf instanceof Map)) {
+    throw new TypeError('ownerOf must be a Map of tool names to server IDs')
+  }
+  const requestedText = String(requested ?? '')
+  const keySet = (text) => new Set(applyStem(contentTerms(tokenize(text)), stem))
+  // 只在权威归属已知时移除 `mcp__<owner>__`；没有归属元数据时不按 `__` 拆身份。
+  const stripOwner = (name, owner) => {
+    if (typeof owner !== 'string' || owner === '') return name
+    const prefix = `mcp__${owner}__`
+    return name.startsWith(prefix) ? name.slice(prefix.length) : name
+  }
+  const requestedOwner = (() => {
+    if (ownerOf === undefined) return undefined
+    const exact = [...ownerOf.keys()].find((name) => name.toLowerCase() === requestedText.toLowerCase())
+    if (exact !== undefined) return ownerOf.get(exact)
+    const owners = [...new Set(ownerOf.values())]
+      .filter((owner) => typeof owner === 'string' && owner !== ''
+        && requestedText.startsWith(`mcp__${owner}__`))
+    return owners.length === 1 ? owners[0] : undefined
+  })()
+  const requestedKeys = keySet(stripOwner(requestedText, requestedOwner))
+  if (requestedKeys.size === 0) return []
   const matched = []
   for (const entry of catalog.values()) {
+    if (requestedOwner !== undefined && ownerOf?.get(entry.name) !== requestedOwner) continue
+    let candidateText = entry.name
+    const entryOwner = ownerOf?.get(entry.name)
+    if (typeof entryOwner === 'string' && entryOwner !== '') {
+      candidateText = stripOwner(candidateText, entryOwner)
+    }
+    const candidateKeys = keySet(candidateText)
     let hits = 0
-    for (const key of keys) {
-      if (entry.nameTokens.has(key)) hits += 1
+    for (const key of requestedKeys) {
+      if (candidateKeys.has(key)) hits += 1
     }
     // 一条都没重合就不是"近名"，一个字都不返回。
     if (hits > 0) matched.push({ entry, hits })

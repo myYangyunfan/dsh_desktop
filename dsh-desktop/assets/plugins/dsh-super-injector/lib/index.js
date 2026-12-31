@@ -213,7 +213,7 @@ type AppContext = Context & {
 }
 
 export const name = ${JSON.stringify(pkgName)}
-export const inject = ['timer', 'llm']
+export const inject = ['std:timer', 'llm']
 
 export interface Config {
   intervalMs: number
@@ -465,7 +465,7 @@ function scaffoldPackageJson(pkgName, description, form) {
     return JSON.stringify(pkg, null, 2) + '\n';
 }
 export const name = 'dsh-super-injector';
-export const inject = ['loader', 'timer', 'tools', 'systemPrompt', 'webServer'];
+export const inject = ['loader', 'std:timer', 'tools', 'systemPrompt', 'webServer'];
 export const Config = z.object({
     registryFile: z.string().default(''),
     profileNodeModules: z.string().default(''),

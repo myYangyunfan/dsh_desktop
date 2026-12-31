@@ -1,11 +1,11 @@
 // Read-only capability exploration. This module never loads, executes or persists discoveries.
 import { createHash } from 'node:crypto'
-import { searchCatalog } from './tool-search-index.js'
+import { searchCatalog, tokenize } from './tool-search-index.js'
 import { descriptionPurpose } from './tool-discovery-cues.js'
 
 export const BROWSE_PROTOCOL = 'dsh-tool-browse/v1'
 const ARGUMENT_NAME_LIMIT = 10
-const CURSOR_ERROR = 'Invalid or stale browse cursor: restart browse without cursor in the current scope.'
+const CURSOR_ERROR = 'Invalid or stale browse cursor: restart mode="browse" without cursor, keeping the same query/server filters in the current scope.'
 const compareNames = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0
 
 function offsetOf(cursor, identity, total) {
@@ -22,26 +22,39 @@ function offsetOf(cursor, identity, total) {
   return decoded[1]
 }
 
+function localReference(schema, ref) {
+  if (!ref.startsWith('#/')) return undefined
+  let pointer
+  try {
+    pointer = decodeURIComponent(ref.slice(2))
+  } catch {
+    return undefined
+  }
+  let target = schema
+  for (const part of pointer.split('/').map((value) => value.replace(/~1/g, '/').replace(/~0/g, '~'))) {
+    target = target && Object.hasOwn(target, part) ? target[part] : undefined
+  }
+  return target
+}
+
 /** Only declared top-level input fields; object branches are metadata, not a reconstructed calling schema. */
 function declaredArgumentNames(schema) {
   const names = new Set()
   const seen = new Set()
   const pending = [schema]
-  while (pending.length > 0) {
-    const node = pending.pop()
+  for (let index = 0; index < pending.length; index += 1) {
+    const node = pending[index]
     if (!node || typeof node !== 'object' || seen.has(node)) continue
     seen.add(node)
     for (const name of Object.keys(node.properties ?? {})) names.add(name)
+    if (Array.isArray(node.required)) {
+      for (const name of node.required) if (typeof name === 'string') names.add(name)
+    }
     for (const kind of ['allOf', 'anyOf', 'oneOf']) if (Array.isArray(node[kind])) pending.push(...node[kind])
     for (const kind of ['if', 'then', 'else']) if (node[kind] && typeof node[kind] === 'object') pending.push(node[kind])
     if (node.dependentSchemas) pending.push(...Object.values(node.dependentSchemas))
-    if (typeof node.$ref === 'string' && node.$ref.startsWith('#/')) {
-      let target = schema
-      for (const part of node.$ref.slice(2).split('/').map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'))) {
-        target = target && Object.hasOwn(target, part) ? target[part] : undefined
-      }
-      if (target) pending.push(target)
-    }
+    const target = typeof node.$ref === 'string' ? localReference(schema, node.$ref) : undefined
+    if (target) pending.push(target)
   }
   return [...names]
 }
@@ -59,7 +72,10 @@ export function browseCatalog(catalog, { ownerOf, revision, scopeIdentity, query
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('browse max_results must be a positive integer')
   const candidates = words === ''
     ? [...catalog.values()].sort(compareNames)
-    : searchCatalog(catalog, words, Math.max(1, catalog.size), stem, { ownerOf })
+    : searchCatalog(catalog, words, Math.max(1, catalog.size), stem, {
+      ownerOf,
+      parsed: { kind: 'keywords', terms: tokenize(words), raw: words },
+    })
       .filter((match) => match.found).map((match) => catalog.get(match.name))
   const filtered = server === undefined ? candidates : candidates.filter((entry) => ownerOf.get(entry.name) === server)
   // A content revision alone cannot distinguish peers with identical inventories, or a runtime reload.
@@ -83,6 +99,6 @@ export function browseCatalog(catalog, { ownerOf, revision, scopeIdentity, query
     entries,
     total: filtered.length,
     nextCursor,
-    instruction: `Metadata only: this browse operation has not loaded any schemas. Null purpose means the source has no fitting whole quotation; argumentCount counts declared field names across object branches, not dynamic keys or validation; only the first ten are displayed. Once a capability fits, load its definition with ${toolName} query "select:<exact name>" before using it. Use nextCursor only if you still need more information; do not enumerate every page before acting.`,
+    instruction: `Metadata only: this browse operation has not loaded any schemas. Null purpose means the source has no fitting whole quotation; argumentCount counts declared field names across object branches, not dynamic keys or validation; only the first ten are displayed. Already loaded tools can be called directly. If a fitting definition is not loaded yet, load it with ${toolName} query "select:<exact name>" before using it. Use nextCursor only if you still need more information; do not enumerate every page before acting.`,
   }
 }

@@ -75,21 +75,26 @@ export async function loadResearchProvider(packageName, packageDir, importModule
   const provider = mod?.freeResearchProvider;
   const reason = validateProvider(provider, packageName);
   if (reason !== null) return { failure: { packageName, id: provider?.id, reason } };
-  return {
-    provider: {
-      id: provider.id,
-      kind: "research",
-      label: {
-        zh: typeof provider.label.zh === "string" && provider.label.zh.trim() !== "" ? provider.label.zh : provider.label.en,
-        en: provider.label.en,
-      },
-      description: provider.description && typeof provider.description === "object" ? provider.description : null,
-      requiresKey: Array.isArray(provider.requiresKey) ? provider.requiresKey.map(String) : [],
-      link: typeof provider.link === "string" ? provider.link : null,
-      packageName,
-      research: provider.research,
+  const resolved = {
+    id: provider.id,
+    kind: "research",
+    label: {
+      zh: typeof provider.label.zh === "string" && provider.label.zh.trim() !== "" ? provider.label.zh : provider.label.en,
+      en: provider.label.en,
     },
+    description: provider.description && typeof provider.description === "object" ? provider.description : null,
+    requiresKey: Array.isArray(provider.requiresKey) ? provider.requiresKey.map(String) : [],
+    link: typeof provider.link === "string" ? provider.link : null,
+    version: typeof manifest.version === "string" && manifest.version.trim() !== "" ? manifest.version.trim() : undefined,
+    packageName,
+    research: provider.research,
   };
+  Object.defineProperty(resolved, "packageDir", {
+    value: packageDir,
+    enumerable: false,
+    configurable: true,
+  });
+  return { provider: resolved };
 }
 
 export async function discoverResearchProviders({ profileDir, importModule, logger } = {}) {

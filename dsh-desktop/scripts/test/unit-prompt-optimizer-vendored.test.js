@@ -1,6 +1,6 @@
 'use strict';
 
-// dsh-prompt-optimizer 3.1.0（vendored 上游 Y1X1n/dsh-prompt-optimizer 0.7.1；0.7.0/0.7.1 JS 同字节）机器锁。
+// dsh-prompt-optimizer 3.2.0（vendored 上游 Y1X1n/dsh-prompt-optimizer 0.8.0）机器锁。
 //
 // 2026-10-19 起本仓不再维护自研提示词优化线：包名与 loader id 仍为
 // dsh-prompt-optimizer / prompt-optimizer（让老 profile 原地覆盖），版本抬到 3.0.0
@@ -40,7 +40,7 @@ test('在册身份：包名/版本/入口与清单一致，旧 2.x 残留不再�
   assert.equal(companionDirName(entry), 'dsh-prompt-optimizer');
 
   assert.equal(pkg.name, 'dsh-prompt-optimizer', '包名必须沿用，否则老 profile 会双挂载');
-  assert.equal(pkg.version, '3.1.0');
+  assert.equal(pkg.version, '3.2.0');
   assert.equal(pkg.private, true, '私有标记缺失会让退役回收误删/漏删');
   assert.equal(pkg.main, 'lib/index.js');
   assert.equal(pkg.exports['.'], './lib/index.js');

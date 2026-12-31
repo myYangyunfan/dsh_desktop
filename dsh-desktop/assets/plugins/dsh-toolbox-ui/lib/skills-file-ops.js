@@ -13,9 +13,11 @@ import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFi
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
-import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { setTimeout as delay } from 'node:timers/promises'
+import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { MAX_ARCHIVE_BYTES, MAX_FILE_BYTES, extractArchive } from './skills-archive.js'
 import { INVOCATION_FIELDS, diagnoseSkill, setFrontmatterBoolean } from './skills-frontmatter.js'
+import { canonicalTargetPath } from './skill-target-identity.js'
 
 // 与宿主同一套名字语法（dsh-skill 的 SKILL_NAME）。**导入**时用它校验 frontmatter 的 name
 // （那是技能身份，宿主只接受这个语法）；条目定位**不用**它——磁盘条目名不归宿主管，见 isSafeEntry。
@@ -23,6 +25,56 @@ const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 const BUNDLE_FILE = 'SKILL.md'
 const DISABLED_SUFFIX = '.disabled'
+const WINDOWS_RENAME_RETRY_ERRORS = new Set(['EACCES', 'EBUSY', 'EPERM'])
+
+async function verifyTarget(recheck, stage) {
+  if (recheck === undefined) return
+  if (typeof recheck !== 'function') throw new TypeError('技能写入复核器必须是函数')
+  await recheck(stage)
+}
+
+async function renameReplacing(source, destination) {
+  for (let attempt = 0;; attempt += 1) {
+    try {
+      await rename(source, destination)
+      return
+    } catch (error) {
+      if (process.platform !== 'win32' || !WINDOWS_RENAME_RETRY_ERRORS.has(error?.code) || attempt >= 8) throw error
+    }
+    await delay(Math.min(20 * 2 ** attempt, 200))
+  }
+}
+
+/**
+ * Publish a complete same-directory temp file. The caller can recheck
+ * authorization after all content work and immediately before the rename.
+ */
+async function commitFileAtomically(path, text, { mode, beforeCommit } = {}) {
+  const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`
+  let primary
+  let created = false
+  try {
+    await writeFile(temp, text, {
+      ...(mode === undefined ? {} : { mode }),
+      flag: 'wx',
+    })
+    created = true
+    if (beforeCommit !== undefined) await beforeCommit()
+    await renameReplacing(temp, path)
+  } catch (error) {
+    primary = error
+  }
+  if (primary === undefined) return
+  try {
+    if (created) await rm(temp, { force: true })
+  } catch (cleanupError) {
+    throw new AggregateError(
+      [primary, cleanupError],
+      `技能文件提交失败，且临时文件清理失败：${temp}`,
+    )
+  }
+  throw primary
+}
 
 /**
  * 「此作用域下没有这个技能」的专用错误。
@@ -178,29 +230,36 @@ function isSafeEntry(entry) {
  * @param {object} target - resolveSkillTarget 的结果。
  * @param {boolean} enabled - true 启用、false 停用。
  */
-export async function setSkillEnabled(target, enabled) {
+export async function setSkillEnabled(target, enabled, { recheck } = {}) {
   if (target.writable === false) {
     throw new Error('该技能来自只读根（bundled），不可启停')
   }
   const on = enabled !== false
+  await verifyTarget(recheck, 'enable-entry')
   // 锁键用 `<根>/<条目>`：与导入/删除/改写权限**同一把**（见 lockKeyOf 的说明）。
-  return await withFileLock(lockKeyOf(target), async () => {
+  return await withFileLock(await lockKeyOf(target), async () => {
+    await verifyTarget(recheck, 'enable-lock')
     // 旧机制残留：恢复 = 把文件名改回去。**必须真 rename**，否则面板会说「已启用」而宿主
     // 依然看不见它——用户点了没反应，还收到一条成功提示（这正是本层最贵的那类失败）。
     if (target.migratedDisabled === true) {
       if (!on) return { changed: false, enabled: false } // 它本来就处于停用态
       const enabledPath = target.path.slice(0, -DISABLED_SUFFIX.length)
+      await verifyTarget(recheck, 'enable-commit')
       if (await exists(enabledPath)) {
         // 目标名已被占用（用户手工建过、或两次恢复并发）：不覆盖，如实报冲突。
         throw new Error(`无法恢复：${enabledPath} 已存在（请先处理那份文件，不会自动覆盖）`)
       }
-      await rename(target.path, enabledPath)
+      await renameReplacing(target.path, enabledPath)
       return { changed: true, enabled: true, migrated: true }
     }
     const text = await readFile(target.path, 'utf8')
     // 两个字段一次写完再落盘：中途失败会留下「模型不可调用但用户可调用」这种没人要求过的中间态。
     const next = setInvocation(text, { modelInvocable: on, userInvocable: on })
-    if (next.changed) await writeTextKeepingMode(target.path, next.text)
+    if (next.changed) {
+      await writeTextKeepingMode(target.path, next.text, {
+        beforeCommit: () => verifyTarget(recheck, 'enable-commit'),
+      })
+    }
     return { changed: next.changed, enabled: on }
   })
 }
@@ -240,9 +299,12 @@ function setInvocation(text, invocation) {
  * writeFileAtomic 是「写临时文件再 rename」，新文件的权限位会退回默认值。技能文件是用户自己的
  * 资产，动它一行不该顺手把它的权限也改掉。
  */
-async function writeTextKeepingMode(path, text) {
+async function writeTextKeepingMode(path, text, { beforeCommit } = {}) {
   const { mode } = await stat(path)
-  await writeFileAtomic(path, text, { mode })
+  await commitFileAtomically(path, text, {
+    mode: mode & 0o777,
+    beforeCommit,
+  })
 }
 
 /**
@@ -341,7 +403,7 @@ export async function readSkillDocument(target) {
  * @param {boolean} invocable - true 允许该面调用，false 禁止。
  * @returns {Promise<{ changed: boolean, face: string, invocable: boolean }>}
  */
-export async function setSkillInvocationFace(target, face, invocable) {
+export async function setSkillInvocationFace(target, face, invocable, { recheck } = {}) {
   // ⚠️ 必须用 `Object.hasOwn` 而不是 `INVOCATION_FIELDS[face]` 直接取：
   // 面名来自 wire，而 `INVOCATION_FIELDS` 是个普通对象字面量——`'constructor'` / `'toString'`
   // 这类名字会沿原型链取到函数（truthy），于是绕过白名单、继续走到 `spec.key === undefined`，
@@ -356,9 +418,11 @@ export async function setSkillInvocationFace(target, face, invocable) {
     throw new Error('该技能来自只读根（bundled），不可修改调用权限')
   }
   const next = invocable !== false
+  await verifyTarget(recheck, 'invocation-entry')
   // 锁键与启停/删除/导入一致（见 lockKeyOf）：同一物理文件上的这些操作必须彼此串行，
   // 否则「读到旧内容 → 写回」会把另一次操作的结果覆盖掉。
-  return await withFileLock(lockKeyOf(target), async () => {
+  return await withFileLock(await lockKeyOf(target), async () => {
+    await verifyTarget(recheck, 'invocation-lock')
     const text = await readFile(target.path, 'utf8')
     // ⚠️ 两层映射都要做对，任何一层反了都会静默写出**语义相反**的文件：
     //   ① 语义值 → 字段值：`disable-model-invocation` 说的是「禁止」，所以它是 modelInvocable 的**反**
@@ -367,7 +431,11 @@ export async function setSkillInvocationFace(target, face, invocable) {
     //      等于缺省就删掉那一行，于是「开→关→开」能逐字节还原原文）。
     const fieldValue = spec.inverted ? !next : next
     const written = setFrontmatterBoolean(text, spec.key, fieldValue, spec.absentMeans)
-    if (written.changed) await writeTextKeepingMode(target.path, written.text)
+    if (written.changed) {
+      await writeTextKeepingMode(target.path, written.text, {
+        beforeCommit: () => verifyTarget(recheck, 'invocation-commit'),
+      })
+    }
     return { changed: written.changed, face, invocable: next }
   })
 }
@@ -378,8 +446,8 @@ export async function setSkillInvocationFace(target, face, invocable) {
  * @param {boolean} modelInvocable - true 允许模型自动调用，false 禁止。
  * @returns {Promise<{ changed: boolean, modelInvocable: boolean }>}
  */
-export async function setSkillModelInvocable(target, modelInvocable) {
-  const result = await setSkillInvocationFace(target, 'modelInvocable', modelInvocable)
+export async function setSkillModelInvocable(target, modelInvocable, options) {
+  const result = await setSkillInvocationFace(target, 'modelInvocable', modelInvocable, options)
   return { changed: result.changed, modelInvocable: result.invocable }
 }
 
@@ -389,8 +457,8 @@ export async function setSkillModelInvocable(target, modelInvocable) {
  * @param {boolean} userInvocable - true 允许手动调用，false 禁止。
  * @returns {Promise<{ changed: boolean, userInvocable: boolean }>}
  */
-export async function setSkillUserInvocable(target, userInvocable) {
-  const result = await setSkillInvocationFace(target, 'userInvocable', userInvocable)
+export async function setSkillUserInvocable(target, userInvocable, options) {
+  const result = await setSkillInvocationFace(target, 'userInvocable', userInvocable, options)
   return { changed: result.changed, userInvocable: result.invocable }
 }
 
@@ -429,7 +497,7 @@ export function hubSourcePath(result) {
  * 失败**不吞**：来源是用户判断"这技能从哪来、能不能更新"的唯一依据，写不进去要让人知道。
  * 调用方（skillHubInstall）会把"技能已经落盘"与"来源没记住"分开报。
  */
-export async function writeHubSource(result, source) {
+export async function writeHubSource(result, source, { recheck } = {}) {
   const record = {
     slug: String(source?.slug ?? ''),
     version: source?.version === undefined || source?.version === null ? '' : String(source.version),
@@ -437,8 +505,24 @@ export async function writeHubSource(result, source) {
     installedAt: new Date().toISOString(),
   }
   if (record.slug === '') throw new Error('外部源技能缺少 slug，无法记录来源')
-  await writeFile(hubSourcePath(result), JSON.stringify(record, null, 2) + '\n', 'utf8')
-  return record
+  const entry = typeof result?.entry === 'string' && result.entry !== '' ? result.entry : result?.name
+  if (typeof entry !== 'string' || entry === '') throw new Error('无法锁定来源记录：缺少技能条目')
+  await verifyTarget(recheck, 'hub-source-entry')
+  const destination = hubSourcePath(result)
+  return await withFileLock(await lockKeyOf({ root: result.root, entry }), async () => {
+    await verifyTarget(recheck, 'hub-source-lock')
+    let mode = 0o666
+    try {
+      mode = (await stat(destination)).mode & 0o777
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
+    await commitFileAtomically(destination, JSON.stringify(record, null, 2) + '\n', {
+      mode,
+      beforeCommit: () => verifyTarget(recheck, 'hub-source-commit'),
+    })
+    return record
+  })
 }
 
 /** 读来源记录；没有就返回 null（本机导入的技能没有来源，那不是错误）。 */
@@ -461,12 +545,14 @@ export async function readHubSource(result) {
   }
 }
 
-export async function removeSkill(target) {
+export async function removeSkill(target, { recheck } = {}) {
   if (target.writable === false) {
     throw new Error('该技能来自只读根（bundled），不可删除')
   }
+  await verifyTarget(recheck, 'remove-entry')
   // 与启停/导入同一把锁：删除与「正在导入的同名技能」不能交错。
-  return await withFileLock(lockKeyOf(target), async () => {
+  return await withFileLock(await lockKeyOf(target), async () => {
+    await verifyTarget(recheck, 'remove-commit')
     // 展示路径（<根>/<条目>）——不是 realpath。见 resolveSkillTarget 的说明。
     const item = join(target.root, target.entry)
     if (target.kind === 'bundle') {
@@ -485,17 +571,22 @@ export async function removeSkill(target) {
 }
 
 /**
- * 一把锁的键：**根下那个条目的展示路径**（`<根>/<条目>`）。
+ * 一把锁的键：**规范技能根下的逻辑条目**（`<规范根>/<条目去 .md>`）。
  *
- * 为什么不是实体的 realpath：锁必须让「创建」与「后续操作」用同一把钥匙，
- * 而创建（importSkill）此刻还没有实体、只能用展示路径算键。若操作侧改用 realpath，
- * 技能目录是 junction 时两者立刻分叉——导入与删除/启停就会互相插队，正是这把锁要防的事。
+ * 根先解析到物理路径，保证同一根被 junction/别名指向时仍序列化；扁平条目去掉 `.md`
+ * 后与目录条目共用同一逻辑名，解决导入锁 `<根>/<name>` 与行操作锁 `<根>/<name>.md`
+ * 分叉的竞态。权限位与最终文件位置仍使用展示路径，不改变链接语义。
  *
  * 「同一个物理文件被两个根指到」的情形（DSH_HOME 落在工作区里）由 skills-registry 的
  * 物理位置去重在上游消除：面板因此只会拿**其中一个**根去寻址同一个文件，不会有两个键。
  */
-function lockKeyOf(target) {
-  return join(target.root, target.entry)
+function lockEntryOf(entry) {
+  const value = String(entry ?? '')
+  return value.endsWith('.md') ? value.slice(0, -'.md'.length) : value
+}
+
+async function lockKeyOf(target) {
+  return join(await canonicalTargetPath(target.root), lockEntryOf(target.entry))
 }
 
 // ---------------------------------------------------------------------------
@@ -618,11 +709,12 @@ async function assertSkillVacant(root, name) {
  * @returns {Promise<{ name: string, kind: 'flat'|'bundle', scope: string, root: string, path: string }>}
  */
 export async function importSkill(input) {
-  const { root, scope, source, writable = true, stagingDir } = input ?? {}
+  const { root, scope, source, writable = true, stagingDir, recheck } = input ?? {}
   const stagingRoot = typeof stagingDir === 'string' && stagingDir !== '' ? stagingDir : tmpdir()
   if (typeof root !== 'string' || root === '') throw new Error('非法技能根目录')
   if (writable === false) throw new Error('该技能来自只读根（bundled），不可导入')
   if (source === null || typeof source !== 'object') throw new Error('缺少导入源')
+  await verifyTarget(recheck, 'import-entry')
   // ── 浏览器上传：内容 → 暂存文件，再重入本函数走既有路径 ────────────────────
   // 为什么不在下面各分支里加 if：那会变成两套导入实现（一套读盘、一套读内存），
   // 而 zip-slip / 符号链接 / 锁 / 原子提交这四道关卡都在**读盘那条**上。
@@ -652,9 +744,17 @@ export async function importSkill(input) {
       }
       const staged = join(staging, isArchive ? 'upload.zip' : 'upload.md')
       await writeFile(staged, bytes)
+      await verifyTarget(recheck, 'upload-staged')
       // 重入：source 已经只有 path，不会再进这个分支；stagingDir 一并传下去，
       // 压缩包解压的暂存目录也落在调用方给的根里（默认仍是 tmpdir()）。
-      return await importSkill({ root, scope, writable, stagingDir, source: { type: isArchive ? 'archive' : 'file', path: staged } })
+      return await importSkill({
+        root,
+        scope,
+        writable,
+        stagingDir,
+        recheck,
+        source: { type: isArchive ? 'archive' : 'file', path: staged },
+      })
     } finally {
       // 暂存目录里是用户技能的原文，不管成败都必须删。
       await rm(staging, { recursive: true, force: true })
@@ -667,13 +767,16 @@ export async function importSkill(input) {
   if (type === 'file') {
     const text = await readFile(sourcePath, 'utf8')
     const name = requireImportableName(text, sourcePath)
+    await verifyTarget(recheck, 'import-before-mkdir')
     await mkdir(root, { recursive: true })
+    await verifyTarget(recheck, 'import-before-lock')
     // 锁 + 原子提交：临时名**刻意不带 `.md`**（宿主的扁平规则只认 `*.md`，所以它在扫描里不可见），
     // 写完 rename 到位。并发同名导入因此不会互相踩，中途失败也不会留下半个技能文件。
     // 锁键与后续操作同一处算（lockKeyOf）：导入进来的条目，之后启停/删除要用同一把锁。
     return await withFileLock(await lockKeyOf({ root, entry: name }), async () => {
+      await verifyTarget(recheck, 'import-lock')
       await assertSkillVacant(root, name)
-      return await commitFlatSkill(root, name, text, scope)
+      return await commitFlatSkill(root, name, text, scope, recheck)
     })
   }
 
@@ -701,11 +804,14 @@ export async function importSkill(input) {
     await assertNoSymlinks(bundleSource)
     const text = await readFile(join(bundleSource, BUNDLE_FILE), 'utf8')
     const name = requireImportableName(text, sourcePath)
+    await verifyTarget(recheck, 'import-before-mkdir')
     await mkdir(root, { recursive: true })
+    await verifyTarget(recheck, 'import-before-lock')
     // 锁 + 原子提交（与启停/删除同一把锁键，见 lockKeyOf）。
     return await withFileLock(await lockKeyOf({ root, entry: name }), async () => {
+      await verifyTarget(recheck, 'import-lock')
       await assertSkillVacant(root, name)
-      return await commitBundleSkill(root, name, bundleSource, scope)
+      return await commitBundleSkill(root, name, bundleSource, scope, recheck)
     })
   } finally {
     if (staging !== undefined) await rm(staging, { recursive: true, force: true })
@@ -718,14 +824,26 @@ export async function importSkill(input) {
  * 临时名**不带 `.md`**：宿主判定扁平技能是 `name.endsWith('.md')`，所以
  * `.dsh-import-<随机>` 在它眼里根本不存在——放置期间不会闪出一条幽灵技能。
  */
-async function commitFlatSkill(root, name, text, scope) {
+async function commitFlatSkill(root, name, text, scope, recheck) {
   const destination = join(root, `${name}.md`)
   const temp = join(root, `.dsh-import-${randomBytes(6).toString('hex')}`)
+  let created = false
   try {
-    await writeFile(temp, text)
-    await rename(temp, destination)
+    await verifyTarget(recheck, 'import-before-stage')
+    await writeFile(temp, text, { flag: 'wx' })
+    created = true
+    await verifyTarget(recheck, 'import-commit')
+    await assertSkillVacant(root, name)
+    await renameReplacing(temp, destination)
   } catch (error) {
-    await rm(temp, { force: true })
+    try {
+      if (created) await rm(temp, { force: true })
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        `技能导入失败，且暂存文件清理失败：${temp}`,
+      )
+    }
     throw error
   }
   return { name, kind: 'flat', scope, root, path: destination }
@@ -739,20 +857,25 @@ async function commitFlatSkill(root, name, text, scope) {
  * 暂存用 `<root>/.dsh-import-<随机>/skill`：宿主判定技能看的是 `<dir>/SKILL.md`，
  * 外层没有 SKILL.md，所以放置期间它对宿主不可见（也不会被当成扁平技能——那要求 `*.md`）。
  */
-async function commitBundleSkill(root, name, bundleSource, scope) {
+async function commitBundleSkill(root, name, bundleSource, scope, recheck) {
   const holder = join(root, `.dsh-import-${randomBytes(6).toString('hex')}`)
   const staged = join(holder, 'skill')
   const destination = join(root, name)
+  let created = false
   try {
-    await mkdir(holder, { recursive: true })
+    await verifyTarget(recheck, 'import-before-stage')
+    await mkdir(holder)
+    created = true
     await cp(bundleSource, staged, { recursive: true })
     // 复制结果里不得出现链接：`cp` 的 dereference:false 会把链接当链接搬过来。
     await assertNoSymlinks(staged)
-    await rename(staged, destination)
+    await verifyTarget(recheck, 'import-commit')
+    await assertSkillVacant(root, name)
+    await renameReplacing(staged, destination)
     return { name, kind: 'bundle', scope, root, path: join(destination, BUNDLE_FILE) }
   } finally {
     // 成功时 holder 只剩空壳；失败时它带着半成品一起被清掉。
-    await rm(holder, { recursive: true, force: true })
+    if (created) await rm(holder, { recursive: true, force: true })
   }
 }
 

@@ -46,11 +46,14 @@ export interface ConnectionRpcFace {
 }
 
 /**
- * 0.3 把目录迁到了 remote.models.catalog()。每次刷新时探测服务，
- * 只有旧宿主缺少该服务才使用旧 RPC。鉴权和网络错误原样交给设置卡。
+ * 0.3 把目录迁到了 remote.models.catalog()；0.4 起 Cordis 服务键改用冒号分隔，
+ * 服务名为 `remote:models`（点号旧名只作过渡期兼容）。每次刷新时探测服务，
+ * 优先新名、回落旧名，只有宿主都没有该服务才使用旧 RPC。鉴权和网络错误原样交给设置卡。
  */
 export async function sessionCatalog(ctx: Context): Promise<OptimizerRpcResult<Catalog>> {
-  const models = ctx.get('remote.models') as { catalog(): Promise<OptimizerRpcResult<ModelCatalog>> } | undefined
+  const models = (ctx.get('remote:models') ?? ctx.get('remote.models')) as
+    | { catalog(): Promise<OptimizerRpcResult<ModelCatalog>> }
+    | undefined
   if (models) return models.catalog()
   const rpc = (ctx.connection as ConnectionRpcFace | undefined)?.rpc
   if (!rpc) return { ok: false, error: '连接层 RPC 通道在当前 dsh 版本缺席' }

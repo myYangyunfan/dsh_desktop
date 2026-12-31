@@ -66,12 +66,27 @@ export function toolCatalogFor(ctx) {
   return record;
 }
 
+/**
+ * 目录就绪的单一判据：ready/hasScope 为真即可用；否则区分"还在初始化"与"初始化已失败"。
+ * 初始化失败不能永远按等待处理，否则调用方会把宿主读面永远当成暂时不可读。
+ * @param {{ready?: boolean, hasScope?: boolean, settled?: boolean, availability?: string}} facts
+ * @returns {'ready' | 'initializing' | 'failed'}
+ */
+export function catalogAvailability(facts) {
+  if (facts?.availability === 'ready' || facts?.availability === 'initializing' || facts?.availability === 'failed') {
+    return facts.availability;
+  }
+  if (facts?.ready === true || facts?.hasScope === true) return 'ready';
+  return facts?.settled === true ? 'failed' : 'initializing';
+}
+
 function createCatalog(ctx) {
   const host = detectHostGeneration(ctx);
   const tools = toolsServiceOf(ctx);
   const usesRegistry = host.shape === TOOLS_SHAPE.REGISTRY;
   const state = {
     ready: false,
+    settled: false,
     degraded: false,
     shape: host.shape,
     generation: host.generation,
@@ -95,18 +110,10 @@ function createCatalog(ctx) {
   } catch { offChange = undefined; }
 
   const ready = (async () => {
-    // 两代都要宿主那一份 dsh-scope：`own()` 的父子差分与 scope key 的身份比较都靠它。
-    // 但它**不是**读目录的前提：没有它时 `definitions()` 照常可用，`own()` 会如实标源。
+    // 宿主那一份 dsh-scope：`own()` 的父子差分与 scope key 的身份比较都靠它。
     const scopeModule = await importHostModule(ctx, SCOPE_MODULE);
     state.scopeModule = scopeModule;
-    if (!usesRegistry) {
-      // 0.2.2 不需要自建 scope：读面就是宿主自己的解析结果——`definitions(scope[, toolSet])`。
-      state.ready = typeof tools?.definitions === "function";
-      state.degraded = !state.ready;
-      state.toolsModule = await toolsModuleFor(ctx);
-      return;
-    }
-    if (scopeModule === undefined) {
+    if (!usesRegistry || scopeModule === undefined) {
       state.degraded = true;
       return;
     }
@@ -141,6 +148,8 @@ function createCatalog(ctx) {
   })().catch(() => {
     // 目录建不起来时不能伪装成空目录：标记 degraded，读取按宿主真实读面重试。
     state.degraded = true;
+  }).finally(() => {
+    state.settled = true;
   });
 
   /**
@@ -149,17 +158,9 @@ function createCatalog(ctx) {
    * @param {object} [admission] 步骤准入（0.2 的 `ResolvedToolSet`；0.3 由注册集合承担）
    * @returns {readonly object[]}
    */
-  function definitions(viewer, admission) {
+  function definitions(viewer) {
     if (state.registry !== undefined) return state.registry.getAll(viewer);
-    // 读面由**初始化期判定的形状**决定，不由"哪个方法恰好存在"决定：0.3 只有 `getAll`，
-    // 0.2.2 是 `definitions`。按方法存在性依次试会在混合宿主（或桩）上取到错的那一个——
-    // 例如同时有 `schemas`（空）与 `getAll`（有内容）时读成空集。
-    if (state.shape === TOOLS_SHAPE.REGISTRY && typeof tools?.getAll === "function") return tools.getAll(viewer);
-    if (typeof tools?.definitions === "function") return tools.definitions(viewer, admission);
-    if (typeof tools?.getAll === "function") {
-      state.degraded = true;
-      return tools.getAll(viewer);
-    }
+    if (typeof tools?.getAll === "function") return tools.getAll(viewer);
     state.degraded = true;
     return [];
   }
@@ -191,10 +192,8 @@ function createCatalog(ctx) {
     return scoped.filter((definition) => !inherited.has(definition));
   }
 
-  function schemas(viewer, admission) {
-    // 0.2.2 自带 `schemas(scope, toolSet)`（同一份 lossless 投影）；用它比在本地再投一次更不易失真。
-    if (state.registry === undefined && typeof tools?.schemas === "function") return tools.schemas(viewer, admission);
-    return definitions(viewer, admission).map((definition) => project(definition));
+  function schemas(viewer) {
+    return definitions(viewer).map((definition) => project(definition));
   }
 
   function project(definition) {
@@ -286,9 +285,26 @@ function createCatalog(ctx) {
       }
       return definitions(parent);
     },
+    // 作用域父链（与 inheritedDefinitions 同一来源）：available:false 表示宿主 scope 模块
+    // 尚未就绪或无法读取，调用方不得把它当成"没有父作用域"；parent:undefined 是真实的根作用域。
+    parentOf: (viewer) => {
+      if (typeof state.scopeModule?.scopeParentOf === "function") {
+        return { available: true, parent: state.scopeModule.scopeParentOf(viewer) };
+      }
+      if (typeof ctx?.loader?.import === "function") return { available: false };
+      if (typeof localScopeParentOf === "function") {
+        return { available: true, parent: localScopeParentOf(viewer) };
+      }
+      return { available: false };
+    },
     revision: () => state.version,
     facts: () => ({
       ready: state.ready,
+      // ready 与 degraded 都可能在启动瞬间为 false；settled 才能区分"还在初始化"与"初始化已失败"。
+      settled: state.settled,
+      availability: state.ready || state.scope !== undefined
+        ? "ready"
+        : state.settled ? "failed" : "initializing",
       degraded: state.degraded,
       generation: state.generation,
       shape: state.shape,

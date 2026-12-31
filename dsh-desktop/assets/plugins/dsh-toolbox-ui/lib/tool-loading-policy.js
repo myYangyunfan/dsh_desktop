@@ -45,7 +45,24 @@ export const REASONS = Object.freeze({
   DEFAULT_RESIDENT: 'default-resident',
 })
 
-export const protectedToolNames = (searchName) => [searchName ?? 'tool_search', 'run_code']
+export const protectedToolNames = (searchName) => {
+  const names = []
+  if (typeof searchName === 'string' && searchName.trim() !== '') names.push(searchName.trim())
+  names.push('run_code')
+  return names
+}
+
+/**
+ * 运行时实际注册的搜索入口名：重名换名后与配置里的首选不同；安装失败或已释放时为 null，
+ * 不能拿首选名误保护占名的第三方工具，也不能为测试替身保留第二套回退。
+ * @param {object|null|undefined} runtime
+ * @returns {string|null}
+ */
+export function runtimeSearchToolName(runtime) {
+  if (runtime === null || runtime === undefined || typeof runtime !== 'object') return null
+  const name = runtime.toolName
+  return typeof name === 'string' && name !== '' ? name : null
+}
 
 const isPolicy = (value) => value === 'resident' || value === 'deferred'
 

@@ -70,6 +70,7 @@ npx --yes @tauri-apps/cli build --config src-tauri/src/app/tauri.conf.json \
 - `DSH_TAURI_DEVTOOLS=1`：debug build 自动开 DevTools
 - `DSH_TAURI_REPO_ROOT=<dir>`：内核目录显式指定（绕过 exe-walk/manifest 回退）
 - `DSH_HOME` / `DSH_TAURI_USERDATA`：数据目录重定向（冒烟/便携，Rust+Node 同口径）
+- `DSH_SERVICE_STABLE_SECS=<0..600>`：启动稳定观察期秒数（默认 45；越界/非法回落默认，issue #193）
 
 ## 4. 端到端加一个桥命令（五步，缺一测试红）
 

@@ -1,7 +1,7 @@
 // C2：把三个**有实测依据**的参数开放给用户，落点是插件自己 patch 行（`- id: mcp-manager-ui`）
 // 的 `config.toolSearch`，不是新开一个设置文件。
 //
-// 为什么只开三个（证据在 `.tasks/mcp-tool-search/TUNING-DECISIONS.md`）：
+// 为什么只开三个：
 //   · maxResults      —— Q2/F4：serena 28 工具实测 top5 漏 33%，top10 到 100%
 //   · maxCatalogChars —— Q4 + 2026-10-26：目录的**字符**预算（原「行数」口径已废弃，
 //                        行不是成本、字符才是）。**缺省不设 = 不截断**：不截断的代价是
@@ -21,13 +21,15 @@
 //      下限规则），本模块不重抄数字；
 //   ③ 落盘是**稀疏**的：与默认相同的值不写。否则将来默认值有了实测依据需要调整时，老用户会被
 //      一个当年抄下来的数字钉住，而面板照样显示"默认"。
-import { readFileSync } from 'node:fs'
-import { parseDocument, YAMLMap, YAMLSeq, isMap, isSeq } from 'yaml'
+import { YAMLMap, YAMLSeq } from 'yaml'
 import { z } from 'zod'
 import { DEFAULTS, resolveRuntimeConfig } from './tool-search-runtime.js'
 import { normalizePolicyConfig, validatePolicyConfig } from './tool-loading-policy.js'
 import { normalizeCustomGroups, validateCustomGroups } from './tool-grouping.js'
-import { getNode, getValue } from './yaml-node.js'
+import { pluginPatchIdentity, readConfigKeyFromPatch, writeConfigKey } from './plugin-config-patch.js'
+import { TOOL_SEARCH_LIMITS } from './tool-search-limits.js'
+
+export { pluginPatchIdentity }
 
 /** 插件配置里的键名。面板文案与文档都引用它，所以是常量而不是散落的字面量。 */
 export const TOOL_SEARCH_CONFIG_KEY = 'toolSearch'
@@ -37,10 +39,10 @@ export const TOOL_LOADING_CONFIG_KEY = 'toolLoading'
 export const CUSTOM_GROUPS_CONFIG_KEY = 'customGroups'
 
 /**
- * 开放给用户的三项。**顺序即面板顺序**（面板按这份清单渲染字段，不另抄一遍）。
+ * 开放给用户的四项。**顺序即面板顺序**（面板按这份清单渲染字段，不另抄一遍）。
  * 其余参数（toolName / stem / requireDiscovery）不在这里 —— 见文件头的理由。
  */
-export const EXPOSED_SETTING_KEYS = ['maxResults', 'maxCatalogChars', 'maxDiscovered']
+export const EXPOSED_SETTING_KEYS = ['maxResults', 'maxCatalogChars', 'maxDiscovered', 'extraProtection']
 
 /**
  * 宿主加载时校验的 schema（`McpManagerGateway.Config`）。
@@ -53,9 +55,13 @@ export const EXPOSED_SETTING_KEYS = ['maxResults', 'maxCatalogChars', 'maxDiscov
  */
 export const ToolSearchConfigSchema = z.object({
   [TOOL_SEARCH_CONFIG_KEY]: z.object({
-    maxResults: z.number().int().min(1).optional(),
-    maxCatalogChars: z.number().int().min(1).optional(),
-    maxDiscovered: z.number().int().min(1).optional(),
+    maxResults: z.number().int().min(TOOL_SEARCH_LIMITS.maxResults.min).optional(),
+    maxCatalogChars: z.number().int().min(TOOL_SEARCH_LIMITS.maxCatalogChars.min).optional(),
+    maxDiscovered: z.number().int().min(TOOL_SEARCH_LIMITS.maxDiscovered.min).optional(),
+    extraProtection: z.number().int()
+      .min(TOOL_SEARCH_LIMITS.extraProtection.min)
+      .max(TOOL_SEARCH_LIMITS.extraProtection.max)
+      .optional(),
   }).strict().optional(),
   // 统一加载策略（与 toolSearch 同一层、同一份严格口径）。`legacy` 不可写：
   // "回到既有行为"用删掉这个键表达，避免出现"写着 legacy 却留着覆盖"的半状态。
@@ -119,7 +125,7 @@ export function readToolSearchSettings(config) {
 
 /**
  * 稀疏值 → 生效值。派生规则**不在这里重抄**：交给 `resolveRuntimeConfig`（它负责正整数校验与
- * `maxDiscovered` 下限抬到 `maxResults`）。这里只是把三项摘出来给面板。
+ * `maxDiscovered` 下限抬到 `maxResults`）。这里只是把生效值摘出来给面板。
  */
 export function effectiveToolSearchSettings(settings = {}) {
   const resolved = resolveRuntimeConfig({ ...readToolSearchSettings({ [TOOL_SEARCH_CONFIG_KEY]: settings }), deferServers: [], serverNames: [] })
@@ -127,6 +133,7 @@ export function effectiveToolSearchSettings(settings = {}) {
     maxResults: resolved.maxResults,
     maxCatalogChars: resolved.maxCatalogChars,
     maxDiscovered: resolved.maxDiscovered,
+    extraProtection: resolved.extraProtection,
   }
 }
 
@@ -152,23 +159,6 @@ export function normalizeToolSearchSettings(settings = {}) {
  *
  * @returns {{entry: object, form: 'insert'|'override'}|null}
  */
-function findSettingsEntry(doc, { name, id } = {}) {
-  for (const item of doc.contents?.items ?? []) {
-    const insert = getNode(item, 'insert')
-    if (isSeq(insert)) {
-      if (name === '' || name === undefined) continue
-      for (const entry of insert.items) {
-        if (!isMap(entry)) continue
-        if (getValue(entry, 'name') === name) return { entry, form: 'insert' }
-      }
-      continue
-    }
-    if (!isMap(item) || typeof id !== 'string' || id === '') continue
-    if (getValue(item, 'id') === id) return { entry: item, form: 'override' }
-  }
-  return null
-}
-
 function settingsMap(sparse) {
   const map = new YAMLMap()
   for (const key of EXPOSED_SETTING_KEYS) {
@@ -177,19 +167,9 @@ function settingsMap(sparse) {
   return map
 }
 
-function parsePatch(content) {
-  const doc = parseDocument(content || '')
-  if (doc.errors.length) throw new Error(`profile patch YAML 无法解析：${doc.errors[0].message}`)
-  if (!isSeq(doc.contents)) throw new Error('profile patch 必须是 YAML 列表')
-  return doc
-}
-
 /** 读回用户写在 patch 里的稀疏值（写入的逆运算，用例与偏移检查都用它）。 */
 export function readToolSearchSettingsFromPatch(content, identity = {}) {
-  const doc = parsePatch(content)
-  const found = findSettingsEntry(doc, identity)
-  if (found === null) return {}
-  const settings = getValue(getNode(found.entry, 'config'), TOOL_SEARCH_CONFIG_KEY)
+  const settings = readConfigKeyFromPatch(content, TOOL_SEARCH_CONFIG_KEY, identity)
   if (!isPlainObject(settings)) return {}
   const sparse = {}
   for (const key of EXPOSED_SETTING_KEYS) {
@@ -221,10 +201,7 @@ export function readToolLoadingPolicy(config) {
 
 /** 从 patch 内容读统一加载策略（写入的逆运算）。 */
 export function readToolLoadingPolicyFromPatch(content, identity = {}) {
-  const doc = parsePatch(content)
-  const found = findSettingsEntry(doc, identity)
-  if (found === null) return normalizePolicyConfig(undefined)
-  return normalizePolicyConfig(getValue(getNode(found.entry, 'config'), TOOL_LOADING_CONFIG_KEY))
+  return normalizePolicyConfig(readConfigKeyFromPatch(content, TOOL_LOADING_CONFIG_KEY, identity))
 }
 
 /**
@@ -258,10 +235,7 @@ export function readCustomGroups(config) {
 
 /** 从 patch 内容读自定义分组（写入的逆运算）。 */
 export function readCustomGroupsFromPatch(content, identity = {}) {
-  const doc = parsePatch(content)
-  const found = findSettingsEntry(doc, identity)
-  if (found === null) return {}
-  return normalizeCustomGroups(getValue(getNode(found.entry, 'config'), CUSTOM_GROUPS_CONFIG_KEY)).groups
+  return normalizeCustomGroups(readConfigKeyFromPatch(content, CUSTOM_GROUPS_CONFIG_KEY, identity)).groups
 }
 
 /**
@@ -283,91 +257,6 @@ export function setCustomGroupsInPatch(content, groups, identity = {}) {
     root.set(name, node)
   }
   return writeConfigKey(content, CUSTOM_GROUPS_CONFIG_KEY, root, identity)
-}
-
-/**
- * 插件自己那条配置里某个键的写入原语（`toolSearch` / `toolLoading` 共用）。
- *
- * 四条约定：
- *   · `valueNode` 为 null → 删这个键；`config` 因此变空时连 `config` 一起删，
- *     覆盖形态下这条条目没有别的键了就整条删（不留空壳）；
- *   · 同一条目里其它 config 键、以及别的条目/注释，一个字都不动；
- *   · **没有现成条目时追加一条 id 定向覆盖**（真实安装形态就是如此），而不是凭空 insert 一个
- *     第二个插件实例——那会把插件挂两遍；
- *   · 非法值在调用方先校验，绝不落盘（部分写入比拒绝写入坏得多）。
- */
-function writeConfigKey(content, configKey, valueNode, identity) {
-  const doc = parsePatch(content)
-  const found = findSettingsEntry(doc, identity)
-
-  if (found === null) {
-    // 没有任何可写的落点：要么给 id 让我们追加一条覆盖，要么明确报错（不猜 id）。
-    if (typeof identity.id !== 'string' || identity.id === '') {
-      throw new Error(`找不到 name 为 ${identity.name} 的插件条目，也没有条目 id：无法定位自己的配置`)
-    }
-    if (valueNode === null) return content
-    const entry = new YAMLMap()
-    entry.set('id', identity.id)
-    const config = new YAMLMap()
-    config.set(configKey, valueNode)
-    entry.set('config', config)
-    doc.contents.items.push(entry)
-    return doc.toString({ flowCollectionPadding: false })
-  }
-
-  const entry = found.entry
-  const existingConfig = getNode(entry, 'config')
-  const config = isMap(existingConfig) ? existingConfig : new YAMLMap()
-
-  if (valueNode === null) {
-    config.delete(configKey)
-  } else {
-    const existing = getNode(config, configKey)
-    // 非映射（例如用户写成 `toolSearch: 20`）不能猜着改写：那是用户的文件，报错让人看见。
-    if (existing !== undefined && !isMap(existing)) {
-      throw new Error(`config.${configKey} 必须是映射（键值对），当前是：${JSON.stringify(getValue(config, configKey))}`)
-    }
-    config.set(configKey, valueNode)
-  }
-
-  if (config.items.length === 0) {
-    if (found.form === 'override') {
-      entry.delete('config')
-      // 覆盖条目只剩 id 就没存在的理由了；若用户在同一行还写了别的键（至少不是只有 id），留着。
-      if ((entry.items ?? []).length <= 1) doc.contents.items = doc.contents.items.filter((item) => item !== entry)
-    } else {
-      entry.delete('config')
-    }
-  } else if (!isMap(existingConfig)) {
-    entry.set('config', config)
-  }
-  return doc.toString({ flowCollectionPadding: false })
-}
-
-/**
- * 本插件在 profile patch 里的**身份**：包名（insert 形态的 `name`）+ 条目 id（覆盖形态）。
- * 两者都从**出货文件**读（`package.json` / `cordis.patch.yml`），不在这里另写一份——
- * 写死 `mcp-manager-ui` 就是又一个"改 id 时忘一处"的真源。
- */
-export function pluginPatchIdentity() {
-  try {
-    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-    const name = typeof pkg.name === 'string' ? pkg.name : ''
-    const doc = parseDocument(readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8'))
-    for (const item of doc.contents?.items ?? []) {
-      const insert = getNode(item, 'insert')
-      if (!isSeq(insert)) continue
-      for (const entry of insert.items) {
-        if (!isMap(entry)) continue
-        if (getValue(entry, 'name') !== name) continue
-        const id = getValue(entry, 'id')
-        return { name, id: typeof id === 'string' ? id : '' }
-      }
-    }
-    return { name, id: '' }
-  } catch {
-    return { name: '', id: '' }
-  }
 }
 
 function isPlainObject(value) {

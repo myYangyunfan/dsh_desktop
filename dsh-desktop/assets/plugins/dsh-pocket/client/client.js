@@ -48,6 +48,7 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 var import_react2 = require("react");
+var primitives4 = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 
 // client/api.js
 var POCKET_RPC_CHANNEL = "/dsh-pocket";
@@ -117,9 +118,6 @@ function redactStatus(s) {
   };
 }
 
-// client/mobile/MobileNavToggle.tsx
-var primitives = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
-
 // client/mobile/icon-compat.mjs
 var MOBILE_ICON_CANDIDATES = {
   panelLeft: [
@@ -166,6 +164,9 @@ function resolveMobileIcons(registry) {
   }
   return resolved;
 }
+
+// client/mobile/MobileNavToggle.tsx
+var primitives = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 
 // client/mobile/MobileIcon.tsx
 function MobileIcon({ icon, name: name2, size }) {
@@ -605,6 +606,46 @@ function installComposerEnterGuard(options = {}) {
   };
 }
 
+// client/mobile/bottom-inset.ts
+var VISUAL_HEIGHT_VAR = "--dshp-vvh";
+var BOTTOM_INSET_VAR = "--dshp-bar";
+var IOS_BAR_ALLOWANCE = "72px";
+function isIosWebKit(nav = navigator) {
+  return /iP(hone|ad|od)/.test(nav.userAgent ?? "") || nav.platform === "MacIntel" && (nav.maxTouchPoints ?? 0) > 1;
+}
+function isStandalone(win = window) {
+  const nav = win.navigator;
+  return nav.standalone === true || win.matchMedia?.("(display-mode: standalone)")?.matches === true;
+}
+function isFullBleed(win = window) {
+  return win.innerHeight >= (win.screen?.height || 0) - 4;
+}
+function installBottomInsetCompensation(win = window) {
+  const root = win.document?.documentElement;
+  if (!root?.style) return () => {
+  };
+  const update = () => {
+    const vv = win.visualViewport;
+    const height = Math.round(vv?.height || win.innerHeight || 0);
+    if (height > 0) root.style.setProperty(VISUAL_HEIGHT_VAR, `${height}px`);
+    const extra = isIosWebKit(win.navigator) && !isStandalone(win) && isFullBleed(win) ? IOS_BAR_ALLOWANCE : "env(safe-area-inset-bottom, 0px)";
+    root.style.setProperty(BOTTOM_INSET_VAR, extra);
+  };
+  update();
+  win.visualViewport?.addEventListener("resize", update);
+  win.visualViewport?.addEventListener("scroll", update);
+  win.addEventListener("resize", update);
+  win.addEventListener("orientationchange", update);
+  return () => {
+    win.visualViewport?.removeEventListener("resize", update);
+    win.visualViewport?.removeEventListener("scroll", update);
+    win.removeEventListener("resize", update);
+    win.removeEventListener("orientationchange", update);
+    root.style.removeProperty(VISUAL_HEIGHT_VAR);
+    root.style.removeProperty(BOTTOM_INSET_VAR);
+  };
+}
+
 // client/mobile/mobile.css.ts
 var MOBILE_CSS = `
 /* ---------- base control styles (rendered at any width, hidden where unused) ---------- */
@@ -771,10 +812,19 @@ var MOBILE_CSS = `
      clears the status bar / notch for every in-flow surface (session header,
      messages, composer); the absolutely-positioned drawer is unaffected (its
      containing block is the frame's padding box, i.e. still the frame top). */
+  /* issue #273\uFF1A\u5E95\u90E8\u8F93\u5165\u6846/\u7EDF\u8BA1\u6761\u88AB iOS Safari \u60AC\u6D6E\u5E95\u680F\u4E0E\u624B\u52BF\u6761\u538B\u4F4F\u3002
+     iOS 26 Safari \u7684\u5E95\u90E8\u680F\u5728\u300C\u6D6E\u5C42\u6001\u300D\u91CC\u65E2\u4E0D\u4F53\u73B0\u5728 100dvh / innerHeight\uFF0C
+     \u4E5F\u4E0D\u4F53\u73B0\u5728 env(safe-area-inset-bottom)\uFF08\u6052\u4E3A 0\uFF09\uFF0C\u7EAF CSS \u6D4B\u4E0D\u51FA\u6765\u3002
+     \u7531 mobile-apply.tsx \u53D1\u5E03 --dshp-vvh\uFF08visualViewport.height\uFF09\u4E0E
+     --dshp-bar\uFF08\u4EC5\u5728 iOS \u6D4F\u89C8\u5668\u6807\u7B7E\u9875\u6EE1\u5C4F\u6D6E\u5C42\u6001\u4E3A 72px\uFF09\uFF0C\u628A frame \u6536\u8FDB
+     \u5B9E\u9645\u53EF\u89C1\u533A\u57DF\u3002\u672A\u53D1\u5E03\u53D8\u91CF\u65F6\u9000\u5316\u4E3A 100dvh - 0px\uFF0C\u96F6\u884C\u4E3A\u53D8\u5316\uFF1B
+     standalone\uFF08\u4E3B\u5C4F WebApp\uFF09\u4E0E Android \u7684 --dshp-bar \u6052\u4E3A 0px\u3002 */
   [data-mobile-nav="frame"] {
     position: relative !important;
     grid-template-columns: minmax(0, 1fr) 0 0 !important;
     padding-top: env(safe-area-inset-top, 0px) !important;
+    height: calc(var(--dshp-vvh, 100dvh) - var(--dshp-bar, 0px)) !important;
+    max-height: calc(var(--dshp-vvh, 100dvh) - var(--dshp-bar, 0px)) !important;
   }
 
   /* \u4E3B\u5185\u5BB9\u5217\u5728\u5B98\u65B9\u6837\u5F0F\u91CC\u6709\u663E\u5F0F grid-column: 2\u2014\u2014
@@ -1859,6 +1909,10 @@ function mobileApply(ctx) {
       tag.remove();
     };
   }, "dsh-mobile-nav: styles");
+  ctx.effect(
+    () => installBottomInsetCompensation(),
+    "dsh-mobile-nav: bottom safe-area and iOS floating bar allowance"
+  );
   ctx.effect(() => {
     const viewport = document.querySelector('meta[name="viewport"]');
     const originalViewport = viewport?.content ?? "";
@@ -2163,9 +2217,14 @@ var zh2 = {
   "opening": "\u5F00\u542F\u4E2D\u2026",
   "reconnecting": "\u91CD\u8FDE\u4E2D\u2026",
   "stopReconnect": "\u505C\u6B62\u91CD\u8FDE",
+  "rateLimited": "\u88AB Cloudflare \u9650\u6D41\uFF08429\uFF09\uFF0C{s} \u540E\u81EA\u52A8\u91CD\u8BD5\uFF0C\u65E0\u9700\u624B\u52A8\u70B9\u51FB\uFF1B\u53CD\u590D\u9650\u6D41\u53EF\u6539\u7528\u300C\u56FA\u5B9A\u57DF\u540D\u300D\u6216\u300C\u4E0D\u4F7F\u7528\u96A7\u9053\u300D",
+  "rateLimitedBtn": "\u51B7\u5374 {s}",
   "tunnelMode": "\u516C\u7F51\u6A21\u5F0F\uFF1A",
   "modeQuick": "\u968F\u673A\u57DF\u540D\uFF08\u9ED8\u8BA4\uFF09",
   "modeNamed": "\u56FA\u5B9A\u57DF\u540D",
+  "modeOff": "\u4E0D\u4F7F\u7528\u96A7\u9053",
+  "offOffHint": "\u516C\u7F51\u8BBF\u95EE\u5DF2\u5173\u95ED\uFF1A\u81EA\u5B9A\u4E49\u57DF\u540D\uFF08\u542B\u4F60\u7684\u53CD\u5411\u4EE3\u7406\u57DF\u540D\uFF09\u4F1A\u88AB\u672C\u673A\u62D2\u7EDD\u3002\u70B9\u4E0A\u65B9\u300C\u5F00\u542F\u516C\u7F51\u8BBF\u95EE\u300D\u540E\u6062\u590D\u7528\u4F60\u81EA\u5DF1\u7684\u57DF\u540D\u8BBF\u95EE\uFF08\u4ECD\u9700\u516C\u7F51\u5BC6\u7801\uFF09\u3002",
+  "offOnHint": "\u516C\u7F51\u8BBF\u95EE\u5DF2\u5F00\u542F\uFF1A\u8D70\u4F60\u7684\u53CD\u5411\u4EE3\u7406\u57DF\u540D\uFF08\u5BC6\u7801\u89C1\u4E0B\u65B9\u300C\u8BBF\u95EE\u5BC6\u7801\u300D\uFF09\uFF1B\u70B9\u4E0A\u65B9\u300C\u5173\u95ED\u516C\u7F51\u300D\u53EF\u968F\u65F6\u5207\u65AD\u5916\u90E8\u8BBF\u95EE\u3002",
   "namedSummary": "\u56FA\u5B9A\u57DF\u540D\uFF1A{host} \xB7 Token {token}",
   "namedTokenSet": "\u5DF2\u914D\u7F6E",
   "namedTokenMissing": "\u672A\u914D\u7F6E",
@@ -2186,7 +2245,10 @@ var zh2 = {
   "slowHint": " \u2014 \u6709\u70B9\u4E45\uFF1F\u68C0\u67E5\u662F\u5426\u5F00\u7740\u4EE3\u7406/VPN\uFF08Clash TUN \u7B49\uFF09",
   "error": "\u274C \u5F00\u542F\u5931\u8D25\uFF1A{detail}\uFF08\u53EF\u91CD\u8BD5\uFF1B\u82E5\u662F\u4EE3\u7406/VPN \u95EE\u9898\u89C1 README \u6392\u969C\uFF09",
   "unknownError": "\u672A\u77E5\u9519\u8BEF",
-  "feedback": "\u6709\u95EE\u9898\uFF1F\u6B22\u8FCE\u5230 GitHub Issues \u53CD\u9988 \u{1F64F}"
+  "feedback": "\u6709\u95EE\u9898\uFF1F\u6B22\u8FCE\u5230 GitHub Issues \u53CD\u9988 \u{1F64F}",
+  "sponsorTitle": "\u2764\uFE0F \u8D5E\u52A9\u5546",
+  "sponsorCta": "\u60F3\u8BA9\u4F60\u7684\u54C1\u724C\u51FA\u73B0\u5728\u8FD9\u91CC\uFF1F\u6B22\u8FCE\u90AE\u4EF6\u8054\u7CFB\uFF1A",
+  "sponsorThanks": "\u611F\u8C22\u4EE5\u4E0B\u8D5E\u52A9\u5546\u5BF9 dsh-pocket \u6301\u7EED\u5F00\u53D1\u7684\u652F\u6301\uFF1A"
 };
 var en2 = {
   "section": "Phone access",
@@ -2266,9 +2328,14 @@ var en2 = {
   "opening": "Enabling\u2026",
   "reconnecting": "Reconnecting\u2026",
   "stopReconnect": "Stop reconnecting",
+  "rateLimited": 'Rate limited by Cloudflare (429); auto retry in {s}, no click needed. If this repeats, switch to a fixed domain or "No tunnel" mode',
+  "rateLimitedBtn": "Cooldown {s}",
   "tunnelMode": "Mode:",
   "modeQuick": "Random URL (default)",
   "modeNamed": "Fixed domain",
+  "modeOff": "No tunnel",
+  "offOffHint": 'Public access is off: custom domains (including your own reverse proxy domain) are rejected. Click "Enable anywhere" above to restore access via your own domain (the public PIN still applies).',
+  "offOnHint": 'Public access is on via your own reverse proxy domain (PIN below); click "Stop" above to cut off external access at any time.',
   "namedSummary": "Fixed domain: {host} \xB7 Token {token}",
   "namedTokenSet": "configured",
   "namedTokenMissing": "not set",
@@ -2289,7 +2356,10 @@ var en2 = {
   "slowHint": " \u2014 taking long? Check for a proxy/VPN (e.g., Clash TUN)",
   "error": "\u274C Failed to enable: {detail} (you can retry; for proxy/VPN issues see the README)",
   "unknownError": "unknown error",
-  "feedback": "\u{1F64F} Questions? Open an issue on GitHub"
+  "feedback": "\u{1F64F} Questions? Open an issue on GitHub",
+  "sponsorTitle": "\u2764\uFE0F Sponsors",
+  "sponsorCta": "Want your brand here? Reach out by email:",
+  "sponsorThanks": "Thanks to the following sponsors for supporting the continued development of dsh-pocket:"
 };
 var ja2 = {
   "section": "\u30B9\u30DE\u30DB\u30A2\u30AF\u30BB\u30B9",
@@ -2369,9 +2439,14 @@ var ja2 = {
   "opening": "\u6709\u52B9\u5316\u4E2D\u2026",
   "reconnecting": "\u518D\u63A5\u7D9A\u4E2D\u2026",
   "stopReconnect": "\u518D\u63A5\u7D9A\u3092\u505C\u6B62",
+  "rateLimited": "Cloudflare \u306B\u30EC\u30FC\u30C8\u5236\u9650\uFF08429\uFF09\u3055\u308C\u307E\u3057\u305F\u3002{s} \u5F8C\u306B\u81EA\u52D5\u518D\u8A66\u884C\u3057\u307E\u3059\uFF08\u30AF\u30EA\u30C3\u30AF\u4E0D\u8981\uFF09\u3002\u7E70\u308A\u8FD4\u3059\u5834\u5408\u306F\u300C\u56FA\u5B9A\u30C9\u30E1\u30A4\u30F3\u300D\u307E\u305F\u306F\u300C\u30C8\u30F3\u30CD\u30EB\u4E0D\u4F7F\u7528\u300D\u3078\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044",
+  "rateLimitedBtn": "\u30AF\u30FC\u30EB\u30C0\u30A6\u30F3 {s}",
   "tunnelMode": "\u30D1\u30D6\u30EA\u30C3\u30AF\u30E2\u30FC\u30C9\uFF1A",
   "modeQuick": "\u30E9\u30F3\u30C0\u30E0\u30C9\u30E1\u30A4\u30F3\uFF08\u30C7\u30D5\u30A9\u30EB\u30C8\uFF09",
   "modeNamed": "\u56FA\u5B9A\u30C9\u30E1\u30A4\u30F3",
+  "modeOff": "\u30C8\u30F3\u30CD\u30EB\u4E0D\u4F7F\u7528",
+  "offOffHint": "\u30D1\u30D6\u30EA\u30C3\u30AF\u30A2\u30AF\u30BB\u30B9\u306F\u30AA\u30D5\u3067\u3059\uFF1A\u30AB\u30B9\u30BF\u30E0\u30C9\u30E1\u30A4\u30F3\uFF08\u81EA\u524D\u306E\u30EA\u30D0\u30FC\u30B9\u30D7\u30ED\u30AD\u30B7 \u30C9\u30E1\u30A4\u30F3\u3092\u542B\u3080\uFF09\u306F\u62D2\u5426\u3055\u308C\u307E\u3059\u3002\u4E0A\u306E\u300C\u30D1\u30D6\u30EA\u30C3\u30AF\u30A2\u30AF\u30BB\u30B9\u3092\u6709\u52B9\u5316\u300D\u3092\u30AF\u30EA\u30C3\u30AF\u3059\u308B\u3068\u3001\u81EA\u5206\u306E\u30C9\u30E1\u30A4\u30F3\u3067\u306E\u30A2\u30AF\u30BB\u30B9\u304C\u5FA9\u65E7\u3057\u307E\u3059\uFF08\u30D1\u30D6\u30EA\u30C3\u30AF PIN \u306F\u5F15\u304D\u7D9A\u304D\u6709\u52B9\uFF09\u3002",
+  "offOnHint": "\u30D1\u30D6\u30EA\u30C3\u30AF\u30A2\u30AF\u30BB\u30B9\u6709\u52B9\uFF1A\u81EA\u524D\u30EA\u30D0\u30FC\u30B9\u30D7\u30ED\u30AD\u30B7\u306E\u30C9\u30E1\u30A4\u30F3\u7D4C\u7531\u3067\u30A2\u30AF\u30BB\u30B9\uFF08PIN \u306F\u4E0B\u8A18\uFF09\u3002\u4E0A\u306E\u300C\u30D1\u30D6\u30EA\u30C3\u30AF\u3092\u505C\u6B62\u300D\u3092\u30AF\u30EA\u30C3\u30AF\u3059\u308B\u3068\u5916\u90E8\u30A2\u30AF\u30BB\u30B9\u3092\u5207\u65AD\u3067\u304D\u307E\u3059\u3002",
   "namedSummary": "\u56FA\u5B9A\u30C9\u30E1\u30A4\u30F3\uFF1A{host} \xB7 Token {token}",
   "namedTokenSet": "\u8A2D\u5B9A\u6E08\u307F",
   "namedTokenMissing": "\u672A\u8A2D\u5B9A",
@@ -2392,7 +2467,10 @@ var ja2 = {
   "slowHint": " \u2014 \u5C11\u3057\u6642\u9593\u304C\u304B\u304B\u3063\u3066\u3044\u307E\u3059\u304B\uFF1F\u30D7\u30ED\u30AD\u30B7\uFF0FVPN\uFF08Clash TUN \u306A\u3069\uFF09\u304C\u6709\u52B9\u306B\u306A\u3063\u3066\u3044\u306A\u3044\u304B\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044",
   "error": "\u274C \u6709\u52B9\u5316\u306B\u5931\u6557\u3057\u307E\u3057\u305F\uFF1A{detail}\uFF08\u518D\u8A66\u884C\u3067\u304D\u307E\u3059\u3002\u30D7\u30ED\u30AD\u30B7\uFF0FVPN \u304C\u539F\u56E0\u306E\u5834\u5408\u306F README \u306E\u30C8\u30E9\u30D6\u30EB\u30B7\u30E5\u30FC\u30C6\u30A3\u30F3\u30B0\u3092\u53C2\u7167\uFF09",
   "unknownError": "\u4E0D\u660E\u306A\u30A8\u30E9\u30FC",
-  "feedback": "\u304A\u56F0\u308A\u3067\u3059\u304B\uFF1FGitHub Issues \u3078\u30D5\u30A3\u30FC\u30C9\u30D0\u30C3\u30AF\u3092\u304A\u9858\u3044\u3057\u307E\u3059 \u{1F64F}"
+  "feedback": "\u304A\u56F0\u308A\u3067\u3059\u304B\uFF1FGitHub Issues \u3078\u30D5\u30A3\u30FC\u30C9\u30D0\u30C3\u30AF\u3092\u304A\u9858\u3044\u3057\u307E\u3059 \u{1F64F}",
+  "sponsorTitle": "\u2764\uFE0F \u30B9\u30DD\u30F3\u30B5\u30FC",
+  "sponsorCta": "\u3042\u306A\u305F\u306E\u30D6\u30E9\u30F3\u30C9\u3092\u3053\u3053\u306B\u63B2\u8F09\u3057\u307E\u305B\u3093\u304B\uFF1F\u30E1\u30FC\u30EB\u3067\u3054\u9023\u7D61\u304F\u3060\u3055\u3044\uFF1A",
+  "sponsorThanks": "dsh-pocket \u306E\u7D99\u7D9A\u7684\u306A\u958B\u767A\u3092\u652F\u63F4\u3057\u3066\u304F\u3060\u3055\u3063\u3066\u3044\u308B\u30B9\u30DD\u30F3\u30B5\u30FC\u306E\u7686\u69D8\u306B\u611F\u8B1D\u3057\u307E\u3059\uFF1A"
 };
 
 // client/index.jsx
@@ -2441,7 +2519,7 @@ function applyMobileRightbarSetting(enabled) {
   document.body?.setAttribute(MOBILE_RIGHTBAR_ATTRIBUTE, on ? "on" : "off");
   window.dispatchEvent(new CustomEvent(MOBILE_RIGHTBAR_EVENT, { detail: { enabled: on } }));
 }
-function PocketSettingsTab({ rpcCall, t }) {
+function PocketSettingsTab({ rpcCall, t, sponsorSlot }) {
   const [status, setStatus] = (0, import_react2.useState)(null);
   const [busy, setBusy] = (0, import_react2.useState)(false);
   const [error, setError] = (0, import_react2.useState)(null);
@@ -2586,8 +2664,17 @@ function PocketSettingsTab({ rpcCall, t }) {
   };
   const [tunnelCfg, setTunnelCfg] = (0, import_react2.useState)(null);
   const switchToQuick = async () => {
+    setTunnelCfg(null);
     try {
       setStatus(await call(POCKET_ENDPOINTS.tunnelSetConfig, { mode: "quick" }));
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+  const switchToOff = async () => {
+    setTunnelCfg(null);
+    try {
+      setStatus(await call(POCKET_ENDPOINTS.tunnelSetConfig, { mode: "off" }));
     } catch (err) {
       setError(err.message);
     }
@@ -2714,8 +2801,13 @@ function PocketSettingsTab({ rpcCall, t }) {
   const tunnelRestarting = tunnelPhase === "restarting";
   const tunnelStateDetail = tunnelState?.detail ?? "";
   const tunnelStateStarted = tunnelState?.startedAt ?? null;
+  const tunnelRateLimited = tunnelPhase === "rate-limited";
+  const cooldownLeft = tunnelRateLimited && tunnelState?.retryAt ? Math.max(0, Math.ceil((tunnelState.retryAt - now) / 1e3)) : 0;
+  const cooldownText = cooldownLeft >= 60 ? `${Math.floor(cooldownLeft / 60)}:${String(cooldownLeft % 60).padStart(2, "0")}` : `${cooldownLeft}s`;
   const tunnelModeView = status?.tunnelConfig ?? { mode: "quick", hostname: "", tokenSet: false };
   const namedMode = tunnelModeView.mode === "named";
+  const offMode = tunnelModeView.mode === "off";
+  const publicOn = Boolean(tunnelUrl) || offMode && status?.offPublicEnabled === true;
   const namedActive = namedMode || tunnelCfg !== null;
   const errText = (msg) => {
     const s = String(msg ?? "");
@@ -2793,6 +2885,8 @@ function PocketSettingsTab({ rpcCall, t }) {
         )
       )
     ),
+    // 侧边栏主面板专属：紧跟「手机访问」头部的紧凑赞助展示区（设置页入口不传，保持原样）
+    sponsorSlot ?? null,
     // 桌面端不显示更新/重启横幅（更新由 DSH Desktop 管理），也不需要额外提示
     // 重启后提示（进程在后台运行，停止方法）——左侧蓝色色条（桌面端不会触发本插件的自重启）
     !isDesktop && restartNotice ? (0, import_react2.createElement)(
@@ -2892,13 +2986,20 @@ function PocketSettingsTab({ rpcCall, t }) {
         "div",
         { style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
         (0, import_react2.createElement)("span", { style: { fontWeight: 600, fontSize: 13 } }, t("wanAccess")),
-        tunnelUrl ? (0, import_react2.createElement)("button", { style: { ...styles.btn, height: 28, padding: "0 12px", fontSize: 12, color: "var(--dsw-alias-state-error-primary,#dc2626)" }, onClick: stopTunnel }, t("stopTunnel")) : tunnelRestarting ? (0, import_react2.createElement)("button", { style: { ...styles.btn, height: 28, padding: "0 12px", fontSize: 12, color: "var(--dsw-alias-state-error-primary,#dc2626)" }, onClick: stopTunnel }, t("stopReconnect")) : (0, import_react2.createElement)(
+        // 「开启公网访问」按钮状态跟随 publicOn（issue #268）：off 模式由公网访问
+        // 开关驱动、其余模式由隧道地址驱动；开→「关闭公网」、关→「开启公网访问」，
+        // 与原版交互一致。off 模式点击开启时服务端不建隧道，只放行自定义域名。
+        tunnelRateLimited ? (0, import_react2.createElement)("button", { style: { ...styles.btn, height: 28, padding: "0 12px", fontSize: 12, opacity: 0.6 }, disabled: true }, fmt(t, "rateLimitedBtn", { s: cooldownText })) : publicOn ? (0, import_react2.createElement)("button", { style: { ...styles.btn, height: 28, padding: "0 12px", fontSize: 12, color: "var(--dsw-alias-state-error-primary,#dc2626)" }, onClick: stopTunnel }, t("stopTunnel")) : tunnelRestarting ? (0, import_react2.createElement)("button", { style: { ...styles.btn, height: 28, padding: "0 12px", fontSize: 12, color: "var(--dsw-alias-state-error-primary,#dc2626)" }, onClick: stopTunnel }, t("stopReconnect")) : (0, import_react2.createElement)(
           "button",
           { style: { ...styles.primary, height: 28, padding: "0 14px", fontSize: 12 }, onClick: startTunnel, disabled: busy || tunnelStarting },
           busy || tunnelStarting ? t("opening") : t("enable")
         )
       ),
-      tunnelRestarting ? (0, import_react2.createElement)(
+      offMode ? (0, import_react2.createElement)("div", { style: { ...styles.muted, marginTop: 8 } }, t(publicOn ? "offOnHint" : "offOffHint")) : tunnelRateLimited ? (0, import_react2.createElement)(
+        "div",
+        { style: { marginTop: 8, fontSize: 12, color: "var(--dsw-alias-state-warn-primary,#b45309)" } },
+        fmt(t, "rateLimited", { s: cooldownText })
+      ) : tunnelRestarting ? (0, import_react2.createElement)(
         "div",
         { style: { marginTop: 8, fontSize: 12, color: "var(--dsw-alias-state-warn-primary,#b45309)" } },
         errText(tunnelStateDetail) || t("reconnecting")
@@ -2910,7 +3011,7 @@ function PocketSettingsTab({ rpcCall, t }) {
         "div",
         { style: { marginTop: 8, fontSize: 12, color: "var(--dsw-alias-state-error-primary,#dc2626)" } },
         fmt(t, "error", { detail: errText(tunnelStateDetail) || t("unknownError") })
-      ) : !tunnelUrl && !isDesktop ? (0, import_react2.createElement)("div", { style: { ...styles.muted, marginTop: 8 } }, t("wanOffHint")) : null,
+      ) : !tunnelUrl && !offMode && !isDesktop ? (0, import_react2.createElement)("div", { style: { ...styles.muted, marginTop: 8 } }, t("wanOffHint")) : null,
       status ? (0, import_react2.createElement)(
         "div",
         null,
@@ -2923,8 +3024,11 @@ function PocketSettingsTab({ rpcCall, t }) {
           (0, import_react2.createElement)(
             "span",
             { style: { display: "inline-flex", gap: 6 } },
-            (0, import_react2.createElement)("button", { style: modeBtnStyle(!namedActive), onClick: namedMode ? switchToQuick : tunnelCfg ? () => setTunnelCfg(null) : void 0 }, t("modeQuick")),
-            (0, import_react2.createElement)("button", { style: modeBtnStyle(namedActive), onClick: () => setTunnelCfg(tunnelCfg ? null : { hostname: tunnelModeView.hostname ?? "", token: "", err: null }) }, t("modeNamed"))
+            (0, import_react2.createElement)("button", { style: modeBtnStyle(!namedActive && !offMode), onClick: namedMode || offMode ? switchToQuick : tunnelCfg ? () => setTunnelCfg(null) : void 0 }, t("modeQuick")),
+            (0, import_react2.createElement)("button", { style: modeBtnStyle(namedActive), onClick: () => setTunnelCfg(tunnelCfg ? null : { hostname: tunnelModeView.hostname ?? "", token: "", err: null }) }, t("modeNamed")),
+            // off 按钮和另两个不同：任何模式下点它都应该能切过去（不像「随机域名」
+            // 在已选中时不可点——那样在 quick 模式下它就是颗死按钮）
+            (0, import_react2.createElement)("button", { style: modeBtnStyle(offMode), onClick: offMode ? void 0 : switchToOff }, t("modeOff"))
           ),
           (0, import_react2.createElement)(
             "div",
@@ -2988,7 +3092,9 @@ function PocketSettingsTab({ rpcCall, t }) {
           )
         ),
         // 访问密码行：值 + 自定义（自定义输入态整体替换）
-        tunnelUrl && status.accessToken ? row(
+        // 「不使用隧道」（issue #268）：自建反向代理的域名同样走公网密码，
+        // 没有隧道时也要能看到/自定义这个密码，否则用户不知道输入什么。
+        (tunnelUrl || offMode) && status.accessToken ? row(
           t("pinLabel"),
           customPin?.which === "public" ? null : (0, import_react2.createElement)(
             "span",
@@ -3106,6 +3212,72 @@ function PocketSettingsTab({ rpcCall, t }) {
     )
   );
 }
+var POCKET_ICON_CANDIDATES = [
+  "IconPhoneOutlineRegular",
+  "IconPhoneOutlineMedium",
+  "IconSmartphoneOutlineRegular",
+  "IconSmartphoneOutlineMedium",
+  "IconDeviceMobileOutlineRegular",
+  "IconDeviceMobileOutlineMedium",
+  "IconMobileOutlineRegular",
+  "IconMobileOutlineMedium",
+  "IconPhoneOutline16",
+  "IconPhoneOutline",
+  "IconSmartphoneOutline16",
+  "IconMobileOutline16",
+  "IconDeviceMobileOutline16",
+  "IconQrCodeOutlineRegular"
+];
+function PocketPanelIcon({ size }) {
+  const Icon = pickIcon(primitives4, POCKET_ICON_CANDIDATES);
+  if (Icon) return (0, import_react2.createElement)(Icon, { size });
+  return (0, import_react2.createElement)("span", { style: { fontSize: Math.max(12, (size ?? 16) - 2), lineHeight: 1 } }, "\u25A3");
+}
+var SPONSOR_EMAIL = "shaobeichen@outlook.com";
+function SponsorCard({ t }) {
+  return (0, import_react2.createElement)(
+    "div",
+    { style: styles.block },
+    (0, import_react2.createElement)(
+      "div",
+      null,
+      (0, import_react2.createElement)("strong", { style: { fontSize: 13 } }, t("sponsorTitle"))
+    ),
+    (0, import_react2.createElement)(
+      "div",
+      { style: { ...styles.muted, marginTop: 4 } },
+      t("sponsorCta"),
+      " ",
+      (0, import_react2.createElement)("span", { style: { ...styles.code, margin: 0, userSelect: "text" } }, SPONSOR_EMAIL)
+    ),
+    (0, import_react2.createElement)("div", { style: { ...styles.muted, marginTop: 4 } }, t("sponsorThanks"))
+  );
+}
+function PocketPanel({ rpcCall, t }) {
+  return (0, import_react2.createElement)(
+    "div",
+    {
+      style: {
+        height: "100%",
+        overflowY: "auto",
+        padding: "24px 32px",
+        font: "inherit",
+        color: "var(--dsw-alias-label-primary, inherit)"
+      }
+    },
+    (0, import_react2.createElement)(
+      "div",
+      { style: { maxWidth: 480, margin: "0 auto" } },
+      (0, import_react2.createElement)(
+        "div",
+        { style: { marginBottom: 16 } },
+        (0, import_react2.createElement)("h2", { style: { margin: 0, fontSize: 18, fontWeight: 600 } }, t("section")),
+        (0, import_react2.createElement)("div", { style: styles.muted, marginTop: 4 }, t("subtitle"))
+      ),
+      (0, import_react2.createElement)(PocketSettingsTab, { rpcCall, t, sponsorSlot: (0, import_react2.createElement)(SponsorCard, { t }) })
+    )
+  );
+}
 function apply(ctx) {
   const pocketConn = ctx?.connection;
   if (pocketConn && document.querySelector("script[data-dsh-pocket-transport-shim]")) {
@@ -3148,6 +3320,31 @@ function apply(ctx) {
         inject: () => ({ rpcCall, t: translate })
       },
       PocketSettingsTab
+    )
+  );
+  ctx.slots.inject(
+    "sidebar.panellist",
+    () => ctx.slots.register(
+      {
+        name: "sidebar.panellist",
+        id: "pocket",
+        order: 20,
+        locale: NS2,
+        label: () => translate("section")
+      },
+      PocketPanelIcon
+    )
+  );
+  ctx.slots.inject(
+    "main",
+    () => ctx.slots.register(
+      {
+        name: "main",
+        key: "pocket",
+        locale: NS2,
+        inject: () => ({ rpcCall, t: translate })
+      },
+      PocketPanel
     )
   );
 }

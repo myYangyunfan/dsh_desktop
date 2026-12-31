@@ -198,6 +198,103 @@ function parseSo360(html) {
   return results.length > 0 ? results : parseGeneric(html, ["so.com", "360.cn", "qhimg.com"]);
 }
 
+/** Split `<li class="... res-list ...">` cards without breaking on nested `<li>` inside a card. */
+function resListBlocks(html) {
+  const re = /<li\b[^>]*\bclass\s*=\s*"[^"]*\bres-list\b[^"]*"[^>]*>/gi;
+  const starts = [];
+  let match;
+  while ((match = re.exec(html)) !== null) starts.push(match.index);
+  return starts.map((start, i) => html.slice(start, i + 1 < starts.length ? starts[i + 1] : html.length));
+}
+
+/**
+ * 360 百科（baike.so.com/search/）：与 so.com 网页版同为 `li.res-list` 卡片，
+ * 但链接是 `baike.so.com/doc/<id>.html` 直链（无 data-mdurl，也没有跳转壳），
+ * 标题带 `_360百科` 后缀。
+ */
+function parseSo360Baike(html) {
+  const results = [];
+  const seen = new Set();
+  for (const block of resListBlocks(html)) {
+    const link = /<h3\b[^>]*\bres-title[\s\S]*?<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block);
+    let href = link ? unescapeAttr(link[1]) : "";
+    if (href.startsWith("/")) href = `https://baike.so.com${href}`;
+    if (!/^https?:\/\/baike\.so\.com\/doc\/[^?\s"]+\.html/i.test(href)) {
+      const doc = block.match(/href="(https?:\/\/baike\.so\.com\/doc\/[^?\s"]+\.html[^"]*|\/doc\/[^?\s"]+\.html[^"]*)"/i);
+      href = doc ? unescapeAttr(doc[1]) : "";
+      if (href.startsWith("/")) href = `https://baike.so.com${href}`;
+    }
+    if (!/^https?:\/\/baike\.so\.com\/doc\/[^?\s"]+\.html/i.test(href)) continue;
+    const rawTitle = cleanTitle(link?.[2] ?? "");
+    const title = rawTitle.replace(/[_\-—]\s*360百科$/i, "").trim() || rawTitle;
+    const desc = /<p\b[^>]*class="[^"]*\bres-desc\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(block);
+    const snippetHtml = desc ? desc[1].replace(/<cite\b[\s\S]*$/i, "") : "";
+    pushResult(results, seen, title, href, snippetHtml);
+  }
+  return results;
+}
+
+/**
+ * 360 图片（image.so.com/j）：JSON 通道 `{ list: [{ title, img, thumb, link, width, height, imgsize, imgtype, site }] }`。
+ * `url` 用原图/缩略图直链（每张图 URL 不同，不会像同篇文章的 `link` 那样在跨 URL 去重时被合并掉），
+ * 尺寸、大小、格式与来源站点写进 `snippet`。解析失败抛错交给上层判为 `invalid-response`。
+ */
+function parseSo360Image(jsonText) {
+  const data = JSON.parse(String(jsonText ?? ""));
+  const list = Array.isArray(data?.list) ? data.list : [];
+  const results = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const url = String(item.img || item.thumb || item.link || "").trim();
+    const title = cleanTitle(String(item.title ?? ""));
+    const dims = [
+      item.width && item.height ? `${item.width}×${item.height}` : "",
+      item.imgsize ? String(item.imgsize) : "",
+      item.imgtype ? String(item.imgtype).toUpperCase() : "",
+      item.site ? `来源 ${item.site}` : "",
+    ].filter(Boolean).join(" · ");
+    if (!url || title.length < 2) continue;
+    if (seen.has(url)) continue;
+    seen.add(url);
+    results.push({ title, url, snippet: dims });
+  }
+  return results;
+}
+
+/**
+ * 360 新闻（news.so.com/ns）：DOM 与 so.com 网页不同，落点直链在 `li` 的 `data-url` 或标题 `<a href>`，
+ * 标题在 `.g-txt-inner`，摘要在 `.summary`。排除 so.com / 360.cn 内部导航链接。
+ */
+function parseSo360News(html) {
+  const results = [];
+  const seen = new Set();
+  const isInternalSo = (value) => {
+    try {
+      const host = new URL(value).hostname.toLowerCase();
+      return /(^|\.)(so\.com|360\.cn|360\.com)$/.test(host) || /qhimg|qhimgs|360tres|qihoo/i.test(host);
+    } catch {
+      return true;
+    }
+  };
+  for (const block of resListBlocks(html)) {
+    let url = unescapeAttr(block.match(/\bdata-url="([^"]+)"/i)?.[1] ?? "");
+    if (!/^https?:\/\//i.test(url) || isInternalSo(url)) {
+      const hrefs = [...block.matchAll(/href="([^"]+)"/gi)]
+        .map((m) => unescapeAttr(m[1]))
+        .filter((h) => /^https?:\/\//i.test(h) && !isInternalSo(h));
+      url = hrefs[0] ?? "";
+    }
+    if (!url || !/^https?:\/\//i.test(url) || isInternalSo(url)) continue;
+    const title = block.match(/<div\b[^>]*class="[^"]*\bg-txt-inner\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i)?.[1]
+      ?? block.match(/\btitle="([^"]{4,})"/i)?.[1]
+      ?? "";
+    const summary = block.match(/<(?:p|span)\b[^>]*class="[^"]*\bsummary\b[^"]*"[^>]*>([\s\S]*?)<\/(?:p|span)>/i)?.[1] ?? "";
+    pushResult(results, seen, title, url, summary);
+  }
+  return results;
+}
+
 /** Sogou: `<div class="vrwrap">`; links are relative `/link?url=...`. */
 function parseSogou(html) {
   const results = [];
@@ -335,6 +432,33 @@ export const SERP_ENGINES = [
     parse: parseSo360,
   },
   {
+    id: "so360-baike",
+    label: "360 百科",
+    region: "cn",
+    acceptLanguage: "zh-CN,zh;q=0.9",
+    url: (q) => `https://baike.so.com/search/?q=${encodeURIComponent(q)}`,
+    parse: parseSo360Baike,
+  },
+  {
+    id: "so360-image",
+    label: "360 图片",
+    region: "cn",
+    acceptLanguage: "zh-CN,zh;q=0.9",
+    accept: "application/json,text/plain,*/*",
+    // sn=0&rn=30（不带 pn：实测首屏带 pn=0 只回 1 条，带 sn=0 才回完整列表）。
+    url: (q) => `https://image.so.com/j?q=${encodeURIComponent(q)}&sn=0&rn=30`,
+    parse: parseSo360Image,
+    resolveRedirect: false,
+  },
+  {
+    id: "so360-news",
+    label: "360 新闻",
+    region: "cn",
+    acceptLanguage: "zh-CN,zh;q=0.9",
+    url: (q) => `https://news.so.com/ns?q=${encodeURIComponent(q)}&pn=0&num=20`,
+    parse: parseSo360News,
+  },
+  {
     id: "sogou",
     label: "搜狗",
     region: "cn",
@@ -363,15 +487,10 @@ export const SERP_ENGINES = [
   },
 ];
 
-export const SERP_ENGINE_IDS = SERP_ENGINES.map((engine) => engine.id);
-
-/** Set form — index.js uses it to keep this family out of the automatic chain. */
-export const SERP_FAMILY = new Set(SERP_ENGINE_IDS);
-
-/** Engines that honour a time range, for TIME_ENGINES bookkeeping in index.js. */
-export const SERP_TIME_ENGINES = SERP_ENGINES.filter((engine) => Boolean(engine.timeFilter)).map(
-  (engine) => engine.id
-);
+// Pure id lists live in serp_meta.js so the browser bundle can import engine_meta
+// without pulling in proxy_fetch (node:http/https).
+import { SERP_ENGINE_IDS, SERP_TIME_ENGINES, SERP_FAMILY } from "./serp_meta.js";
+export { SERP_ENGINE_IDS, SERP_TIME_ENGINES, SERP_FAMILY };
 
 export function isSerpEngine(engineId) {
   return SERP_FAMILY.has(engineId);
@@ -394,7 +513,7 @@ async function fetchSerpPage(engine, url, { timeoutMs, signal }) {
       signal: controller.signal,
       headers: {
         "user-agent": SERP_UA,
-        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        accept: engine.accept ?? "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "accept-language": engine.acceptLanguage ?? "en-US,en;q=0.9",
         "cache-control": "no-cache",
       },

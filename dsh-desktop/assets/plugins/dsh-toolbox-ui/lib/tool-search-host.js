@@ -60,18 +60,28 @@ export function warnOnce(ctx, key, message) {
  */
 export function chooseToolName(tools, preferred, candidates = [], options = {}) {
   const { ctx } = options
-  if (typeof tools?.get !== 'function') {
-    // 预检是前瞻性护栏，不是正确性前提：宿主不给 get 时保留首选名，让宿主在注册时按
-    // 它自己的规则报错（那就是今天的行为）。凭空换名会让模型记熟的入口消失。
-    if (ctx !== undefined) warnOnce(ctx, 'toolNamePreflight', 'ctx.tools.get() 不可用：跳过 tool_search 重名预检')
+  const occupied = (name) => {
+    if (typeof tools?.names === 'function') {
+      try {
+        const listed = tools.names()
+        if (listed?.known instanceof Set) return listed.known.has(name)
+        if (Array.isArray(listed?.known)) return listed.known.includes(name)
+      } catch { /* fall through to the public get() probe */ }
+    }
+    if (typeof tools?.get !== 'function') return undefined
+    try { return tools.get(name) !== undefined } catch { return undefined }
+  }
+  const preferredTaken = occupied(preferred)
+  if (preferredTaken === undefined) {
+    if (ctx !== undefined) warnOnce(ctx, 'toolNamePreflight', 'ctx.tools.names()/get() 不可读：跳过 tool_search 重名预检')
     return { name: preferred, renamed: false }
   }
-  if (tools.get(preferred) === undefined) return { name: preferred, renamed: false }
+  if (!preferredTaken) return { name: preferred, renamed: false }
   const tried = [preferred]
   for (const candidate of candidates) {
     if (candidate === preferred || tried.includes(candidate)) continue
     tried.push(candidate)
-    if (tools.get(candidate) === undefined) {
+    if (occupied(candidate) === false) {
       if (ctx !== undefined) {
         warnOnce(ctx, 'toolNameRenamed',
           `工具名 ${JSON.stringify(preferred)} 已被占用，本插件改用 ${JSON.stringify(candidate)} 注册（目录/守卫/引导文案同步使用新名字）`)
@@ -88,6 +98,24 @@ export function chooseToolName(tools, preferred, candidates = [], options = {}) 
  * 宿主改名时那条会红。
  */
 export const RUN_CODE_TOOL = 'run_code'
+
+/**
+ * 工具定义身份判定：同一对象，或经宿主公开的 `origin` 链派生自它（执行主机包装会复制定义并把
+ * 原定义放在 `origin` 上）。同名但身份不同不算——那可能是第三方占名工具。
+ * @param {object|undefined} definition
+ * @param {object|undefined} target
+ * @returns {boolean}
+ */
+export function definitionIsDerivedFrom(definition, target) {
+  if (definition === undefined || definition === null || target === undefined || target === null) return false
+  const seen = new Set()
+  for (let current = definition; current !== undefined && current !== null; current = current.origin) {
+    if (current === target) return true
+    if (seen.has(current)) return false
+    seen.add(current)
+  }
+  return false
+}
 
 /**
  * 0.3 的呈现模式判据：**只看这一步的声明**。

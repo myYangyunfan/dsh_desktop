@@ -16,6 +16,7 @@
  * hostname, so the SSRF `lookup` hook is bypassed. `httpsGetFollow` therefore
  * keeps validating every hop itself before the tunnel is opened.
  */
+import { spawnSync } from "node:child_process";
 import http from "node:http";
 import https from "node:https";
 import tls from "node:tls";
@@ -97,16 +98,156 @@ export function fetchProxyProblem() {
   return configuredFetchProxyError;
 }
 
-/** 抓取层实际使用的代理：显式配置优先，其次环境变量。 */
+const WIN_INET_SETTINGS_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+const WIN_SYSTEM_PROXY_TTL_MS = 10_000;
+const EMPTY_SYSTEM_PROXY = Object.freeze({ http: "", https: "", noProxy: "", problem: "" });
+let cachedWindowsProxy = null;
+let cachedWindowsProxyAt = 0;
+
+function normalizeHttpProxyUrl(raw) {
+  const value = String(raw ?? "").trim();
+  if (!value) return "";
+  let parsed;
+  try {
+    parsed = new URL(value.includes("://") ? value : "http://" + value);
+  } catch {
+    return "";
+  }
+  return parsed.protocol === "http:" || parsed.protocol === "https:"
+    ? parsed.toString().replace(/\/$/, "")
+    : "";
+}
+
+/**
+ * Parse `reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings"`
+ * output into `{ http, https, noProxy, problem }`. Pure so it can be unit-tested
+ * on any OS.
+ */
+export function parseWindowsProxySettings(regOutput) {
+  const text = String(regOutput ?? "");
+  if (!text) return { ...EMPTY_SYSTEM_PROXY };
+  const enableMatch = /^\s*ProxyEnable\s+REG_DWORD\s+(0x[0-9a-f]+|\d+)/im.exec(text);
+  if (!enableMatch || Number(enableMatch[1]) === 0) {
+    return { ...EMPTY_SYSTEM_PROXY };
+  }
+  const serverMatch = /^\s*ProxyServer\s+REG_SZ\s+(.+)$/im.exec(text);
+  const rawServer = serverMatch ? serverMatch[1].trim() : "";
+  if (!rawServer) return { ...EMPTY_SYSTEM_PROXY };
+
+  let httpProxy = "";
+  let httpsProxy = "";
+  let hasSocks = false;
+  if (rawServer.includes("=")) {
+    for (const part of rawServer.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx <= 0) continue;
+      const scheme = part.slice(0, idx).trim().toLowerCase();
+      const addr = part.slice(idx + 1).trim();
+      if (!addr) continue;
+      if (scheme === "http") httpProxy = normalizeHttpProxyUrl(addr);
+      else if (scheme === "https") httpsProxy = normalizeHttpProxyUrl(addr);
+      else if (scheme === "socks" || scheme === "socks4" || scheme === "socks5") hasSocks = true;
+    }
+  } else {
+    const lower = rawServer.toLowerCase();
+    if (/^socks\d*:\/\//.test(lower)) {
+      hasSocks = true;
+    } else {
+      const normalized = normalizeHttpProxyUrl(rawServer);
+      httpProxy = normalized;
+      httpsProxy = normalized;
+    }
+  }
+
+  const overrideMatch = /^\s*ProxyOverride\s+REG_SZ\s+(.+)$/im.exec(text);
+  const noProxy = overrideMatch
+    ? overrideMatch[1]
+        .split(";")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .join(",")
+    : "";
+
+  const problem = !httpProxy && !httpsProxy && hasSocks
+    ? "the Windows system proxy is SOCKS-only; set fetchProxy to an http/https proxy"
+    : "";
+  return { http: httpProxy, https: httpsProxy, noProxy, problem };
+}
+
+function readWindowsSystemProxy() {
+  if (process.platform !== "win32") return EMPTY_SYSTEM_PROXY;
+  const now = Date.now();
+  if (cachedWindowsProxy && now - cachedWindowsProxyAt < WIN_SYSTEM_PROXY_TTL_MS) {
+    return cachedWindowsProxy;
+  }
+  let result = EMPTY_SYSTEM_PROXY;
+  try {
+    const probe = spawnSync("reg", ["query", WIN_INET_SETTINGS_KEY], {
+      encoding: "utf8",
+      timeout: 1500,
+      windowsHide: true,
+    });
+    if (probe.status === 0 && probe.stdout) {
+      result = parseWindowsProxySettings(probe.stdout);
+    }
+  } catch {
+    result = EMPTY_SYSTEM_PROXY;
+  }
+  cachedWindowsProxy = result;
+  cachedWindowsProxyAt = now;
+  return result;
+}
+
+/** Combine env proxy settings with a system proxy fallback when env is empty. */
+export function mergeSystemProxyFallback(envSettings, systemSettings) {
+  if (envSettings.http || envSettings.https) return envSettings;
+  if (!systemSettings || (!systemSettings.http && !systemSettings.https)) return envSettings;
+  return {
+    http: systemSettings.http,
+    https: systemSettings.https,
+    noProxy: envSettings.noProxy || systemSettings.noProxy || "",
+  };
+}
+
+function resolveFetchProxyState(env = process.env) {
+  const envSettings = readProxyEnv(env);
+  if (configuredFetchProxy !== "") {
+    return {
+      settings: { ...envSettings, http: configuredFetchProxy, https: configuredFetchProxy },
+      source: "configured",
+      problem: "",
+    };
+  }
+  if (configuredFetchProxyError) {
+    return { settings: envSettings, source: "env", problem: configuredFetchProxyError };
+  }
+  if (envSettings.http || envSettings.https) {
+    return { settings: envSettings, source: "env", problem: "" };
+  }
+  if (env === process.env && process.platform === "win32") {
+    const system = readWindowsSystemProxy();
+    if (system.http || system.https) {
+      return {
+        settings: mergeSystemProxyFallback(envSettings, system),
+        source: "system",
+        problem: "",
+      };
+    }
+    return { settings: envSettings, source: "none", problem: system.problem || "" };
+  }
+  return { settings: envSettings, source: "none", problem: "" };
+}
+
+/** 抓取层实际使用的代理：显式配置 > 环境变量 > Windows 系统代理。 */
 export function readFetchProxy(env = process.env) {
-  const settings = readProxyEnv(env);
-  if (configuredFetchProxy === "") return settings;
-  return { ...settings, http: configuredFetchProxy, https: configuredFetchProxy };
+  return resolveFetchProxyState(env).settings;
 }
 
 /**
  * `no_proxy` matcher: comma separated rules, optional leading dot, optional
- * port, `*` for everything. A rule matches the host itself and any subdomain.
+ * port, `*` wildcard (including Windows `ProxyOverride` rules like `192.168.*`
+ * and `*.local`), and `<local>` for unqualified hostnames. A rule matches the
+ * host itself and any subdomain.
  */
 export function matchesNoProxy(hostname, noProxy, port = "") {
   const host = bareHost(hostname);
@@ -115,12 +256,23 @@ export function matchesNoProxy(hostname, noProxy, port = "") {
     let rule = raw.trim().toLowerCase();
     if (!rule) continue;
     if (rule === "*") return true;
+    if (rule === "<local>") {
+      if (!host.includes(".") && !host.includes(":")) return true;
+      continue;
+    }
     const withPort = rule.match(/^(.*):(\d+)$/);
     if (withPort && !withPort[1].endsWith("]")) {
       rule = withPort[1];
       if (port && String(port) !== withPort[2]) continue;
     }
-    rule = rule.replace(/^\[/, "").replace(/\]$/, "").replace(/^\./, "");
+    rule = rule.replace(/^\[/, "").replace(/\]$/, "");
+    if (!rule) continue;
+    if (rule.includes("*")) {
+      const pattern = "^" + rule.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$";
+      if (new RegExp(pattern).test(host)) return true;
+      continue;
+    }
+    rule = rule.replace(/^\./, "");
     if (!rule) continue;
     if (host === rule || host.endsWith("." + rule)) return true;
   }
@@ -308,16 +460,19 @@ export function describeProxyEnv(env = process.env) {
 export function describeFetchProxy(rawUrl, env = process.env) {
   let target = "";
   let host = "";
+  const state = resolveFetchProxyState(env);
   try {
     host = bareHost(new URL(String(rawUrl)).hostname);
-    target = proxyForTarget(rawUrl, readFetchProxy(env));
+    target = proxyForTarget(rawUrl, state.settings);
   } catch {
     return "none (unparsable target)";
   }
-  if (target) return redactProxy(target.replace(/\/$/, ""));
-  if (configuredFetchProxyError) return "none (" + configuredFetchProxyError + ")";
+  if (target) {
+    const label = redactProxy(target.replace(/\/$/, ""));
+    return state.source === "system" ? `${label} (system)` : label;
+  }
+  if (state.problem) return "none (" + state.problem + ")";
   if (isLoopback(host)) return "none (loopback)";
-  const settings = readFetchProxy(env);
-  if (matchesNoProxy(host, settings.noProxy)) return "none (no_proxy)";
+  if (matchesNoProxy(host, state.settings.noProxy)) return "none (no_proxy)";
   return "none";
 }

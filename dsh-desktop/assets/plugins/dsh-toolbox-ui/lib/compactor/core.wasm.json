@@ -1,0 +1,324 @@
+{
+  "crate": "dsh-compactor-core",
+  "version": "0.1.0",
+  "protocol": 1,
+  "target": "wasm32-unknown-unknown",
+  "bytes": 358408,
+  "sha256": "82cf7114b2486de7cc8cb7c1db5a1e641a40b09f94b213222df912622668ed29",
+  "filters": [
+    {
+      "id": "pytest-v1",
+      "category": "test",
+      "defaultSelector": "test:<nodeid>",
+      "selectors": [
+        "test:<name>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "node-test-v1",
+      "category": "test",
+      "defaultSelector": "test:<name>",
+      "selectors": [
+        "test:<name>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "vitest-v1",
+      "category": "test",
+      "defaultSelector": "test:<name>",
+      "selectors": [
+        "test:<name>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "cargo-test-v1",
+      "category": "test",
+      "defaultSelector": "test:<name>",
+      "selectors": [
+        "test:<name>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "go-test-v1",
+      "category": "test",
+      "defaultSelector": "test:<name>",
+      "selectors": [
+        "test:<name>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "jest-v1",
+      "category": "test",
+      "defaultSelector": "test:<name>",
+      "selectors": [
+        "test:<name>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "js-e2e-test-v1",
+      "category": "test",
+      "defaultSelector": "test:<name>",
+      "selectors": [
+        "test:<name>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "dotnet-test-v1",
+      "category": "test",
+      "defaultSelector": "test:<name>",
+      "selectors": [
+        "test:<name>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "jvm-test-v1",
+      "category": "test",
+      "defaultSelector": "test:<name>",
+      "selectors": [
+        "test:<name>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "git-diff-v1",
+      "category": "git",
+      "defaultSelector": "file:<path>",
+      "selectors": [
+        "file:<path>",
+        "file:#<n>",
+        "hunk:<path>:<n>",
+        "hunk:#<n>:<m>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "git-log-v1",
+      "category": "git",
+      "defaultSelector": "commit:<hash>",
+      "selectors": [
+        "commit:<hash>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "git-status-v1",
+      "category": "git",
+      "defaultSelector": "lines:1:120",
+      "selectors": [
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "tsc-v1",
+      "category": "diagnostics",
+      "defaultSelector": "file:<path>",
+      "selectors": [
+        "file:<path>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "eslint-v1",
+      "category": "diagnostics",
+      "defaultSelector": "file:<path>",
+      "selectors": [
+        "file:<path>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "ruff-v1",
+      "category": "diagnostics",
+      "defaultSelector": "file:<path>",
+      "selectors": [
+        "file:<path>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "cargo-check-v1",
+      "category": "diagnostics",
+      "defaultSelector": "file:<path>",
+      "selectors": [
+        "file:<path>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "python-types-v1",
+      "category": "diagnostics",
+      "defaultSelector": "file:<path>",
+      "selectors": [
+        "file:<path>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "js-lint-v1",
+      "category": "diagnostics",
+      "defaultSelector": "file:<path>",
+      "selectors": [
+        "file:<path>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "go-diag-v1",
+      "category": "diagnostics",
+      "defaultSelector": "file:<path>",
+      "selectors": [
+        "file:<path>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "native-build-v1",
+      "category": "diagnostics",
+      "defaultSelector": "file:<path>",
+      "selectors": [
+        "file:<path>",
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "pkg-manager-v1",
+      "category": "build",
+      "defaultSelector": "tail:80",
+      "selectors": [
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "web-build-v1",
+      "category": "build",
+      "defaultSelector": "lines:1:120",
+      "selectors": [
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "docker-v1",
+      "category": "cloud",
+      "defaultSelector": "tail:80",
+      "selectors": [
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "kubectl-v1",
+      "category": "cloud",
+      "defaultSelector": "lines:1:120",
+      "selectors": [
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "gh-cli-v1",
+      "category": "cloud",
+      "defaultSelector": "lines:1:120",
+      "selectors": [
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "terraform-v1",
+      "category": "cloud",
+      "defaultSelector": "grep:# ",
+      "selectors": [
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "json-toon-v1",
+      "category": "data",
+      "defaultSelector": "lines:1:120",
+      "selectors": [
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "terminal-clean-v1",
+      "category": "generic",
+      "defaultSelector": "tail:80",
+      "selectors": [
+        "lines:<start>:<count>",
+        "grep:<text>",
+        "tail:<n>"
+      ]
+    },
+    {
+      "id": "search-paths-v1",
+      "category": "navigation",
+      "defaultSelector": "",
+      "selectors": []
+    },
+    {
+      "id": "file-list-v1",
+      "category": "navigation",
+      "defaultSelector": "",
+      "selectors": []
+    }
+  ]
+}

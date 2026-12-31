@@ -13,7 +13,7 @@ import { stripLoneSurrogates, sliceByCodePoint } from "./safe_text.js";
 import { promptLanguageOf, toolDescription, toolParam, localizedEffect } from "./prompt_i18n.js";
 import { callParallel } from "./fetch_upstream.js";
 import { isDomainBlocked, normalizeDomainList } from "./domain_filter.js";
-import { assertPublicUrl, isPublicAddress } from "./ssrf.js";
+import { createNetGuard, isPublicAddress } from "./net_guard.js";
 
 const MAX_TEXT = 20_000;
 
@@ -158,7 +158,7 @@ export function registerParallelFetchTool(ctx, {
   };
   const askModeEnabled = () => {
     const cfg = getConfig();
-    if (cfg?.parallelFetch !== "ask") return false;
+    if ((cfg?.parallelFetch ?? "ask") !== "ask") return false;
     if (isToolDisabled("parallel_fetch")) return false;
     if (!isParallelEnabled()) return false;
     if (engineAccessPolicy() === "authOnly") return false;
@@ -231,7 +231,8 @@ export function registerParallelFetchTool(ctx, {
                 };
               }
               try {
-                await assertPublicUrl(href, { allowedCidrs: allowedCidrs() });
+                const guard = createNetGuard({ allowedCidrs: allowedCidrs() });
+                await guard.assertUrl(href);
               } catch (error) {
                 return { url: href, text: "", truncated: false, error: error?.message ?? String(error) };
               }

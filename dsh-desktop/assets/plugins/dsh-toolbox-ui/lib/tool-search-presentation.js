@@ -16,6 +16,7 @@
 // Note: Section-level append-only presentation contract — .agents/notes/implemented/2026-12-15-toolsearch-append-only-sections.md
 
 import { withdrawStaleDiscoveredSdkSections } from './tool-search-sdk.js'
+import { isComputerUseToolName } from './tool-search-state.js'
 
 /** 本次要展示的延迟集：D = 已发现的，M = 策略选中的延迟集。 */
 
@@ -23,7 +24,8 @@ import { withdrawStaleDiscoveredSdkSections } from './tool-search-sdk.js'
  * @typedef {object} PresentationSnapshot
  * @property {'native'|'ptc'} mode - 本次组装的呈现模式。
  * @property {{managed: Map<string, object>, catalog: Map<string, object>, revision?: number, degraded?: boolean}} view - 策略视图。
- * @property {{discovered: Map<string, number>}} state - 本 agent 的发现集。
+ * @property {{discovered: Map<string, number>}} state - 本 agent 的运行期发现集（不含 CUA 准入状态）。
+ * @property {'loaded'|'pending'|'unknown'|'inactive'} [cuaGuidanceState] - 从会话投影实时读取的 CUA 完整说明准入状态；未知不等于未加载。
  * @property {{toolName: string, requireDiscovery?: boolean}} config - 参与呈现的运行参数。
  * @property {object} [agent] - 快照所属 agent（只用于诊断，不参与决策）。
  * @property {object} [toolSet] - 本步准入（SDK 取数用）。
@@ -100,6 +102,80 @@ function availableNamesOf(snapshot, managed) {
   }
   for (const name of snapshot.view?.catalog?.keys?.() ?? []) names.add(name)
   return names
+}
+
+/**
+ * Hide the built-in CUA section only when the Session projection proves its full
+ * guidance has not been admitted yet and every CUA entry point in this Agent's
+ * current tool set is deferred and undiscovered. Once admitted, keep it for the
+ * rest of the Session instead of re-injecting it after an LRU eviction. Unknown
+ * projection state is never treated as unloaded. The caller additionally
+ * verifies that DSH's `dsh-cua` provider owns the section before installing the
+ * scoped override.
+ * @param {PresentationSnapshot} snapshot
+ * @returns {boolean}
+ */
+export function shouldDeferComputerUseGuidance(snapshot) {
+  if (snapshot?.config?.requireDiscovery !== true || snapshot?.cuaGuidanceState !== 'pending') return false
+  const available = snapshot.availableToolNames
+  const managed = snapshot.view?.managed
+  const discovered = snapshot.state?.discovered
+  if (available === undefined || typeof managed?.has !== 'function' || typeof discovered?.has !== 'function') return false
+  const cuaNames = [...available].filter(isComputerUseToolName)
+  return cuaNames.length > 0 && cuaNames.every((name) => managed.has(name) && !discovered.has(name))
+}
+
+/**
+ * 哪些 MCP 服务器的 `mcp:<server>` 说明段可以跟随工具一起按需：**只有**当这台服务器
+ * 当前可见的每一个入口都已被 ToolSearch 选中延迟、且都还没被发现时才遮。
+ *
+ * 判据刻意保守（对应 issue #37 的“保留原行为”要求）：
+ *   1. 只知道这台服务器的一部分工具（归属歧义）→ 不遮；
+ *   2. 只要有一个常驻工具 → 不遮（工具常驻说明说明也该常驻）；
+ *   3. 已经发现过任何一个工具 → 不遮；
+ *   4. 会话投影里已经准入过这段说明 → 不再遮（单调；LRU 淘汰不反口，避免重复追加）；
+ *   5. requireDiscovery 关闭、或策略视图不可用时 → 不遮。
+ *
+ * 与 CUA 的 `shouldDeferComputerUseGuidance` 是一条同族规则，但 MCP 说明是**按服务器**
+ * 分别判断的：同一会话里一台服务器可以遮、另一台保留。
+ *
+ * 为什么没有“服务器带 resources 就保留说明”这一条：宿主 `mcp-resource-servers` 段列出的是
+ * **所有已注册 provider 的服务器名**（mcp-client 对每条连接无条件注册 `connection.resources`），
+ * 并不区分该服务器有没有 resources 能力；把它当例外信号会让这条规则在真实宿主上永不生效。
+ * 想让某台服务器的说明常驻，用既有的服务器/工具加载策略把它设为常驻即可——不新增第二条轴。
+ *
+ * @param {PresentationSnapshot} snapshot
+ * @returns {string[]} 可以遮说明的服务器名（已排序，便于测试与稳定输出）。
+ */
+export function deferredInstructionServers(snapshot) {
+  if (snapshot?.config?.requireDiscovery !== true) return []
+  const available = snapshot.availableToolNames
+  const view = snapshot.view
+  const managed = view?.managed
+  const ownerOf = view?.ownerOf
+  const discovered = snapshot.state?.discovered
+  if (!(available instanceof Set) || typeof managed?.has !== 'function' || typeof ownerOf?.get !== 'function'
+    || typeof discovered?.has !== 'function' || typeof view?.managedByServer?.get !== 'function') return []
+  const admitted = new Set(snapshot.activeDynamicSections ?? [])
+  const servers = []
+  for (const server of view.managedByServer.keys()) {
+    if (typeof server !== 'string' || server === '') continue
+    if (admitted.has(`mcp:${server}`)) continue
+    const prefix = `mcp__${server}__`
+    let seen = 0
+    let deferable = true
+    for (const name of available) {
+      if (typeof name !== 'string' || !name.startsWith(prefix)) continue
+      seen += 1
+      // 归属歧义（例如另一个服务器名是本名的前缀）时不猜：保留原行为。
+      if (ownerOf.get(name) !== server || !managed.has(name) || discovered.has(name)) {
+        deferable = false
+        break
+      }
+    }
+    if (seen > 0 && deferable) servers.push(server)
+  }
+  return servers.sort()
 }
 
 /**

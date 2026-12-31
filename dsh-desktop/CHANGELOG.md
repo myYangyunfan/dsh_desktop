@@ -5,6 +5,67 @@ DeepSeek Harness（dsh）的 Windows 桌面客户端：内置独立 Node 运行�
 
 ## [Unreleased]
 
+### chore(kernel)：随包内核换代 0.3.0-rc.2 → 0.4.0-rc.2（2026-12-31）
+
+- 内核全家族换到 **0.4.0-rc.2**（npm `latest`）：`kernel-pin.json`、`vendor/dsh-kernel/`
+  446 个离线 tgz、`package-lock.json` 与 pristine 闭包同步；目标闭包 = 419 个
+  `@deepseek-ai/dsh*` + 27 个框架件（cordis 4.3.0、group/include/loader 1.3.0、timer 1.4.0、
+  cosmokit 1.11.0、schemastery 3.21.0、im-core 5.1.0、im-adapter-lark/qq/im-markdown 4.1.0、
+  cordis-plugin-http 1.7.0、libreoffice-kit 0.2.5（platform 0.2.4）、node-addon-system 0.1.2，
+  新增 cordis-element 0.4.0 / cordis-fetch-file 1.1.0 / satori-element 4.1.0）。
+- `dsh-desktop/package.json` 移除上游 0.4.0 已删除的 7 个直接依赖：
+  `dsh-agent-tool-presentation`、`dsh-client-ui-workflow-run`、`dsh-experimental-ralph-bundle`、
+  `dsh-tool-ralph`、`dsh-tool-workflow`、`dsh-workflow`、`dsh-workflow-ptc`；`dsh-session-turn-outline`
+  devDependency 随家族升到 0.4.0-rc.2。
+- 契约/补丁适配：`profile-bundle-heal` 补丁层插入锚点换新签名；`patch-session-manage` 的
+  typert `sourceLocation` 行号 172→207；`patch-workspace-pin` 菜单锚点随 0.4.0 改写；
+  shell description 上游已原生 optional，本仓仍补 `args.description.trim()` 的 validate 兜底；
+  `patch-deps` 共 59 项、0 失配，`patch-surface` 快照重取为 **128 个被干预文件 / 87 个标记家族**。
+- 插件契约扫描适配：注入服务名允许冒号（0.4.0 的 timer 服务为 `std:timer`）；模块表扫描跳过
+  用 `createRequire` 读 `package.json` 的 Node 文件（toolbox 2.5.0 的 `host-version.js`）；
+  `validate-pin` 将 `satori-element` 纳入 `REHOMED_PREFIXES`（框架独立版本线）。
+- 测试随迁：`ta6-baseline-matrix` 增加 0.4.0-rc.2 行（42 changed / 12 root / 5 target-absent）、
+  token-meter 真实 bundle 计数、shell 三态契约、`profile-bundle-heal` 新签名、peer 判据、
+  prompt-optimizer 版本、内置件台账与 TA16 error-messages 金样。
+
+### chore(companion)：内置件同步到支持 0.4.0-rc.2 的版本（2026-12-31）
+
+- 换版（npm 源包，缓存与逐文件核对见 `.tmp-plugin-audit/040/`）：
+  `dsh-pocket` 2.13.3→**2.16.4**（重放两处 `:has(textarea, [data-composer-input])`）、
+  `dsh-free-search` 1.3.0→**1.8.2**（重放 `lib/cache.js` 的 `DSH_HOME` 缓存 fork；许可字段改为
+  `SEE LICENSE IN LICENSE`，实际 MITNC-1.0）、`dsh-plugin-shop` 0.9.6→**0.9.7**、
+  `dsh-toolbox-ui` 2.0.2→**2.5.0**、`dsh-context` 0.95.3→**0.103.0**、
+  `ds-harness-remote` 0.6.11→**0.6.13**（上游改为整体 bundle，仅 `dist/index.js` 与 `dist/client.js`；
+  保留内层 `node_modules`，schemastery 升 3.21.0、ws 升 8.23.4）、
+  `dsh-prompt-optimizer` 本地 3.1.0→**3.2.0**（vendored 上游 `Y1X1n/dsh-prompt-optimizer` 0.7.1→0.8.0，
+  GitHub tag 源码同步 `src/`/`test/`/`scripts/`；保留本地包名与 loader id `prompt-optimizer`）。
+- `dsh-better-sidebar` 维持 0.24.2 本地重建件（0.37.0 整包骨架重建，按 inventory §4.4 策略不换），
+  只把 14 条 dsh peer 放宽到 `|| ^0.4.0-rc.1`；`dsh-notify` 0.4.5 与 `dsh-basics-panel` 0.4.2
+  的上游无新版，仅放宽自己的 dsh peer/engines 覆盖 0.4.0（basics-panel 的 `dsh-home-paths` 追加
+  `|| >=0.4.0-rc.1 <0.5.0-0`）；`billion-context` 0.1.219 维持不变（仍随包默认关闭、gate 保持启用）。
+- 台账同步：`THIRD_PARTY_NOTICES.md`、`README.md` / `README.en.md`、
+  `docs/builtin-plugins-inventory.md` §一/§5.2（兼容计数 #11 alias 1、#12 alias 6、#13 alias 2、
+  #32 162 别名/38 成员/4 裸名、#33 alias 0）与插件契约定向测试。
+
+### fix(shell)：便携版数据目录、临时目录回收、稳定窗口与假死误杀（2026-12-31）
+
+- **#215 便携版数据落盘**：便携模式（`PORTABLE_EXECUTABLE_DIR` 或 exe 旁 `portable.marker`）在
+  `DSH_HOME` 未显式设置时，与 `DSH_TAURI_USERDATA` 一起指向 exe 旁 `data/`；显式 `DSH_HOME`
+  优先。README/PRIVACY 中英同步。
+- **#197 DSH_HOME 透传**：本地内核 spawn 时显式设置 `DSH_HOME = DshPaths::resolve().dsh_home`，
+  不再依赖父进程环境里有没有该变量（自更新重拉窗口的偶发回落窗口）。
+- **#198 临时目录回收**：新增 `sweep_stale_pages_dirs`，启动时清理 >24h 的 `dsh-tauri-pages-*`
+  （跳过当前 pid、只动本前缀）；更新器 `sweep_stale_update_dirs` 由 `pub(crate)` 暴露并在 setup
+  启动时调用，回收 >24h 的 `dsh-update-*` 残留。
+- **#193 稳定观察期可配置**：`DSH_SERVICE_STABLE_SECS`，取值 0..=600 秒；非法/越界回落默认 45s。
+- **#204 假死误杀**：`should_restart_zombie` 增加 CPU 忙环判据（最近采样 Δ > 窗口 25% 时 defer，
+  计入既有 3 个窗口上限，日志/incident 保留 CPU 取证）。
+- **#181 Windows 随机闪退**：tauri 2.11.5→**2.13.1**、tao 0.35.3→**0.38.1**、wry 0.55.1→**0.58.3**，
+  tauri-plugin-updater/notification/single-instance 升到 2.14.1/2.8.1/2.5.5；`sha2` 升 0.11.3、
+  `windows-sys` 升 0.61.2、`windows` 升 0.62（sha2 finalize 改显式十六进制格式化）。
+- 测试：Rust 全量 **610 passed / 0 failed / 3 ignored**；TA16 `error-messages.json` 金样随新日志与
+  行号刷新；便携重定向、pages sweep、稳定窗口、CPU 忙环均有新增单测。
+
 ### chore(kernel)：随包内核换代 0.2.2-rc.5 → 0.3.0-rc.2（2026-12-16）
 
 - 内核全家族换到 0.3.0-rc.2：`kernel-pin.json`、`vendor/dsh-kernel/`、`package-lock.json`、

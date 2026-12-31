@@ -11,8 +11,8 @@
 //     管线到 guard（dsh-tools 的 pipeline 对 `get()` 不到但 `registered()` 存在的工具继续
 //     pre-execute + checkGuards），盲调返回带指引的拒绝而不是 UNKNOWN_TOOL，且不触发审批。
 //   - 延迟粒度由统一策略/服务器组决定（deferServers + toolLoading），未延迟的工具天然常驻。
-//   - 完整恢复走会话投影：v2 有序快照仅进 presentation meta，不进入提示词。没有投影时，
-//     native 用 `session.deriveMessages()` 尽力恢复有限的新增发现；PTC 没有这条备用路径。
+//   - 完整恢复走会话投影：v3 身份快照仅进 presentation meta，不进入提示词。名字无法证明
+//     过去加载的 schema 与来源，因此没有投影时失败关闭，不从派生消息授权同名定义。
 //
 // 本文件分两层：导出的是**纯决策函数**（不碰 DSH 服务，可单测）；installToolSearchRuntime 是
 // 一层薄装配（register/guard/on），用夹具按宿主契约测。
@@ -23,38 +23,45 @@
 // 由网关/installAgentRuntime/installToolSearchRuntime 提前创建）；模式只缓存权威步骤观测；
 // 发现集投影就绪后通过 `onProjectionReady` 触发一次网关对齐。
 
-import { buildCatalog, findNearToolNames, parseQuery, searchCatalog } from './tool-search-index.js'
+import { buildCatalog, findNearToolNames, parseQuery, resolveExactQuery, searchCatalog } from './tool-search-index.js'
 import { revisionOf } from './mcp-registry.js'
-import { capabilityCues, descriptionPurpose } from './tool-discovery-cues.js'
+import { capabilityCues, descriptionPurpose, instructionsSummary } from './tool-discovery-cues.js'
 import { browseCatalog, BROWSE_PROTOCOL } from './tool-search-browse.js'
-import { randomUUID } from 'node:crypto'
-import { chooseToolName, modeOfStep, RUN_CODE_TOOL, warnOnce } from './tool-search-host.js'
-import { requireHostGeneration, nativeHidingOf, TOOLS_SHAPE } from './host-generation.js'
-import { declarationsOf, stepHandleOf, stepShapeOf } from './host-step.js'
+import { createHash, randomUUID } from 'node:crypto'
+import { chooseToolName, definitionIsDerivedFrom, modeOfStep, RUN_CODE_TOOL, warnOnce } from './tool-search-host.js'
+import { requireHostGeneration, nativeHidingOf } from './host-generation.js'
+import { stepHandleOf, stepShapeOf } from './host-step.js'
 import { installPresentationPort } from './tool-search-adapter.js'
-import { deferredOf, maskSection, presentAssembly, visibleTools } from './tool-search-presentation.js'
+import { deferredInstructionServers, deferredOf, maskSection, presentAssembly, shouldDeferComputerUseGuidance, visibleTools } from './tool-search-presentation.js'
 import {
   createSdkRenderer,
-  extractSdkToolFragment,
+  parseSectionedSdk,
   renderDiscoveredSdkSection,
   splitSdkSections,
   trimSdkText,
 } from './tool-search-sdk.js'
-import { createDiscoveryStore } from './tool-search-discovery.js'
+import { createDiscoveryStore, RESTORE_PENDING } from './tool-search-discovery.js'
 import { installProjectionPort } from './tool-search-projections.js'
-import { createState, discover, discoveredFromMessages, discoveryProjection, evict, isManagedDynamicSection, META_PROTOCOL, META_PROTOCOL_V2, parseDiscoveredMeta, PROJECTION_KEY, projectionBound, promise, seed, touch } from './tool-search-state.js'
+import { CUA_GUIDANCE_SECTION_NAME, discoveryProjection, isComputerUseToolName, isManagedDynamicSection, isMcpInstructionSection, META_PROTOCOL_V3, PROJECTION_KEY, projectionBound } from './tool-search-state.js'
 import { z } from 'zod'
 import { toolCatalogFor } from './tool-catalog.js'
+import { agentSystemPrompt, createPromptShadowManager, PROMPT_SHADOW_SAMPLE } from './prompt-shadow.js'
+import { DEFAULT_TOOL_SEARCH_NAME } from './toolbox-tool-identity.js'
+import { TOOL_SEARCH_LIMITS } from './tool-search-limits.js'
 
 // 发现集的解析与 fold 住在 tool-search-state.js：协议 + 解析器 + 投影必须同时改，分开放
 // 就是静默失败。这里再导出一次，是因为它们长期是本模块的导出面（既有用例与文档按这里引用）。
-export { discoveredFromMessages, parseDiscoveredMeta }
 
 /**
  * `tool_search` 的备选名（确定性顺序）：只在首选名已被别人占用时才用到（G4）。
  * 顺序是固定的而不是随机的——换名会出现在守卫指引与目录文案里，模型要能稳定记住它。
  */
 const TOOL_NAME_CANDIDATES = ['deferred_tool_search', 'mcp_tool_search']
+const CUA_GUIDANCE_WAIT_PTC = 'The CUA tool is discovered, but its full Computer Use instructions are added to the next top-level model request. Finish this program and wait for that request before calling the CUA tool.'
+const CUA_GUIDANCE_WAIT_NATIVE = 'The CUA tool is discovered, but its full Computer Use instructions are added to the next top-level model request. Wait for that next request before calling the CUA tool.'
+const cuaGuidanceWaitMessage = (mode) => (mode === 'ptc' ? CUA_GUIDANCE_WAIT_PTC : CUA_GUIDANCE_WAIT_NATIVE)
+const CUA_GUIDANCE_UNAVAILABLE = 'The CUA tool cannot run in this request because its full Computer Use instructions are unavailable here and this step cannot load them. Do not claim they will arrive on the next request.'
+const CUA_GUIDANCE_PERSONA_BLOCKED = 'The CUA tool cannot run in this request because the active complete persona excludes its full Computer Use instructions. This persona cannot load them on a later request.'
 
 /**
  * 关键词搜索在 `maxResults` 之外多取几条**只列名字与用途**的尾部候选（`alsoMatching`）。
@@ -64,10 +71,10 @@ const TOOL_NAME_CANDIDATES = ['deferred_tool_search', 'mcp_tool_search']
  * 抬高会让每一条都返回完整 schema 并**全部进入发现集**（它们随后每轮都在 `assembly.tools`
  * 里，还加速 `maxDiscovered` 淘汰），而模型通常只调用其中一两个。
  *
- * 所以分成两档：前 `maxResults` 条给完整 schema（照旧加载），后面这批只给名字 + 用途线索，
- * 明确标注"未加载、调用会被拒"。模型一眼能看见"还有这些"，需要时用 `select:` 按名字取——
- * 省上下文的同时不丢召回。8 是名字行的成本量级（≈ 每行 30–60 字符），不是拍脑袋的调参旋钮：
- * 它不写进配置，也没有用户可调的口子。
+ * 所以分成两档：默认前 `maxResults` 条给完整 schema，其余命中给名字 + 用途线索；整名精确命中时
+ * 只有对应定义完整加载，原本占用的完整加载名额改作轻量候选，模型仍看到同样大小的排名窗口，
+ * 需要时用 `select:` 按名字取——省完整 schema 的同时不丢候选覆盖。8 是原有名字行尾部预算，
+ * 精确分流时再回收未使用的完整加载名额；它不写进配置。
  */
 const MORE_MATCH_LIMIT = 8
 
@@ -90,7 +97,7 @@ const sdkBinding = (name) => `tools[${JSON.stringify(name)}]`
  * 这两个键若被写进配置，`resolveRuntimeConfig` **显式报错**（不静默忽略）。
  */
 export const DEFAULTS = Object.freeze({
-  toolName: 'tool_search',
+  toolName: DEFAULT_TOOL_SEARCH_NAME,
   /**
    * 一次搜索返回的最大工具数。**10 而不是 5**：关键词排序对"抽象概念 → 具体工具名"的
    * 映射有天花板（BM25 只做词面匹配，bridging 不了 declared→declaration、
@@ -107,9 +114,11 @@ export const DEFAULTS = Object.freeze({
    * 出现在模型面前，所以它真正约束的是"当前会话里模型面对多少个可选工具"。
    * 官方给的退化带是"超过 30–50 个可用工具后，选择准确率显著下降"（Anthropic 2025-11-24 博客 +
    * API 文档同一条）；常驻工具（内置工具 + 未延迟服务器）通常 10–15 个，20 + 12 ≈ 32 正落在下沿。
-   * 20 因此不是随手写的数，只是当初没把这条推导写下来（见 `.tasks/mcp-tool-search/TUNING-DECISIONS.md` Q2）。
+   * 20 因此不是随手写的数，只是当初没把这条推导写下来。
    */
   maxDiscovered: 20,
+  /** 只保护因基础容量被挤出的近期成功使用项；0 关闭，不用于扩大普通搜索结果。 */
+  extraProtection: 4,
   /**
    * 目录名字预算：**默认不设 = 不截断**（2026-10-26 起；原默认 12,500）。
    *
@@ -135,7 +144,7 @@ const REMOVED_KEYS = Object.freeze({
   threshold: '会话级聚合阈值已删除：用户勾了就生效（官方没有这道门槛，B1/C3）',
   minServerTools: 'per-server 工具数下限已删除：用户勾了就生效（官方没有这道门槛，B1/C3）',
   descriptionChars: '目录已改为只列工具名、不列用途（对齐 Claude Code：延迟工具在 prompt 里只有标识符），'
-    + '截断因此不存在；用途由搜索负责（索引吃全文描述）。见 TUNING-DECISIONS.md Q1',
+    + '截断因此不存在；用途由搜索负责（索引吃全文描述）',
   maxCatalogLines: '目录预算已从「行数」改为「字符数」（新键 maxCatalogChars）：行不是成本，字符才是'
     + '（一行可能是 7 字符也可能是 38 字符），且 token 只跟字符走。换算：原 300 行 ≈ 12,500 字符'
     + '（即新的默认值）。面板「延迟参数」里可直接改新键',
@@ -148,7 +157,12 @@ export function resolveRuntimeConfig(config = {}) {
   const toolName = typeof config.toolName === 'string' && config.toolName.trim() !== ''
     ? config.toolName.trim()
     : DEFAULTS.toolName
-  const maxResults = positiveInt(config.maxResults, DEFAULTS.maxResults, 'maxResults')
+  const maxResults = positiveInt(
+    config.maxResults,
+    DEFAULTS.maxResults,
+    'maxResults',
+    TOOL_SEARCH_LIMITS.maxResults.min,
+  )
   // deferServers/serverNames 接受**函数**（活配置：每次视图重建重新读，配置改了不用重装）
   // 或可迭代对象（测试与静态配置）。函数形态不在这里校验——来源是本插件自己的配置桥。
   const deferServersOf = typeof config.deferServers === 'function' ? config.deferServers : () => [...(config.deferServers ?? [])]
@@ -175,7 +189,22 @@ export function resolveRuntimeConfig(config = {}) {
     // 形态按目录 section 的指引按名字取，一次能返回请求的全部名字，可以超过这个数。
     // 所以淘汰必须避开**本次刚返回的**那批（execute 里把下限抬到本批长度），否则模型刚拿到
     // "按名字直接调"的指令与完整 schema，下一次调用就被守卫拒——本期修掉的正是这个自相矛盾。
-    maxDiscovered: Math.max(maxResults, positiveInt(config.maxDiscovered, DEFAULTS.maxDiscovered, 'maxDiscovered')),
+    maxDiscovered: Math.max(
+      maxResults,
+      positiveInt(
+        config.maxDiscovered,
+        DEFAULTS.maxDiscovered,
+        'maxDiscovered',
+        TOOL_SEARCH_LIMITS.maxDiscovered.min,
+      ),
+    ),
+    extraProtection: boundedInt(
+      config.extraProtection,
+      DEFAULTS.extraProtection,
+      TOOL_SEARCH_LIMITS.extraProtection.min,
+      TOOL_SEARCH_LIMITS.extraProtection.max,
+      'extraProtection',
+    ),
     // 目录名字预算：**缺省 = 不截断**（2026-10-26 改，原默认 12,500）。
     // 理由是一笔不对称的账：不截断的代价是**可见的**——目录只列名字，成本本来就低
     // （456 工具实测 11,690 字符，而全量 schema 约 19 万，省 ~94–96%），prompt 变长每个请求
@@ -183,29 +212,42 @@ export function resolveRuntimeConfig(config = {}) {
     // 可能据此对用户说"没有这个能力"。按 R6 分级，可见的贵优于静默的错。
     // 要给自己一个上限的人显式写正整数：那是**用户自己给的资源预算**（R5），机制保留、
     // 默认关闭。分配粒度仍是整行（I6），任何服务器都不会整台消失（C 档）。
-    maxCatalogChars: positiveInt(config.maxCatalogChars, undefined, 'maxCatalogChars'),
+    maxCatalogChars: positiveInt(
+      config.maxCatalogChars,
+      undefined,
+      'maxCatalogChars',
+      TOOL_SEARCH_LIMITS.maxCatalogChars.min,
+    ),
     // 布尔不走 positiveInt：显式 false 必须能关掉词干化（上面 DEFAULTS.stem 的取舍）。
     stem: typeof config.stem === 'boolean' ? config.stem : DEFAULTS.stem,
     requireDiscovery: config.requireDiscovery ?? DEFAULTS.requireDiscovery,
   }
 }
 
-function positiveInt(value, fallback, path) {
+function positiveInt(value, fallback, path, min) {
   if (value === undefined) return fallback
-  if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${path} must be a safe integer >= 1`)
+  if (!Number.isSafeInteger(value) || value < min) throw new Error(`${path} must be a safe integer >= ${min}`)
+  return value
+}
+
+function boundedInt(value, fallback, min, max, path) {
+  if (value === undefined) return fallback
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new Error(`${path} must be a safe integer between ${min} and ${max}`)
+  }
   return value
 }
 
 /**
  * `tool_search` 在"受管集为空"时该说什么。三种情况**必须分开**（真机首轮踩过）：
  *
- * 1. 目录读不出来（`degraded`）：本功能不可用，全量可见；
+ * 1. 目录读不出来（`degraded`）：本功能无法判断或执行隐藏，但宿主权限仍决定实际可调用项；
  * 2. 配置上有按需服务器，但**这一步的准入快照里还没有它们**：0.2.2 的 `ResolvedToolSet.view()`
  *    是步骤开始时的快照，项目 MCP 若在快照之后才注册（新建会话第一步、远端服务器仍在连接），
  *    受管集就会被收窄成空；
  * 3. 真的没有任何按需服务器。
  *
- * 把 2 说成"所有工具都已可用"是一句**假话**——模型会据此直接调用一个本步并不准入的工具
+ * 把未知状态说成"所有工具都已可用"是一句**假话**——模型会据此直接调用一个本步并不准入的工具
  * （真机实测：面板显示 exa 已连接 5 工具，运行期却回"every tool is already available"，
  * 而紧接着的下一步就能正常搜到）。
  *
@@ -213,9 +255,9 @@ function positiveInt(value, fallback, path) {
  * @returns {string}
  */
 export function deferredUnavailableMessage({ toolName, degraded = false, configuredDeferred = 0 }) {
-  if (degraded) return `${toolName}: deferred tool loading is unavailable in this session (the host tool view could not be read); every tool is visible — call it directly`
+  if (degraded) return `${toolName}: deferred tool loading is unavailable in this session because the current host tool view could not be read. This plugin cannot determine or enforce deferred loading in this step; host permissions still decide which tools can be called`
   if (configuredDeferred > 0) return `${toolName}: the configured deferred tools are not available in this step yet (their server is probably still connecting, or its tools registered after this step's snapshot was taken); retry on the next step — the next message re-resolves the tool set`
-  return `${toolName}: no MCP server is set to deferred loading in this session; every tool is already available — call it directly`
+  return `${toolName}: no MCP tool is set to deferred loading in this session, so deferred loading is not active; use the tools currently admitted by the host`
 }
 
 /**
@@ -231,37 +273,6 @@ export function uniqueOwner(schemaName, serverNames) {
     owner = server
   }
   return owner
-}
-
-/**
- * 文本里是否有非 ASCII 的**字母**。
- *
- * 为什么不是"有没有非 ASCII 字符"：英文描述里常出现破折号 `—`、弯引号 `“”`、`≤` 这类
- * 排版字符，它们不是字母；拿它们当"非英文"的证据会让纯英文目录被误判，回执就会对着一个
- * 英文目录劝模型"换成本地语言"，方向正好相反。
- * @param {unknown} text
- * @returns {boolean}
- */
-function hasNonAsciiLetters(text) {
-  for (const char of String(text ?? '')) {
-    if (char.codePointAt(0) > 0x7f && /\p{L}/u.test(char)) return true
-  }
-  return false
-}
-
-/**
- * 延迟目录是否只用英文命名与描述（ASCII 字母）。
- *
- * 零命中时用它决定要不要说"这些工具是英文命名的"。对写中文描述的服务器，无条件劝模型
- * 用英文关键词是指错路——所以只有**整份目录都不含非拉丁字母**时才说这句话。
- * @param {Map<string, object>} catalog
- * @returns {boolean}
- */
-function catalogSpeaksOnlyAscii(catalog) {
-  for (const entry of catalog.values()) {
-    if (hasNonAsciiLetters(entry.name) || hasNonAsciiLetters(entry.description)) return false
-  }
-  return true
 }
 
 /**
@@ -332,10 +343,11 @@ export function guardDecision(name, { managed, discovered, mode }, config) {
   if (!managed.has(name)) return undefined
   if (discovered?.has(name)) return undefined
   const exact = JSON.stringify(name)
+  const query = JSON.stringify(`select:${name}`)
   if (mode === 'ptc') {
-    return `tool ${exact} is deferred; inside a ${RUN_CODE_TOOL} program, call ${sdkBinding(config.toolName)} with ${exact} as the query, then call ${sdkBinding(name)} with the loaded arguments`
+    return `tool ${exact} is deferred; inside a ${RUN_CODE_TOOL} program, call ${sdkBinding(config.toolName)} with ${query} as the query, then call ${sdkBinding(name)} with the loaded arguments`
   }
-  return `tool ${exact} is deferred; call ${config.toolName} with the exact name ${exact} as the query to load its schema, then call it directly`
+  return `tool ${exact} is deferred; call ${config.toolName} with ${query} as the query to load its schema, then call it directly`
 }
 
 /** 工具内容指纹：名字 + 描述 + parameters + output。735 工具实测 ~10ms（stringify + sha256）。 */
@@ -349,6 +361,10 @@ function contentFingerprint(schemas) {
 // 代次不可信（没有订阅，返回 undefined）或没有 agent（静态夹具直接调）时退回全量算：
 // 宁可慢，不可拿一个不动的数字当"没变化"。
 const contentFingerprintCache = new WeakMap() // agent -> { generation, names, content }
+// 步骤句柄 → 本次呈现留下的事实。宿主在 assemble 后捕获 ToolStep，直到工具执行都不变；
+// 运行时热重装会创建新的 runtime/guard，但同一步骤的责任不能随旧实例消失。键是步骤对象本身，
+// 生命周期由宿主持有，随步骤被回收而释放；按 (step, agent) 归属，避免跨 Agent 串证。
+const hostPresentedSteps = new WeakMap()
 function contentFingerprintFor(schemas, config, agent) {
   const generation = typeof config.toolsGeneration === 'function' ? config.toolsGeneration() : undefined
   if (agent === undefined || generation === undefined) return contentFingerprint(schemas)
@@ -391,6 +407,50 @@ export function viewRevision(schemas, config, agent, admission) {
 }
 
 /**
+ * One tool definition's discovery identity: proven source plus the exact definition
+ * content admitted to this step. Inventory revision and object identity are deliberately
+ * excluded so unrelated changes and same-contract reconnects do not invalidate it.
+ */
+export function definitionIdentity(schema, owner) {
+  return canonicalRevisionOf({
+    name: schema?.name ?? null,
+    source: typeof owner === 'string' && owner !== '' ? owner : null,
+    description: typeof schema?.description === 'string' ? schema.description : '',
+    parameters: schema?.parameters ?? null,
+    output: schema?.output ?? null,
+  })
+}
+
+/**
+ * 规范化 JSON 序列化：对象键按字典序排列，数组保持原序，原始 schema 不被改写。
+ * 同一份定义只调整对象键序不应改变发现身份；数组顺序（如 enum、required）仍有语义。
+ */
+function canonicalJson(value, ancestors = new Set()) {
+  if (value === null) return 'null'
+  const type = typeof value
+  if (type === 'string') return JSON.stringify(value)
+  if (type === 'boolean') return value ? 'true' : 'false'
+  if (type === 'number') return Number.isFinite(value) ? JSON.stringify(value) : 'null'
+  if (type !== 'object') return 'null'
+  if (typeof value.toJSON === 'function') return canonicalJson(value.toJSON(), ancestors)
+  if (ancestors.has(value)) throw new TypeError('definition identity input must not be cyclic')
+  ancestors.add(value)
+  try {
+    if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item, ancestors)).join(',')}]`
+    const keys = Object.keys(value).filter((key) => {
+      const child = value[key]
+      return child !== undefined && typeof child !== 'function' && typeof child !== 'symbol'
+    }).sort()
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key], ancestors)}`).join(',')}}`
+  } finally {
+    ancestors.delete(value)
+  }
+}
+function canonicalRevisionOf(value) {
+  return createHash('sha256').update(canonicalJson(value)).digest('hex')
+}
+
+/**
  * 构建一次视图。纯函数：同样输入同样输出，所以可以按 revision 放心缓存。
  *
  * `managed` = 本次可见面里所有列入 defer 的服务器的工具，**没有门槛**：用户勾了就生效。
@@ -402,7 +462,7 @@ export function viewRevision(schemas, config, agent, admission) {
  * - `hasManaged` —— 引导段 / 目录段 / 能力线索 / SDK 基础段的激活判据；
  * - `D` —— 声明遮罩、守卫、native 可见性与 SDK 单段回退用。
  */
-export function buildToolSearchView(schemas, config, agent) {
+function partitionWithPolicy(schemas, config, agent) {
   const policy = policySetsOf(config, agent, schemas)
   const sets = {
     toolName: config.toolName,
@@ -410,8 +470,15 @@ export function buildToolSearchView(schemas, config, agent) {
     deferServers: new Set(config.deferServersOf(agent)),
     ...(policy === null ? {} : { deferredNames: policy.deferred, residentNames: policy.resident }),
   }
-  const { managed, ownerOf } = partitionSchemas(schemas, sets)
+  return partitionSchemas(schemas, sets)
+}
+
+export function buildToolSearchView(schemas, config, agent) {
+  const { managed, ownerOf } = partitionWithPolicy(schemas, config, agent)
   const catalog = buildCatalog([...managed.values()], config.stem)
+  for (const [name, entry] of catalog) {
+    entry.identity = definitionIdentity(managed.get(name), ownerOf.get(name))
+  }
   const managedByServer = new Map()
   for (const name of managed.keys()) {
     const owner = ownerOf.get(name)
@@ -473,9 +540,6 @@ function compareNames(a, b) {
 
 /** 未归属组的内部键（生产里不该出现：受管工具必有唯一 owner）。 */
 const UNATTRIBUTED_KEY = '\u0000unattributed'
-
-/** 每台服务器摘要的字符上限。B 档预算：截断只损失措辞，不损失正确性。 */
-const SUMMARY_CHARS = 80
 
 /**
  * 按 owner 把目录切成「服务器 → 工具」，并把名字切成**裸名**。
@@ -566,40 +630,6 @@ export function allocateCatalogNames(groups, budget) {
     pending = hungry
   }
   return taken
-}
-
-/**
- * 压空白后按**字符预算**裁剪（纯资源约束，与内容语义无关——红线 R2 允许的唯一截断形态）。
- *
- * 退到最后一个空格再收尾：不是"猜哪段重要"，只是别把单词切两半（`type tex…`）。
- * 找不到空格（单长词）才硬切。末尾的 `…` 明确标记"这里没说完"（B 档）。
- */
-function clipLine(line, max) {
-  const flat = String(line ?? '').replace(/\s+/g, ' ').trim()
-  if (flat.length <= max) return flat
-  const cut = flat.slice(0, max - 1)
-  const space = cut.lastIndexOf(' ')
-  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`
-}
-
-/**
- * 服务器摘要：取 `instructions` 里第一条实质性行，压空白后裁到 {@link SUMMARY_CHARS}。
- *
- * 只做两件确定性的事：① 跳过宿主自己拼的 `### MCP server: <name>` 标题行（格式见
- * `dsh-mcp-client/src/connection.ts`，与本文件的组头重复）；② 按字符预算裁剪。
- * **不判断「这段有没有意义」**——那需要语义猜测（红线 R2 禁止）。取不到就返回空串，不发明描述。
- * @param {string} text - `mcp:<server>` 提示段的正文。
- * @param {string} server - 服务器名，用于精确匹配标题行。
- * @returns {string} 摘要，或空串。
- */
-function instructionsSummary(text, server) {
-  const lines = String(text ?? '').split(/\r?\n/)
-  let index = 0
-  while (index < lines.length && lines[index].trim() === '') index++
-  if (index < lines.length && lines[index].trim() === `### MCP server: ${server}`) index++
-  while (index < lines.length && lines[index].trim() === '') index++
-  if (index >= lines.length) return ''
-  return clipLine(lines[index], SUMMARY_CHARS)
 }
 
 /** 一组的小标题：`### <server> · N tools · <摘要> · M not listed`（缺项整段省略，不留空段）。 */
@@ -710,6 +740,7 @@ export function instructionReader(sections) {
   const byName = new Map()
   for (const section of sections ?? []) {
     if (typeof section?.name !== 'string' || !section.name.startsWith('mcp:')) continue
+    if (section.retire === true) continue
     byName.set(section.name, typeof section.text === 'string' ? section.text : '')
   }
   return (server) => byName.get(`mcp:${server}`) ?? ''
@@ -722,7 +753,7 @@ export function instructionReader(sections) {
  */
 export function instructionFingerprint(sections) {
   const sources = (sections ?? [])
-    .filter((section) => typeof section?.name === 'string' && section.name.startsWith('mcp:'))
+    .filter((section) => typeof section?.name === 'string' && section.name.startsWith('mcp:') && section.retire !== true)
     .map((section) => ({ name: section.name, text: typeof section.text === 'string' ? section.text : '' }))
   return revisionOf(sources)
 }
@@ -763,13 +794,14 @@ function inertView(options = {}) {
     // 视图算不出来（而不是"没有延迟服务器"）时要能在报错里说清是哪一种：
     // 两者都表现为 managed 为空，原因完全不同，混成一句话就是误导。
     degraded: options.degraded === true,
+    entryUnavailable: options.entryUnavailable === true,
   }
 }
 
 /**
  * 装配到宿主。返回 cleanup（现代投影释放可 await）与 `cleanup.ready`（投影注册阶段的结果）。
  * ctx 契约：tools（register/guard/schemas）、on、effect、logger?。
- * agent 契约：agent.ctx.tools.schemas(agent)、agent.session.deriveMessages()。
+ * agent 契约：agent.ctx.tools.schemas(agent) 与可用的会话投影。
  */
 export function installToolSearchRuntime(ctx, config = {}) {
   // 硬校验（同 installAgentRuntime 对 ctx.on 的风格）：tools 服务的 register/guard 是本功能的
@@ -784,6 +816,7 @@ export function installToolSearchRuntime(ctx, config = {}) {
   // 热路径不再判代次。未知代次**当场失败**：装一半比不装更坏。
   const host = requireHostGeneration(ctx)
   const resolved = resolveRuntimeConfig(config)
+  const runtimeInstance = randomUUID()
   /** 安装期/运行期的诊断事实：面板与 RPC 读它，而不是靠日志猜。 */
   const diagnostics = []
   const noteDiagnostic = (event) => {
@@ -808,9 +841,11 @@ export function installToolSearchRuntime(ctx, config = {}) {
     if (typeof dispose === 'function') cleanups.push(dispose)
     return dispose
   }
+  let retired = false
   let disposing
   const cleanup = () => {
     if (disposing !== undefined) return disposing
+    retired = true
     const pending = []
     for (let index = cleanups.length - 1; index >= 0; index -= 1) {
       try {
@@ -855,7 +890,7 @@ export function installToolSearchRuntime(ctx, config = {}) {
   track(() => projectionPort.dispose())
   projectionPort.ready.then((result) => {
     if (result.state === 'failed') {
-      warnOnce(ctx, 'projectionRegister', `注册发现集投影失败（退回会话派生消息）：${result.reason}`)
+      warnOnce(ctx, 'projectionRegister', `注册发现集投影失败（运行期仍可搜索，但重装后无法恢复身份）：${result.reason}`)
     }
     // 投影就绪前沿迟到的读写一律 fail-open/不播种；就绪后立刻让网关对齐一次
     // （恢复种子与 native 注册/restrict 集合都靠这一步补齐）。
@@ -872,34 +907,57 @@ export function installToolSearchRuntime(ctx, config = {}) {
   const browseIdentities = new WeakMap()
 
   // 发现集的所有者：按 agent 隔离（WeakMap 键就是 agent），随本服务实例存活。
-  // 参数更新重装运行时**不会**先销毁它再猜回：新实例首次接触 agent 时从投影/派生消息恢复
-  // 一次有序快照（见 restoreFrom），之后只由搜索提交推进。
+  // 参数更新重装运行时**不会**先销毁它再猜回：新实例首次接触 agent 时从投影恢复
+  // 一次带定义身份的有序快照（见 restoreFrom），之后只由搜索提交推进。
   const discovery = createDiscoveryStore({
     maxDiscovered: resolved.maxDiscovered,
+    extraProtection: resolved.extraProtection,
     restore: restoreFrom,
     onDiagnostic: noteDiagnostic,
+    onRestore: (agent) => {
+      // 恢复可能发生在 guard/组装/搜索读取状态时；让出当前调用栈后再对齐
+      // native 注册集合与限制，避免在 stateFor 内部重入 workspace 同步事务。
+      queueMicrotask(() => {
+        if (retired || typeof config.onDiscoveryCommitted !== 'function') return
+        try {
+          config.onDiscoveryCommitted(agent)
+        } catch (error) {
+          warnOnce(ctx, 'onDiscoveryRestored', `发现集恢复后对齐可见性失败：${error?.message ?? error}`)
+        }
+      })
+    },
   })
-  const stateFor = (agent) => discovery.stateFor(agent)
-
-  /**
-   * 还原发现集（从旧到新）。完整的有序快照只从已就绪的会话投影读取。
-   * 投影缺席或不可读时，native 从派生消息恢复有限的近期发现；PTC 没有派生消息退路。
-   *
-   * "空投影"与"明确清空"必须分开：只有**真实 v2 快照**才写 `protocol: v2`（含空数组）。
-   *
-   * 注意 init 现在也带 `protocol: v2`，所以 `explicitEmpty` 对 init 同样成立、直接返回 []。
-   * 这不是缺陷：宿主在 `ver` 不匹配时**丢弃缓存行并从头折叠**（session-projection-cache 的
-   * 契约），所以"已经有过发现"的会话读到的一定是折叠后的快照；看到 init 就说明这份会话
-   * 一条相关事件都没有，[] 正是正确答案。派生消息那条退路因此只服务"投影整体缺席"。
-   */
-  function restoreFrom(agent) {
-    const saved = projectionPort.stateOf(agent.session)
-    if (Array.isArray(saved?.discovered)) {
-      const explicitEmpty = saved.discovered.length === 0 && saved.protocol === META_PROTOCOL_V2
-      if (saved.discovered.length > 0 || explicitEmpty) return saved.discovered
+  const managedIdentitiesCache = new WeakMap()
+  const managedIdentitiesFor = (view) => {
+    const cached = view !== null && typeof view === 'object' ? managedIdentitiesCache.get(view) : undefined
+    if (cached !== undefined) return cached
+    const admitted = new Map()
+    const names = view?.managed === undefined
+      ? []
+      : typeof view.managed.keys === 'function'
+        ? view.managed.keys()
+        : view.managed
+    for (const name of names) {
+      const identity = view?.catalog?.get(name)?.identity
+      if (identity !== undefined) admitted.set(name, identity)
     }
-    const messages = typeof agent.session?.deriveMessages === 'function' ? agent.session.deriveMessages() : []
-    return [...discoveredFromMessages(messages, { max: resolved.maxDiscovered })]
+    if (view !== null && typeof view === 'object') managedIdentitiesCache.set(view, admitted)
+    return admitted
+  }
+  const activeDiscovered = (agent, view) => discovery.activeNames(agent, managedIdentitiesFor(view))
+
+  /** 还原发现集（旧 → 新）。只有携带完整定义身份的 v3 投影条目可以恢复。 */
+  function restoreFrom(agent) {
+    const result = typeof projectionPort.readStateOf === 'function'
+      ? projectionPort.readStateOf(agent.session)
+      : { ok: true, value: projectionPort.stateOf(agent.session) }
+    if (result?.ok !== true) {
+      return result?.reason === 'read-failed' || result?.reason === 'pending' ? RESTORE_PENDING : []
+    }
+    const saved = result.value
+    if (!Array.isArray(saved?.entries)) return []
+    return saved.entries.filter((entry) => typeof entry?.name === 'string' && entry.name !== ''
+      && typeof entry.identity === 'string' && entry.identity !== '')
   }
 
   /**
@@ -932,45 +990,35 @@ export function installToolSearchRuntime(ctx, config = {}) {
       return remember(assemblyTools.some((tool) => tool?.name === RUN_CODE_TOOL) ? 'ptc' : 'native')
     }
     if (stepShapeOf(step) === 'declarations') return remember(modeOfStep(step.declarations))
-    const remembered = scope === undefined ? undefined : assembledMode.get(scope)
-    if (remembered !== undefined) return remembered
+    // 0.3 无步骤时优先读取此刻 root；预装的 PTC/Native root 可以热切换，不能沿用上一步缓存。
     try {
       if (typeof ctx.tools?.getAll === 'function') {
         const entries = ctx.tools.getAll(scope)
-        return entries.length === 1 && entries[0]?.name === RUN_CODE_TOOL ? 'ptc' : 'native'
+        if (Array.isArray(entries)) return entries.length === 1 && entries[0]?.name === RUN_CODE_TOOL ? 'ptc' : 'native'
       }
-    } catch {
-      return 'native'
-    }
+    } catch { /* root 暂不可读时再用已观测步骤 */ }
+    const remembered = scope === undefined ? undefined : assembledMode.get(scope)
+    if (remembered !== undefined) return remembered
     return 'native'
   }
 
   /**
-   * 本步骤的**准入边界**（0.2.2 `ResolvedToolSet.view()`）。0.3 的准入由注册集合承担，
-   * 这里返回 undefined（= 不额外收窄）。
-   *
-   * 读不出来也返回 undefined：那是"不知道"，不是"一个都不准入"——收窄成空集会静默藏掉工具。
-   * 收窄的意义：`when: () => false` 的工具**这一步并不准入**，若按"目录全集"渲染，它会
-   * 出现在能力线索与 `browse` 页里，模型据此去调却拿不到（条件工具泄漏）。
-   */
-  const admittedNames = (agent, step) => {
-    if (stepShapeOf(step) !== 'view') return undefined
-    const declarations = declarationsOf(step, agent)
-    if (declarations === undefined) return undefined
-    return new Set(declarations.map((definition) => definition?.name).filter((name) => typeof name === 'string'))
-  }
-
-  /**
-   * 视图 / 手册 / 搜索共用的候选定义：目录（全局 + 本项目连接）× 本步骤准入。
+   * 视图 / 手册 / 搜索共用的候选定义：目录（全局 + 本项目连接）。
    *
    * 视图的输入是**候选集**（策略要管的东西），不是"这个 Agent 已注册了什么"：
    * native 下未发现的工具本来就没注册，用已注册集合当输入会得到空集合（鸡生蛋）。
    */
-  const candidateDefinitions = (agent, step, admitted, mode) => {
-    const definitions = resolved.candidatesFor !== undefined
-      ? resolved.candidatesFor(agent, step, mode)
-      : toolCatalogFor(ctx).definitions(agent, step)
-    return admitted === undefined ? definitions : definitions.filter((definition) => admitted.has(definition?.name))
+  const candidateDefinitions = (agent, step, mode) => {
+    try {
+      const read = resolved.candidatesFor !== undefined
+        ? resolved.candidatesFor(agent, step, mode)
+        : toolCatalogFor(ctx).definitions(agent, step)
+      if (Array.isArray(read)) return { status: 'ready', definitions: read }
+      if (read !== null && typeof read === 'object' && typeof read.status === 'string') return read
+      return { status: 'failed', reason: 'candidate-read-invalid' }
+    } catch (error) {
+      return { status: 'failed', reason: 'candidate-read-failed', error: error?.message ?? String(error) }
+    }
   }
   const schemaOf = (definition) => ({
     name: definition.name,
@@ -1010,37 +1058,201 @@ export function installToolSearchRuntime(ctx, config = {}) {
    * 全量可见并记账，绝不让 assemble/guard 抛错——那会否决建会话或让 agent loop 每步失败。
    * `revision` 挂在视图上：目录文本与 SDK 裁剪的缓存键要用它。
    */
+  let searchToolDefinition
+  const guidanceMissingAgents = new WeakSet()
+  const suppressSearchEntryAgents = new WeakSet()
+  const notedEntryUnavailable = new Set()
+  const noteEntryUnavailable = (reason) => {
+    if (notedEntryUnavailable.has(reason)) return
+    notedEntryUnavailable.add(reason)
+    noteDiagnostic({ code: 'SEARCH_ENTRY_UNAVAILABLE', reason })
+  }
+  const recordGuidancePreservation = (agent, preserved, suppressSearchEntry = false) => {
+    if (agent === undefined) return
+    const wasMissing = guidanceMissingAgents.has(agent)
+    const wasSuppressed = suppressSearchEntryAgents.has(agent)
+    const nextMissing = !preserved
+    const nextSuppressed = !preserved && suppressSearchEntry === true
+    if (wasMissing === nextMissing && wasSuppressed === nextSuppressed) return
+    if (nextMissing) guidanceMissingAgents.add(agent)
+    else guidanceMissingAgents.delete(agent)
+    if (nextSuppressed) suppressSearchEntryAgents.add(agent)
+    else suppressSearchEntryAgents.delete(agent)
+    if (typeof config.onEntryAdmissionChanged !== 'function') return
+    try { config.onEntryAdmissionChanged(agent) } catch (error) {
+      warnOnce(ctx, 'entryAdmissionSync', `准入状态变化后对齐失败：${error?.message ?? error}`)
+    }
+  }
+  const stepDeclaresSearchEntry = (step) => {
+    if (searchToolDefinition === undefined || stepShapeOf(step) !== 'declarations') return undefined
+    return step.declarations.some((definition) => definitionIsDerivedFrom(definition, searchToolDefinition))
+  }
+  const presentedSearchEntry = (assembly, step) => {
+    const declared = stepDeclaresSearchEntry(step)
+    if (declared !== undefined) return declared
+    return (Array.isArray(assembly?.tools) ? assembly.tools : []).some((definition) =>
+      definition?.name === resolved.toolName || definitionIsDerivedFrom(definition, searchToolDefinition))
+  }
+  const hostAdmissionForSearchEntry = (agent) => {
+    const tools = ctx.tools
+    if (typeof tools?.get === 'function') {
+      let definition
+      try {
+        definition = tools.get(resolved.toolName, agent)
+      } catch (error) {
+        return { state: 'unknown', reason: 'host-read-failed', detail: error?.message ?? String(error) }
+      }
+      return definitionIsDerivedFrom(definition, searchToolDefinition)
+        ? { state: 'admitted' }
+        : { state: 'not-admitted', reason: 'not-admitted-by-root' }
+    }
+    if (typeof tools?.getAll === 'function') {
+      let definitions
+      try {
+        definitions = tools.getAll(agent)
+      } catch (error) {
+        return { state: 'unknown', reason: 'host-read-failed', detail: error?.message ?? String(error) }
+      }
+      if (!Array.isArray(definitions)) return { state: 'unknown', reason: 'host-read-not-array' }
+      const found = definitions.some((definition) => definitionIsDerivedFrom(definition, searchToolDefinition))
+      return found ? { state: 'admitted' } : { state: 'not-admitted', reason: 'not-admitted-by-root' }
+    }
+    return { state: 'unknown', reason: 'host-read-unavailable' }
+  }
+  const ptcBindingAdmitsSearchEntry = (agent) => {
+    // 0.4 把私有 `registered()` 提升成公开的 `getRegistration()`；0.3 的旧名继续支持。
+    const read = typeof ctx.tools?.getRegistration === 'function'
+      ? ctx.tools.getRegistration.bind(ctx.tools)
+      : typeof ctx.tools?.registered === 'function'
+        ? ctx.tools.registered.bind(ctx.tools)
+        : undefined
+    if (read === undefined) return { state: 'unknown', reason: 'binding-read-unavailable' }
+    try {
+      const definition = read(resolved.toolName, agent)
+      return definitionIsDerivedFrom(definition, searchToolDefinition)
+        ? { state: 'admitted' }
+        : { state: 'not-admitted', reason: 'binding-not-admitted' }
+    } catch (error) {
+      return { state: 'unknown', reason: 'binding-read-failed', detail: error?.message ?? String(error) }
+    }
+  }
+  /**
+   * 本 Agent 的实际搜索入口准入：0.3 Native 上所选 root 必须真的准入本插件的搜索定义；
+   * PTC 顶层只有 run_code，不经这条判据。完整 persona 丢掉本插件的引导段时同样不可用。
+   * 三态：明确准入 / 明确未准入 / 暂时无法确定。读失败属于"无法确定"，不能当成未准入而释放限制。
+   * @returns {{state: 'admitted'|'not-admitted'|'unknown', reason?: string}}
+   */
+  const searchEntryAdmission = (mode, agent, step) => {
+    if (searchToolDefinition === undefined) return { state: 'admitted' }
+    if (guidanceMissingAgents.has(agent)) return { state: 'not-admitted', reason: 'guidance-not-preserved' }
+    if (mode === 'ptc') return ptcBindingAdmitsSearchEntry(agent)
+    const declared = stepDeclaresSearchEntry(step)
+    if (declared === false) return { state: 'not-admitted', reason: 'step-not-declared' }
+    return hostAdmissionForSearchEntry(agent)
+  }
+  const currentToolsGeneration = () => {
+    try { return typeof config.toolsGeneration === 'function' ? config.toolsGeneration() : undefined } catch { return undefined }
+  }
+  const cachedViewIsCurrent = (cached) => {
+    if (cached?.generation === undefined) return false
+    const current = currentToolsGeneration()
+    return current !== undefined && cached.generation === current
+  }
   const viewFor = (agent, step, assemblyTools) => {
     try {
-      const admitted = admittedNames(agent, step)
       // 模式必须先判：0.3 的候选集真值按 Native/PTC 分流（见 index.js 的 toolCandidatesFor）。
       const mode = modeOf(agent, step, assemblyTools)
-      // 候选集**不**先按步骤准入收窄：受管集（"哪些工具是按需的"）是**配置事实**，
-      // 不是步骤事实。0.2.2 的 `ResolvedToolSet.view(agent)` 是**步骤开始时的快照**——
-      // 项目 MCP 若在快照之后才把工具注册上来（新建会话的第一步、远端服务器还在连），
-      // 按它收窄会把**整台服务器的工具**从受管集里抹掉，`managed` 归零，`tool_search`
-      // 只能谎报"所有工具都已可用"（真机首轮实测：admitted=34 缺两条 exa，后续步骤 36 才有）。
-      // 所以：受管集用全量候选，**只有呈现面**（目录 / 线索 / 搜索 / 浏览）按准入收窄。
-      const all = candidateDefinitions(agent, step, undefined, mode)
-      const definitions = admitted === undefined ? all : all.filter((definition) => admitted.has(definition?.name))
+      const admission = searchEntryAdmission(mode, agent, step)
+      if (admission.state === 'not-admitted') {
+        noteEntryUnavailable(admission.reason)
+        return {
+          mode,
+          view: inertView({ entryUnavailable: true }),
+          availableToolNames: new Set(),
+          entryUnavailable: true,
+          entryState: 'not-admitted',
+          entryReason: admission.reason,
+        }
+      }
+      if (admission.state === 'unknown') {
+        // 读不到 ≠ 明确未准入：沿用已有视图但标记为不可读，限制同步据此保持现状。
+        const cached = viewCache.get(agent)
+        return {
+          mode,
+          view: cached?.view ?? inertView({ degraded: true }),
+          availableToolNames: cached === undefined ? new Set() : new Set(cached.view.catalog.keys()),
+          entryUnavailable: false,
+          entryState: 'unknown',
+          entryReason: admission.reason,
+          viewUnavailable: true,
+          viewFromCache: cached !== undefined,
+          viewCacheCurrent: cachedViewIsCurrent(cached),
+          viewReason: admission.reason,
+        }
+      }
+      const candidates = candidateDefinitions(agent, step, mode)
+      const cached = viewCache.get(agent)
+      if (candidates.status !== 'ready') {
+        if (cached !== undefined) {
+          return {
+            mode,
+            view: cached.view,
+            availableToolNames: new Set(cached.view.catalog.keys()),
+            entryUnavailable: false,
+            entryState: 'admitted',
+            viewUnavailable: true,
+            viewFromCache: true,
+            viewCacheCurrent: cachedViewIsCurrent(cached),
+            viewReason: candidates.reason ?? candidates.status,
+          }
+        }
+        return {
+          mode,
+          view: inertView({ degraded: true }),
+          availableToolNames: new Set(),
+          entryUnavailable: false,
+          entryState: 'admitted',
+          viewUnavailable: true,
+          viewFromCache: false,
+          viewReason: candidates.reason ?? candidates.status,
+        }
+      }
+      const all = candidates.definitions
+      const definitions = all
       const schemas = definitions.map(schemaOf)
       // agent 一路带下去：项目族的加载策略、保护名单与老 defer 都按**这个会话所在项目**解析。
       // 全量候选只在「受管集为空」的报错路径上需要：用 O(N) 的 partitionSchemas 区分
       // 「真的没配按需」与「配了但本步不可见/仍在连接」，不再重复建一整份 BM25 索引。
-      const revision = viewRevision(schemas, resolved, agent, admitted)
-      const cached = viewCache.get(agent)
+      const revision = viewRevision(schemas, resolved, agent, undefined)
       let view = cached !== undefined && cached.revision === revision ? cached.view : undefined
       if (view === undefined) {
         view = { ...buildToolSearchView(schemas, resolved, agent), revision }
-        viewCache.set(agent, { revision, view })
       }
+      viewCache.set(agent, { revision, view, generation: currentToolsGeneration() })
+      if (!projectionPort.pending) discovery.reconcile(agent, view.catalog, view.managed)
       if (view.managed.size === 0) {
         view.configuredDeferred = configuredDeferredFor(agent, all)
       }
-      return { mode, view, availableToolNames: new Set(schemas.map((schema) => schema.name)) }
+      return {
+        mode,
+        view,
+        availableToolNames: new Set(schemas.map((schema) => schema.name)),
+        entryUnavailable: false,
+        entryState: 'admitted',
+        viewUnavailable: false,
+      }
     } catch (error) {
       ctx.logger?.error?.(`mcp-manager: ToolSearch 视图不可用，本轮退回全量可见：${error?.message ?? error}`)
-      return { mode: 'native', view: inertView({ degraded: true }), availableToolNames: new Set() }
+      return {
+        mode: 'native',
+        view: inertView({ degraded: true }),
+        availableToolNames: new Set(),
+        entryUnavailable: false,
+        entryState: 'unknown',
+        viewUnavailable: true,
+        viewFromCache: false,
+        viewReason: error?.message ?? String(error),
+      }
     }
   }
 
@@ -1050,6 +1262,27 @@ export function installToolSearchRuntime(ctx, config = {}) {
   // 字节在整段会话里保持锁定。只留两个 slot，避免无界增长。
   // R13a：最近一次目录组装的体检数据（**全局一份**，见 catalogTextFor 里的理由）。
   let lastCatalogAssembly = null
+  const promptSources = new WeakMap()
+  const promptSourcesFor = (agent) => {
+    let state = promptSources.get(agent)
+    if (state === undefined) {
+      state = { instructions: new Map(), version: 0 }
+      promptSources.set(agent, state)
+    }
+    return state
+  }
+  // 同一 Agent 的异步原文观察按开始顺序编号；提交时旧序号不能覆盖已提交的新观察。
+  // 说明缓存与引导保留状态共用一个提交点，避免两处各自判断“是否仍有效”。
+  const promptObservations = new WeakMap()
+  const beginPromptObservation = (agent) => {
+    let record = promptObservations.get(agent)
+    if (record === undefined) {
+      record = { started: 0, committed: 0 }
+      promptObservations.set(agent, record)
+    }
+    record.started += 1
+    return record.started
+  }
   // 「模型搜过什么」**不在这里**：它属于**会话**，从会话日志数（lib/context-report.js 的
   // foldToolSearchStats），按会话、带结果字符数、顺手就能回答"这个会话搜了几次"。
   // 这里曾有一份全局环形记录（R13b，20 条、只写不给模型看），展示搬去上下文页之后它就没有
@@ -1058,7 +1291,10 @@ export function installToolSearchRuntime(ctx, config = {}) {
   const catalogCache = new WeakMap()
   const discoveryTextFor = (agent, view, sections) => {
     // Names and optional purpose hints share one scoped derivation and content identity.
-    const key = `${view.revision}:${instructionFingerprint(sections)}:${resolved.maxCatalogChars ?? 'all'}`
+    // 说明段被遮罩时组装文本为空，摘要改从“遮罩前的原文缓存”取；缓存变化也算内容身份，
+    // 否则重连换了说明仍会命中旧摘要。
+    const sources = promptSourcesFor(agent)
+    const key = `${view.revision}:${instructionFingerprint(sections)}:${sources.version}:${resolved.maxCatalogChars ?? 'all'}`
     let cache = catalogCache.get(agent)
     if (cache === undefined) {
       cache = new Map()
@@ -1067,7 +1303,11 @@ export function installToolSearchRuntime(ctx, config = {}) {
     let entry = cache.get(key)
     if (entry === undefined) {
       const catalog = view.catalog
-      const instructionsOf = instructionReader(sections)
+      const assembledInstructions = instructionReader(sections)
+      const instructionsOf = (server) => {
+        const text = assembledInstructions(server)
+        return text !== '' ? text : (sources.instructions.get(server) ?? '')
+      }
       const named = catalogSectionText(catalog, resolved, {
         ownerOf: view.ownerOf,
         instructionsOf,
@@ -1096,6 +1336,8 @@ export function installToolSearchRuntime(ctx, config = {}) {
 
   // SDK 手册裁剪的取数缓存：全量绑定 schema（定义对象原样，不做深拷贝）按 revision 缓存。
   const sdkCache = new WeakMap()
+  // 0.4 权威 SDK 原文里的单行签名，按 agent + revision/mode/runtime confinement 缓存。
+  const sdkSignatures = new WeakMap()
   // 基础段缓存：按 (revision, mode, language, programFormat, toolName) 缓存全集原文与基础段文本，
   // 稳态直接跳过 render(schemas) / render(baseSchemas)。上限 32 条 FIFO 淘汰。
   const sdkBaseCache = new Map()
@@ -1105,19 +1347,23 @@ export function installToolSearchRuntime(ctx, config = {}) {
   // 回退单段文本缓存：按 agent 隔离，键含 revision/mode/language/format/toolName/state.version，
   // 每个 agent 上限 16 条 FIFO 淘汰。用于拆段不受支持时的稳态零渲染。
   const sdkFallbackCache = new WeakMap()
+  const sdkCacheScope = (view, mode, language, format) => (
+    `${view.revision}\u0000${mode}\u0000${language ?? ''}\u0000${format ?? ''}`
+  )
   const rememberBounded = (cache, key, value, limit) => {
     if (!cache.has(key) && cache.size >= limit) cache.delete(cache.keys().next().value)
     cache.set(key, value)
   }
-  const renderDiscoveredCached = (view, mode, language, format, name, schema) => {
-    const key = `${view.revision}\u0000${mode}\u0000${language ?? ''}\u0000${format ?? ''}\u0000${name}`
+  const renderDiscoveredCached = (view, mode, language, format, name, schema, hostSection) => {
+    const key = `${sdkCacheScope(view, mode, language, format)}\u0000${name}`
+      + (hostSection === undefined ? '' : `\u0000${hostSection}`)
     if (sdkDiscoveredCache.has(key)) return sdkDiscoveredCache.get(key)
     let text = null
     try {
-      const single = sdk.render([schema], format, language)
+      const single = hostSection ?? sdk.render([schema], format, language)
       if (typeof single === 'string') {
-        const fragment = extractSdkToolFragment(single)
-        if (fragment !== undefined) text = renderDiscoveredSdkSection(name, fragment)
+        const section = renderDiscoveredSdkSection(name, single)
+        if (section !== undefined) text = section
       }
     } catch {
       text = null
@@ -1135,8 +1381,9 @@ export function installToolSearchRuntime(ctx, config = {}) {
       // 候选集恰好就是"这个会话能看到的全部注册"，与 root 的绑定集合同源；若两者不一致，
       // 下面的前提自检会失败并退回原文（安全侧）。本步准入同样要守住：这本手册只描述
       // 这一步真正绑定的东西。
-      const admitted = admittedNames(agent, step)
-      schemas = candidateDefinitions(agent, step, admitted, mode)
+      const read = candidateDefinitions(agent, step, mode)
+      if (read.status !== 'ready') return undefined
+      schemas = read.definitions
         .filter((definition) => definition.name !== RUN_CODE_TOOL)
         .map((definition) => ({
           name: definition.name,
@@ -1174,9 +1421,19 @@ export function installToolSearchRuntime(ctx, config = {}) {
     if (section === undefined || typeof section.text !== 'string' || section.text === '') {
       return { sections, splitActive: false }
     }
-    if (resolved.requireDiscovery !== true) return { sections, splitActive: false }
     const runtime = typeof ctx.get === 'function' ? ctx.get('ptcRuntime') : undefined
     if (runtime === undefined) return { sections, splitActive: false }
+    const confine = runtime.sandboxMode !== undefined
+    if (resolved.requireDiscovery !== true) {
+      const schemas = sdkSchemasFor(agent, view, step, mode)
+      if (schemas !== undefined) {
+        const parsed = parseSectionedSdk(section.text, schemas)
+        if (parsed !== undefined) {
+          sdkSignatures.set(agent, { revision: view.revision, mode, confine, signatures: parsed.signatures })
+        }
+      }
+      return { sections, splitActive: false }
+    }
     await sdk.ready
     if (typeof sdk.render !== 'function') return { sections, splitActive: false }
     const schemas = sdkSchemasFor(agent, view, step, mode)
@@ -1192,9 +1449,9 @@ export function installToolSearchRuntime(ctx, config = {}) {
     const managed = view.managed
     const discovered = state.discovered
     const hasManaged = managed.size > 0
-    const isRegistryShape = host.shape === TOOLS_SHAPE.REGISTRY
+    const isRegistryShape = true
     if (isRegistryShape) {
-      const baseKey = `${view.revision}\u0000${mode}\u0000${language ?? ''}\u0000${programFormat ?? ''}\u0000${resolved.toolName}`
+      const baseKey = `${sdkCacheScope(view, mode, language, programFormat)}\u0000${resolved.toolName}`
       const cachedBase = sdkBaseCache.get(baseKey)
       const rememberBase = (fullText, baseText) => {
         if (typeof fullText !== 'string') return
@@ -1217,9 +1474,14 @@ export function installToolSearchRuntime(ctx, config = {}) {
         toolName: resolved.toolName,
         requireDiscovery: resolved.requireDiscovery,
         cachedBase,
-        renderDiscovered: (name, schema) => renderDiscoveredCached(view, mode, language, programFormat, name, schema),
+        renderDiscovered: (name, schema, hostSection) => (
+          renderDiscoveredCached(view, mode, language, programFormat, name, schema, hostSection)
+        ),
       })
       if (split.ok) {
+        if (split.signatures instanceof Map) {
+          sdkSignatures.set(agent, { revision: view.revision, mode, confine, signatures: split.signatures })
+        }
         rememberBase(section.text, split.baseText)
         const replaced = split.baseText === section.text
           ? sections
@@ -1250,7 +1512,7 @@ export function installToolSearchRuntime(ctx, config = {}) {
     let fallbackCache
     let fallbackKey
     if (isRegistryShape) {
-      fallbackKey = `${view.revision}\u0000${mode}\u0000${language ?? ''}\u0000${programFormat ?? ''}\u0000${resolved.toolName}\u0000${state.version ?? 0}`
+      fallbackKey = `${sdkCacheScope(view, mode, language, programFormat)}\u0000${resolved.toolName}\u0000${state.version ?? 0}`
       fallbackCache = sdkFallbackCache.get(agent)
       const cachedText = fallbackCache?.get(fallbackKey)
       if (typeof cachedText === 'string') {
@@ -1300,24 +1562,38 @@ export function installToolSearchRuntime(ctx, config = {}) {
   const signatureSource = async (agent, view, step, mode) => {
     const runtime = typeof ctx.get === 'function' ? ctx.get('ptcRuntime') : undefined
     const language = runtime?.language
+    const confine = runtime?.sandboxMode !== undefined
     if (typeof language !== 'string') return undefined
     await sdk.ready
     if (typeof sdk.typeOf !== 'function') return undefined
     const schemas = sdkSchemasFor(agent, view, step, mode)
     if (schemas === undefined) return undefined
     const byName = new Map(schemas.map((entry) => [entry.name, entry]))
+    const cachedSignatures = sdkSignatures.get(agent)
+    const hostSignatures = cachedSignatures !== undefined
+      && cachedSignatures.revision === view.revision
+      && cachedSignatures.mode === mode
+      && cachedSignatures.confine === confine
+      ? cachedSignatures.signatures
+      : undefined
     // Remove only host layout newlines and their indentation. Quoted JSON keys/values escape
     // embedded newlines; spaces within a key or enum literal are part of the actual schema.
-    const compact = (schema) => (sdk.typeOf(schema, language) ?? '').replace(/\n[ \t]*/g, ' ')
+    const compact = (text) => String(text ?? '').replace(/\n[ \t]*/g, ' ')
+    const typeText = (schema) => compact(sdk.typeOf(schema, language))
     return {
       of: (name) => {
+        if (hostSignatures?.has(name)) {
+          const signature = compact(hostSignatures.get(name))
+          return `${sdkBinding(name)}${signature.startsWith('(') ? '' : ' '}${signature}`
+        }
+        if (confine) return undefined
         const entry = byName.get(name)
         if (entry === undefined || entry.output === undefined) return undefined
-        const binding = `${sdkBinding(name)}(args: ${compact(entry.parameters)})`
+        const binding = `${sdkBinding(name)}(args: ${typeText(entry.parameters)})`
         // Python 会话沿用 0.2 就有的返回类型写法；0.3 只有 TS，这条分支在那边自然不触发。
         return language === 'python'
-          ? `${binding} -> ${compact(entry.output)}`
-          : `${binding} => Promise<${compact(entry.output)}>`
+          ? `${binding} -> ${typeText(entry.output)}`
+          : `${binding} => Promise<${typeText(entry.output)}>`
       },
     }
   }
@@ -1325,42 +1601,37 @@ export function installToolSearchRuntime(ctx, config = {}) {
   // 提示词每个面只带**它那个时刻需要的信息**，规则措辞只准有一份：
   // - 工具描述 = 决策（要不要调、调了得到什么）——常驻，所以不放规则，省每个请求的钱；
   // - query 参数 = 组成查询（怎么写才命中）——与描述在同一次请求里同时可见，是规则的**唯一**真源；
-  // - 回执 = 调用后（模型唯一会读到"失败了"原文的时刻）——只引用匹配规则，不重述语言规则的道理。
-  // 内容全部有据：工具名恒为 ASCII 标识符，描述语言由服务器自己决定——所以英文是"最可靠"
-  // 而不是"必须"（中文描述的服务器上，中文关键字照样命中，见 tokenize 的 CJK 二元分词）。
+  // - 回执 = 调用后（模型唯一会读到"失败了"原文的时刻）——按确定结果分流，只引用匹配规则。
+  // 内容全部有据：词元来自当前名称、描述和 schema，可用语言由每个来源自己决定；
+  // ASCII 不是语言证据，词面匹配也不等于语义翻译。
   // 限定在**关键词形态**：`select:`/`+server` 不按词匹配，而这句话紧跟在三形态之后，不限定就是假话。
   // 说"按词不按义"而不是"字面"：`stem: true` 会把单复数归一，说"字面"仍然是过强的断言。
-  const MATCH_RULE = 'For keyword queries, matching is by word tokens, not by meaning: a query only hits a tool whose name, description or parameter names contain its keywords.'
-  const LANGUAGE_RULE = 'English keywords are the most reliable (tool names are English identifiers); keywords in a server\'s own description language also match.'
+  const MATCH_RULE = 'For keyword queries, matching is lexical by word tokens, not semantic translation: a query hits only tokens found in a tool name, description or parameter names.'
+  const TERM_RULE = 'Use action and object words copied from a relevant identifier or the source description; do not assume a particular human language.'
   // Note: PTC promises the binding, not a native declaration — .agents/notes/implemented/2026-11-23-toolsearch-recovery-and-ptc-receipts.md
   const NO_REPEAT = 'Do not search again for the same capability.'
-  const NATIVE_SUCCESS = `These schemas are complete: call the tool directly by its exact name with arguments matching its parameters. ${NO_REPEAT}`
-  const PTC_SUCCESS = `These schemas are complete: inside a ${RUN_CODE_TOOL} program, call the SDK binding by exact name, e.g. await ${sdkBinding('<exact name>')}(args), with arguments matching its parameters. ${NO_REPEAT}`
+  const NATIVE_SUCCESS = `All returned schemas are complete: call the tool directly by its exact name with arguments matching its parameters. ${NO_REPEAT}`
+  const PTC_SUCCESS = `All returned schemas are complete: inside a ${RUN_CODE_TOOL} program, call the SDK binding by exact name, e.g. await ${sdkBinding('<exact name>')}(args), with arguments matching its parameters. ${NO_REPEAT}`
+  const NATIVE_SUCCESS_OTHERS = `All other returned schemas are complete: call them directly by their exact name with arguments matching their parameters. ${NO_REPEAT}`
+  const PTC_SUCCESS_OTHERS = `All other returned schemas are complete: inside a ${RUN_CODE_TOOL} program, call their SDK bindings by exact name, e.g. await ${sdkBinding('<exact name>')}(args), with arguments matching its parameters. ${NO_REPEAT}`
+  const PARTIAL_SELECT_NOTE = 'The found:false entries were not found and still need valid exact names. Correct only those entries (copy a real name into select:, or switch to a capability search); do not repeat the requests that succeeded.'
+  const AMBIGUOUS_SELECT_NOTE = 'A requested bare name matched multiple sources: full exact names distinguish distinct tools across matches and alsoMatching. Only entries in matches include loaded schemas. Compare source and schemas before choosing, then call only the chosen full exact name; do not drop its source prefix.'
   // 尾部候选说明：**只**在真有多出来的未加载名字时追加。说清它"没加载、调用会被拒、
   // 要 select: 才拿得到"——否则模型会把它当成"这些也能直接调"，而守卫会拒绝，自相矛盾。
   const ALSO_MATCHING_NOTE = ' "alsoMatching" names more tools that matched but were NOT loaded: their schemas are not loaded and calling one is refused — load one with "select:<exact name>" before using it.'
-  // 零命中回执：这是模型唯一会读到"搜索失败"原文的时刻，所以它必须是配方而不是断言。
-  // 顺序刻意是"先抄名字再翻译"：`select:` 零翻译成本、对目录里看得见的工具必中，
-  // 而"换英文关键词"是一次赌（赌那个工具的描述是英文）。
-  // 第 (2) 步必须带免责句：对"自己给中文描述"的服务器，只教它换英文是指错路——而这是模型最后
-  // 读到的文本，比 query 参数里那句更靠后，漏掉就等于事后撤掉那条规则。
-  const ZERO_HIT_INSTRUCTION = `No tool matched. ${MATCH_RULE} The capability may still exist. Retry in this order: (1) if the deferred catalog lists the name you need, search "select:<name>" for its schema; (2) otherwise restate the capability with English keywords — or with the words that server's own descriptions use. If both fail, report what you tried instead of guessing.`
+  // 零命中只证明当前目录的词面范围没命中，不证明能力不存在。回执要求换词、抄真实名或
+  // browse 陌生来源，并明确不要重复同一查询。
+  const ZERO_HIT_INSTRUCTION = `No tool in the current deferred catalog matched. ${MATCH_RULE} This does not prove the capability is absent. Retry once with different action and object words, an exact name copied from the catalog via "select:<name>", or mode="browse" for an unfamiliar source. Do not repeat the same query; if no fitting tool is found, report the gap instead of guessing.`
   // `select:` 落空和关键词落空是**两个病**：前者是"这个名字解析不到"，后者是"词不匹配"。
-  // 共用一段话就会把前者诊成后者（实测：`select:browser.capture_network` 未命中，回执却叫它换英文
-  // 关键词——方向相反）。而"名字解析不到"本身又有两个原因：写法不认（工具在）／根本没有这个工具。
+  // 共用一段话就会把前者诊成后者。而"名字解析不到"本身又有两个原因：写法不认（工具在）／根本没有这个工具。
   // 插件**分不出、也不该猜**（猜就要做模糊匹配，踩 R2），所以给两条**动作**而不是一个诊断：
   // 抄来的名字 ⇒ 那就是不存在，改按能力搜；自己拼的名字 ⇒ 逐字复制。两条都不需要知道是哪一种。
   const SELECT_MISS_INSTRUCTION = 'That exact name is not in the catalog. "select:" matches catalog names character for character — it does not search descriptions, and it does not guess near-misses. If the name came from the catalog or from a result, then no such tool exists: switch to a capability search (plain keywords, or "+<server> <words>"). Do not repeat the same name.'
+  const EMPTY_SELECT_INSTRUCTION = '"select:" needs at least one exact name, for example "select:<name>" or "select:<name>,<name>". Copy names from the catalog or a previous result; empty items and commas alone are not names.'
+  const FILTER_MISSING_TERMS_INSTRUCTION = 'The nonempty text after "+<server>" contains no searchable action or object words. Add real action/object words after the server filter, use a source-only "+<server>" to request tools from that source, or use mode="browse" with server="<exact server>" to inspect it without loading schemas. Do not repeat this query unchanged.'
   // 近名候选说明：与 ALSO_MATCHING_NOTE 同一条纪律（只读、未加载、不替模型选），
   // 但措辞独立——`select:` 落空是"名字解析不到"，不是"词不匹配"。
   const NEAR_MATCH_NOTE = ' "nearMatches" lists existing tools whose names share a word with a name you gave; they are not loaded either — copy one character for character into "select:" only if it is the tool you meant.'
-  // 零命中 + 目录全英文时的定向提示。它**不替换** ZERO_HIT_INSTRUCTION，只在后面追加一句，
-  // 否则"抄名字 → 换英文关键词"那套顺序与语言规则共用措辞的契约会被打断。
-  const ENGLISH_ONLY_NOTE = ' The deferred tools are named and described in English: their names are English identifiers, so English keywords — or "select:<exact name>" copied from the catalog — reach them.'
-
-  // 一次组装留下的事实，按**步骤句柄**索引：0.3 是 `ToolStep`，0.2 是 `ResolvedToolSet`
-  // （见 host-step.js）。句柄原样当键，不包装：同一步骤必须是同一个键。
-  const hostPresentedSteps = new WeakMap()
   const hostPresentationOf = (agent, step) => {
     if (step === undefined) return undefined
     const presented = hostPresentedSteps.get(step)
@@ -1372,11 +1643,8 @@ export function installToolSearchRuntime(ctx, config = {}) {
   const searchTool = {
     name: resolved.toolName,
     // 描述刻意不列服务器清单：那是活数据，会过期；活库存由目录 section 按组装承载（决策 9）。
-    // 语言提示按**实测**写（2026-10-18，见 TUNING-DECISIONS Q3）：索引对 CJK 用字符二元分词，
-    // 中文查询**能**命中中文描述；但英文描述 + 中文查询会零命中（`读取文件内容` 搜不到
-    // `read_file`——纯英文描述里没有可匹配的中文 token）。工具名恒为英文标识符，所以
-    // "英文最稳"是真话，但不能写成"只准英文"，否则中文描述的服务器上反而丢了半条路。
-    description: 'Find capabilities in the current host, plugin and MCP catalog. Default search loads the complete matched schemas. Use browse to inspect actual purposes and argument names when a source is unfamiliar; browsing alone does not load or execute tools.',
+    // 描述只讲调用决策，完整形态与词面规则由 query 参数承载，避免常驻重复。
+    description: 'Find capabilities in the current host, plugin and MCP catalog. Search loads complete schemas for returned matches. Use browse to inspect actual purposes and argument names when a source is unfamiliar; browsing alone never loads or executes tools.',
     parameters: {
       type: 'object',
       properties: {
@@ -1399,11 +1667,11 @@ export function installToolSearchRuntime(ctx, config = {}) {
           // 名字那条用**正向动作**（Copy character-for-character）而不是禁令：模型不觉得自己
           // 在拼，它觉得在精确表达，所以"禁止拼接"打不中；"逐字复制"才是它认识的动作。
           // 末句给判据而非叮嘱：拼出来的名字就是不存在——这句比三条禁令更省字也更硬。
-          description: `Required for search, optional for browse. Capability query. Pick exactly one form: (a) "select:<name>[,<name>...]" for exact names; (b) "+<server> <words>" to require a server; (c) plain keywords otherwise. Copy select: names character-for-character — either a bare name exactly as the catalog lists it, or a full mcp__<server>__<name> from an earlier result. ${MATCH_RULE} ${LANGUAGE_RULE}`,
+          description: `Required for search, optional for browse. Search picks exactly one form: (a) "select:<name>[,<name>...]" for copied exact names; (b) "+<server> <action> <object>" to require a server and search its tools; (c) plain action/object keywords. A nonempty select: needs real names, and text after +<server> needs searchable words. Browse treats query as plain filter words; use the separate server field for an exact owner filter. Copy names character-for-character. ${MATCH_RULE} ${TERM_RULE}`,
         },
         max_results: {
           type: 'integer',
-          description: `Maximum tools to return (1-${resolved.maxResults}); defaults to ${resolved.maxResults}.`,
+          description: `Maximum complete schemas for keyword/+server queries (1-${resolved.maxResults}); defaults to ${resolved.maxResults}. Use 1 for one clear target. select: ignores this limit.`,
         },
       },
       anyOf: [
@@ -1424,7 +1692,7 @@ export function installToolSearchRuntime(ctx, config = {}) {
       // 正文可能被渲染器改写/截断，而 meta 是宿主为投影原样保存的事实。
       presentationMeta: (_args, value) => value.protocol === BROWSE_PROTOCOL
         ? { protocol: BROWSE_PROTOCOL }
-        : { protocol: META_PROTOCOL_V2, discoverySnapshot: { orderedNames: value.discoverySnapshot?.orderedNames ?? [] } },
+        : { protocol: META_PROTOCOL_V3, discoverySnapshot: { orderedEntries: value.discoverySnapshot?.orderedEntries ?? [] } },
     },
     async execute(args, exec) {
       if (exec.agent === undefined) throw new Error(`${resolved.toolName} requires an agent-scoped execution`)
@@ -1435,7 +1703,20 @@ export function installToolSearchRuntime(ctx, config = {}) {
       if (operation !== 'search' && operation !== 'browse') throw new Error('mode must be search or browse')
       if (operation === 'search' && (args.cursor !== undefined || args.server !== undefined)) throw new Error('server and cursor are browse-only parameters; use +server in a search query')
       if (operation === 'search' && projectionPort.pending) await projectionPort.ready
-      const { mode, view } = viewFor(exec.agent, stepHandleOf(exec))
+      if (typeof config.refreshToolSearchEvidence === 'function') {
+        try {
+          config.refreshToolSearchEvidence(exec.agent)
+        } catch (error) {
+          warnOnce(ctx, 'refreshToolSearchEvidence', `刷新工具可见性证据失败：${error?.message ?? error}`)
+        }
+      }
+      const { mode, view, entryUnavailable, entryReason, viewUnavailable, viewReason } = viewFor(exec.agent, stepHandleOf(exec))
+      if (entryUnavailable) {
+        throw new Error(`${resolved.toolName}: deferred tool loading is unavailable in this session (this Agent's host root does not admit ${resolved.toolName}; reason: ${entryReason ?? 'not-admitted'})`)
+      }
+      if (viewUnavailable) {
+        throw new Error(`${resolved.toolName}: the current tool view is unavailable; no discovery was committed (reason: ${viewReason ?? 'unknown'})`)
+      }
       // 没东西可搜 → **明确报错**（B13）。判据是 `managed = ∅`（一个延迟服务器都没有），
       // 不是 `D = ∅`（都发现了——再搜一次是合法的）。修复前这里是"空结果 + 指向一个不存在的
       // 目录段"（F10），那是最坏的一种反馈：模型看不出自己错在哪。
@@ -1446,37 +1727,82 @@ export function installToolSearchRuntime(ctx, config = {}) {
           configuredDeferred: view.configuredDeferred,
         }))
       }
-      const limit = Math.min(Math.max(Number(args.max_results) || resolved.maxResults, 1), resolved.maxResults)
+      let limit = resolved.maxResults
+      if (args.max_results !== undefined) {
+        if (!Number.isSafeInteger(args.max_results)
+          || args.max_results < 1
+          || args.max_results > resolved.maxResults) {
+          throw new Error(`max_results must be an integer between 1 and ${resolved.maxResults}`)
+        }
+        limit = args.max_results
+      }
       if (operation === 'browse') {
         let scopeIdentity = browseIdentities.get(exec.agent)
         if (scopeIdentity === undefined) { scopeIdentity = randomUUID(); browseIdentities.set(exec.agent, scopeIdentity) }
         return browseCatalog(view.catalog, {
           ownerOf: view.ownerOf, revision: view.revision, scopeIdentity,
           query: args.query, server: args.server, cursor: args.cursor,
-          limit: Math.floor(limit), stem: resolved.stem, toolName: resolved.toolName,
+          limit, stem: resolved.stem, toolName: resolved.toolName,
         })
       }
-      const query = typeof args.query === 'string' ? args.query.trim() : ''
-      if (query === '') throw new Error('query must not be empty')
+      if (typeof args.query !== 'string') {
+        throw new Error('query must be a string for search mode; use mode="browse" when only inspecting a source')
+      }
+      const query = args.query.trim()
+      if (query === '') {
+        throw new Error('query must not be empty for search mode; use "select:<exact name>", action/object keywords, or mode="browse"')
+      }
       // 解析**一次**、两处共用：搜索要按形态决定给不给尾部候选，回执分诊也要用 kind
       // （原实现为了"不打乱纯函数契约"解析两遍，代价很小，但既然本函数已经要它了，
       // 再解析一遍就是两处对同一个事实各写一次）。
       const parsed = parseQuery(query)
       const byExactName = parsed.kind === 'select'
+      const exactResolution = byExactName && parsed.issue === undefined
+        ? resolveExactQuery(view.catalog, parsed, view.ownerOf)
+        : undefined
       // 关键词 / `+server` 形态多取一批尾部候选（只列名字、不加载）；`select:` 按名字取，
       // 没有"尾部"这个概念——它返回的就是请求的全部名字。
-      const analysed = searchCatalog(view.catalog, query, byExactName ? limit : limit + MORE_MATCH_LIMIT, resolved.stem, { ownerOf: view.ownerOf })
-      const matches = byExactName ? analysed : analysed.slice(0, limit)
+      // `filter-missing-terms` 也要先做一次精确名解析：后缀可能是真实工具名（如 `+alpha the`）。
+      const analysable = parsed.issue === undefined || parsed.issue === 'filter-missing-terms'
+      const analysed = analysable
+        ? (byExactName
+          ? exactResolution.matches
+          : searchCatalog(view.catalog, query, limit + MORE_MATCH_LIMIT, resolved.stem, {
+            ownerOf: view.ownerOf,
+            parsed,
+          }))
+        : []
+      // A keyword query equal to a complete public name or bare identifier identifies that
+      // definition without semantic guessing. Load only those exact matches; the remaining
+      // ranked hits stay as lightweight candidates, with the same total candidate window as
+      // maxResults + MORE_MATCH_LIMIT. This reduces complete-schema cost without lowering
+      // maxResults, truncating a schema, or requiring a second model round.
+      const exactNameMatches = byExactName ? [] : analysed.filter((match) => match.found && match.exact !== undefined)
+      const primaryMatches = exactNameMatches.length > 0 ? exactNameMatches : analysed
+      const matches = byExactName ? analysed : primaryMatches.slice(0, limit)
+      const ambiguousSelections = (() => {
+        if (byExactName) return exactResolution?.ambiguous === true ? [parsed.raw] : []
+        const owners = new Set(exactNameMatches.map((match) => view.ownerOf.get(match.name) ?? null))
+        return exactNameMatches.length > 1 && owners.size > 1 ? [parsed.raw] : []
+      })()
+      const discoveredBefore = activeDiscovered(exec.agent, view)
       // 尾部候选：本次没加载、且**还没被发现过**的工具，只给名字与用途线索。
       // 剔除已发现的——把已加载的工具说成"schema 未加载"是自相矛盾；它们本来就在模型手里。
-      const alsoMatching = byExactName
+      const candidatePool = byExactName
         ? []
-        : analysed
-          .slice(limit)
-          .filter((match) => match.found && !stateFor(exec.agent).discovered.has(match.name))
-          .slice(0, MORE_MATCH_LIMIT)
-          .map((match) => ({ name: match.name, purpose: descriptionPurpose(match.description) ?? null }))
+        : exactNameMatches.length > 0
+          ? [
+            ...exactNameMatches.slice(limit),
+            ...analysed.filter((match) => match.found && match.exact === undefined),
+          ]
+          : analysed.slice(limit)
+      const candidateLimit = Math.max(MORE_MATCH_LIMIT, limit + MORE_MATCH_LIMIT - matches.length)
       const returned = matches.filter((match) => match.found).map((match) => match.name)
+      const returnedNames = new Set(returned)
+      const alsoMatching = candidatePool
+        .filter((match) => match.found && !discoveredBefore.has(match.name) && !returnedNames.has(match.name))
+        .slice(0, candidateLimit)
+        .map((match) => ({ name: match.name, purpose: descriptionPurpose(match.description) ?? null }))
       // `select:` 落空时的**只读**近名候选：只比对名字 token 重合（见 findNearToolNames），
       // 不加载、不进发现集、不占 maxDiscovered。名字对不上是"解析不到"，与关键词落空的
       // "词不匹配"是两种病——所以它只挂在 select 形态的落空结果上，不混进 alsoMatching。
@@ -1485,59 +1811,113 @@ export function installToolSearchRuntime(ctx, config = {}) {
           .filter((match) => !match.found)
           .map((match) => ({
             requested: match.name,
-            candidates: findNearToolNames(view.catalog, match.name, undefined, resolved.stem)
+            candidates: findNearToolNames(view.catalog, match.name, undefined, resolved.stem, { ownerOf: view.ownerOf })
+              .filter((candidate) => !discoveredBefore.has(candidate.name) && !returnedNames.has(candidate.name))
               .map((candidate) => ({ name: candidate.name, purpose: descriptionPurpose(candidate.description) ?? null })),
           }))
           .filter((entry) => entry.candidates.length > 0)
         : []
-      // 先 `discover`（B8：发现即播种 lastUsed）再淘汰——顺序反了会把刚发现的一批当最旧踢掉。
-      // 所有提交都是**同步**的：异步签名准备发生在提交之后，绝不会用旧快照覆盖新状态。
-      const discoveredNow = discovery.discover(exec.agent, returned)
-      // 再把**本批返回的全部名字**（含早就发现的）记成"已承诺、未使用"。少这一步就是
-      // 混合批次的自我矛盾：结果里写着"直接调"，而其中较旧的项刚被本次淘汰。
-      discovery.claim(exec.agent, returned)
-      // **只在本次真的新增了名字时淘汰**（B10）：一次"什么都没搜到"的搜索不该踢掉一半。
-      // Note: 本批承诺而非新增计数 — .agents/notes/implemented/2026-11-20-p1-commit-scope-ownership.md
-      // 保护的是本批返回总数；旧项也刚拿到 schema，不能只按新增数计算保护下限。
-      if (discoveredNow.length > 0) discovery.evict(exec.agent, returned.length)
-      // 发现集变了就要把**注册集合**（native）对齐一次：0.3 的声明来自注册，
-      // 下一次请求才会带上新工具（宿主负责写 tool-addition）。
-      if (discoveredNow.length > 0 && typeof config.onDiscoveryCommitted === 'function') {
-        try { config.onDiscoveryCommitted(exec.agent) } catch (error) {
-          warnOnce(ctx, 'onDiscoveryCommitted', `发现提交后对齐注册集合失败：${error?.message ?? error}`)
+      // 发现、承诺、淘汰与替换快照在状态层一次提交完成；尚未恢复的历史状态
+      // 不允许被搜索覆盖（例如投影临时不可读时的零命中）。
+      const returnedEntries = returned.map((name) => ({
+        name,
+        identity: view.catalog.get(name)?.identity,
+      }))
+      let committed
+      try {
+        committed = discovery.commit(exec.agent, returnedEntries, returned.length, {
+          admitted: managedIdentitiesFor(view),
+          step: stepHandleOf(exec),
+        })
+      } catch (error) {
+        if (error?.code === 'DISCOVERY_RESTORE_PENDING') {
+          throw new Error(`${resolved.toolName}: ${error.message}`)
         }
+        throw error
       }
-      // 结果里的快照必须与本次提交一致：同步取，不能在 await 之后再读（那时可能已被
-      // 另一次搜索推进，模型会拿到一份"和它看到的 matches 不一致"的累计表）。
-      const orderedNames = discovery.snapshot(exec.agent)
-      const discoveredCount = discovery.size(exec.agent)
+      const discoveredNow = committed.discoveredNow
+      // 实际可调用集合变了就要把注册集合（native）/项目投射/CUA 指针对齐一次。保护项
+      // 重新进入基础集合时 discoveredNow 可以为空，但其他工具可能因此退出活跃集合。
+      if (committed.activeChanged) {
+        let resynchronized = false
+        if (typeof config.onDiscoveryCommitted === 'function') {
+          try {
+            config.onDiscoveryCommitted(exec.agent)
+            resynchronized = true
+          } catch (error) {
+            warnOnce(ctx, 'onDiscoveryCommitted', `发现提交后对齐注册集合失败：${error?.message ?? error}`)
+          }
+        }
+        if (!resynchronized) syncGuidanceSafely(exec.agent, stepHandleOf(exec))
+      }
+      // 快照来自这一次完整提交，不在 await 之后再读累计状态。
+      const orderedEntries = committed.entries
+      const discoveredCount = committed.size
       // C1：非 native 会话补"签名"（参数 + **返回类型**）。PTC 下模型是在程序里调用工具，
       // 手册给的正是这两样；只还参数就等于"比不延迟时更少"——那是半失效。
       // native 下不给：原生调用没有"返回类型"这个契约，加了是噪声。
       // 拿不到语言或拿不到 output.schema 就不给（退回现状），绝不猜。
-      const signatures = mode === 'native' ? undefined : await signatureSource(exec.agent, view, stepHandleOf(exec), mode)
-      // 回执：三种终态，另有两句**只在对应条件下**才追加的说明。
-      //   · 成功 + 有尾部候选 → 说清 alsoMatching 未加载、调用会被拒、要 select: 才拿得到；
-      //   · `select:` 落空 + 有近名 → 说清 nearMatches 同样未加载、要逐字复制；
-      //   · 关键词零命中 + （查询含非拉丁字母 且 整份目录都是英文）→ 说清工具是英文命名的。
-      // 最后这句只在两个条件都成立时加：对写中文描述的服务器，无条件劝模型换英文关键词
-      // 是指错路——而这是模型最后读到的文本，比 query 参数里那句更靠后。
-      const instruction = returned.length > 0
-        ? (mode === 'ptc' ? PTC_SUCCESS : NATIVE_SUCCESS) + (alsoMatching.length > 0 ? ALSO_MATCHING_NOTE : '')
-        : byExactName
-          ? SELECT_MISS_INSTRUCTION + (nearMatches.length > 0 ? NEAR_MATCH_NOTE : '')
-          : ZERO_HIT_INSTRUCTION + (hasNonAsciiLetters(query) && catalogSpeaksOnlyAscii(view.catalog) ? ENGLISH_ONLY_NOTE : '')
+      let signatures
+      if (mode !== 'native') {
+        try {
+          signatures = await signatureSource(exec.agent, view, stepHandleOf(exec), mode)
+        } catch (error) {
+          noteDiagnostic({ code: 'SIGNATURE_RENDER_FAILED', message: error?.message ?? String(error) })
+          warnOnce(ctx, 'signatureRender', `PTC 签名生成失败；本次仍返回完整 schema，但不附加签名：${error?.message ?? error}`)
+        }
+      }
+      const signatureOf = (name) => {
+        if (signatures === undefined) return undefined
+        try {
+          return signatures.of(name)
+        } catch (error) {
+          signatures = undefined
+          noteDiagnostic({ code: 'SIGNATURE_RENDER_FAILED', message: error?.message ?? String(error) })
+          warnOnce(ctx, 'signatureRender', `PTC 签名生成失败；本次仍返回完整 schema，但不附加签名：${error?.message ?? error}`)
+          return undefined
+        }
+      }
+      // 回执按确定事实分流：完整成功、部分命中、同名异源、空/无效查询、零命中与只读候选；
+      // 只有对应状态成立时才追加说明，避免把成功项、缺失项和未加载项混成一句。
+      const cuaGuidancePending = returned.some(isComputerUseToolName)
+        && dshCuaIsActive()
+        && !cuaGuidanceAdmitted(exec.agent, stepHandleOf(exec))
+      const otherReturned = returned.filter((name) => !isComputerUseToolName(name))
+      const successInstruction = cuaGuidancePending
+        ? (otherReturned.length > 0
+          ? (mode === 'ptc' ? PTC_SUCCESS_OTHERS : NATIVE_SUCCESS_OTHERS)
+          : '')
+        : (mode === 'ptc' ? PTC_SUCCESS : NATIVE_SUCCESS)
+      const selectionNotes = [
+        matches.some((match) => !match.found) ? PARTIAL_SELECT_NOTE : '',
+        ambiguousSelections.length > 0 ? AMBIGUOUS_SELECT_NOTE : '',
+      ].filter(Boolean)
+      const baseInstruction = returned.length > 0
+        ? [
+          successInstruction,
+          ...selectionNotes,
+          alsoMatching.length > 0 ? ALSO_MATCHING_NOTE.trim() : '',
+        ].filter(Boolean).join(' ')
+        : parsed.issue === 'select-empty'
+          ? EMPTY_SELECT_INSTRUCTION
+          : parsed.issue === 'filter-missing-terms'
+            ? FILTER_MISSING_TERMS_INSTRUCTION
+            : byExactName
+              ? SELECT_MISS_INSTRUCTION + (nearMatches.length > 0 ? NEAR_MATCH_NOTE : '')
+              : ZERO_HIT_INSTRUCTION
+      const instruction = returned.length > 0 && cuaGuidancePending
+        ? (otherReturned.length > 0
+          ? `${baseInstruction}\n\n${cuaGuidanceWaitMessage(mode)}`
+          : [cuaGuidanceWaitMessage(mode), NO_REPEAT, ...selectionNotes].join(' '))
+        : baseInstruction
       return {
-        protocol: META_PROTOCOL_V2,
+        protocol: META_PROTOCOL_V3,
         query,
-      // 刻意**不带 score**：它是内部排序产物（精确命中时是 Infinity），而工具输出要过
-      // `snapshotToolValue` 的无损 JSON 校验——`JSON.stringify(Infinity)` 得到 null，
-      // 整个结果会被判成 INVALID_TOOL_OUTPUT，`select:` 这个主查询形态就此报错。
-      // 排序已由数组顺序表达，模型不需要这个数。
+      // 刻意不带内部排序分数或精确命中标签；数组顺序和回执已经表达模型需要的事实。
       matches: matches.map((match) => {
         if (!match.found) return { name: match.name, found: false }
         const entry = { name: match.name, description: match.description, parameters: match.parameters }
-        const signature = signatures?.of(match.name)
+        const signature = signatureOf(match.name)
         // 可选字段：老客户端/老协议不认它也照常工作（协议仍是 v1，只增不改）。
         if (signature !== undefined) entry.signature = signature
         return entry
@@ -1550,8 +1930,8 @@ export function installToolSearchRuntime(ctx, config = {}) {
       ...(alsoMatching.length > 0 ? { alsoMatching } : {}),
       // 只读近名候选（可选字段）：`select:` 落空时的抓手，同样不加载。
       ...(nearMatches.length > 0 ? { nearMatches } : {}),
-      // v2 有序替换快照（旧 → 新）。顺序就是 LRU 事实：读侧重放时不能再排序/去重。
-      discoverySnapshot: { orderedNames },
+      // v3 有序身份替换快照（旧 → 新）。顺序是 LRU 事实，身份用于逐项验证。
+      discoverySnapshot: { orderedEntries },
       // 判据是"**真的找到了**"，不是"数组非空"：`select:` 未命中也会返回一条 found:false
       // 条目（协议要告诉模型这个名字不存在），`matches.length > 0` 会把这种情况判成成功，
       // 于是模型收到"schema 都齐了，直接调吧"——而它手里什么都没有。实测抓到的就是这个
@@ -1562,26 +1942,136 @@ export function installToolSearchRuntime(ctx, config = {}) {
     },
   }
   acquire(() => ctx.tools.register(searchTool))
+  searchToolDefinition = searchTool
 
+  const currentGuardDefinition = (agent, name, mode) => {
+    if (mode === 'ptc') {
+      const read = typeof ctx.tools?.getRegistration === 'function'
+        ? ctx.tools.getRegistration.bind(ctx.tools)
+        : typeof ctx.tools?.registered === 'function'
+          ? ctx.tools.registered.bind(ctx.tools)
+          : undefined
+      if (read !== undefined) {
+        try {
+          const definition = read(name, agent)
+          return definition === undefined ? { status: 'missing' } : { status: 'ready', definition }
+        } catch {
+          return { status: 'unavailable' }
+        }
+      }
+    }
+    if (typeof ctx.tools?.get === 'function') {
+      try {
+        const definition = ctx.tools.get(name, agent)
+        return definition === undefined ? { status: 'missing' } : { status: 'ready', definition }
+      } catch {
+        return { status: 'unavailable' }
+      }
+    }
+    return { status: 'unavailable' }
+  }
+
+  /**
+   * Guard fallback when the full admitted view cannot be read. Policy still
+   * classifies the requested name without a catalog read; only a current
+   * definition can prove the persisted identity, and a managed definition
+   * without that proof is denied until the view recovers.
+   */
+  const guardFactsWithoutView = (agent, name, mode) => {
+    const current = currentGuardDefinition(agent, name, mode)
+    let schema = { name }
+    let verified = false
+    if (current.status === 'ready') {
+      try {
+        schema = schemaOf(current.definition)
+        verified = true
+      } catch { /* malformed/unreadable definition is handled as unverified below */ }
+    }
+    let partition
+    try {
+      partition = partitionWithPolicy([schema], resolved, agent)
+    } catch {
+      return { managed: true, verified: false, identity: undefined }
+    }
+    if (!partition.managed.has(name)) return { managed: false, verified: false, identity: undefined }
+    if (!verified) return { managed: true, verified: false, identity: undefined }
+    return {
+      managed: true,
+      verified: true,
+      identity: definitionIdentity(partition.managed.get(name), partition.ownerOf.get(name)),
+    }
+  }
+
+  const admittedIdentities = new WeakMap()
   acquire(() => ctx.tools.guard((execution) => {
     if (execution.agent === undefined) return undefined
+    const step = stepHandleOf(execution)
+    const { mode, view, entryUnavailable, viewUnavailable, viewCacheCurrent } = viewFor(execution.agent, step)
+    const discoveryReady = !projectionPort.pending
+    let managed = view.managed
+    let discovered = discoveryReady ? activeDiscovered(execution.agent, view) : undefined
+    let currentIdentity
+    if (viewUnavailable && viewCacheCurrent !== true) {
+      const current = guardFactsWithoutView(execution.agent, execution.name, mode)
+      if (!current.managed) {
+        managed = new Set()
+        discovered = new Set()
+      } else {
+        managed = new Set([execution.name])
+        discovered = current.verified && discoveryReady
+          && discovery.hasActiveIdentity(execution.agent, execution.name, current.identity)
+          ? new Set([execution.name])
+          : new Set()
+        currentIdentity = current.identity
+      }
+    }
+    const presented = hostPresentationOf(execution.agent, step)
+    const cuaNeedsAdmission = isComputerUseToolName(execution.name)
+      && dshCuaIsActive()
+      && !cuaGuidanceAdmitted(execution.agent)
+      && (presented?.cuaGuidanceOwned === true || presented?.completePersona === true)
+    if (cuaNeedsAdmission) {
+      if (presented?.completePersona === true) return CUA_GUIDANCE_PERSONA_BLOCKED
+      if (entryUnavailable) return CUA_GUIDANCE_UNAVAILABLE
+      const undiscovered = resolved.requireDiscovery
+        && managed.has(execution.name)
+        && !(discovered?.has(execution.name) === true)
+      if (undiscovered) {
+        return guardDecision(execution.name, { managed, discovered, mode }, resolved)
+      }
+      return cuaGuidanceWaitMessage(mode)
+    }
     // 宿主没保留本插件的引导（独占提示词等）时，本步**不声称**延迟加载生效：
     // 搜索入口自己会拒绝，这里也放行（守卫不额外否决宿主已准入的调用）。
-    if (hostPresentationOf(execution.agent, stepHandleOf(execution))?.searchObsolete === true) return undefined
-    const { mode, view } = viewFor(execution.agent, stepHandleOf(execution))
+    if (hostPresentationOf(execution.agent, step)?.searchObsolete === true) return undefined
     // 只有终态（含明确降级）才能播种；同步 guard 不能等待，也不把暂时读不到当成已恢复。
-    if (view.managed.size === 0) return undefined
-    const discovered = projectionPort.pending ? undefined : stateFor(execution.agent).discovered
-    // LRU 的**唯一写入口**（B7）：含 PTC 嵌套派发；只更新已发现的名字。
-    if (discovered !== undefined) discovery.touch(execution.agent, execution.name)
-    return guardDecision(execution.name, { managed: view.managed, discovered, mode }, resolved)
+    if (managed.size === 0) return undefined
+    const denial = guardDecision(execution.name, { managed, discovered, mode }, resolved)
+    if (denial !== undefined) return denial
+    if (discovered?.has(execution.name) === true) {
+      const identity = currentIdentity ?? view.catalog.get(execution.name)?.identity
+      if (identity !== undefined) {
+        discovery.admitCall(execution.agent, execution.name, identity)
+        admittedIdentities.set(execution, identity)
+      }
+    }
+    return undefined
+  }))
+  acquire(() => ctx.on('tools/result', (execution, result) => {
+    if (execution?.agent === undefined) return
+    const identity = admittedIdentities.get(execution)
+    if (identity === undefined) return
+    admittedIdentities.delete(execution)
+    if (result?.isError === false) {
+      discovery.recordSuccessfulUse(execution.agent, execution.name, identity)
+    }
   }))
 
   // 引导段必须**注册**进宿主提示词：0.3 在 `assemble` 返回前就捕获用于提交的文本，
   // 事后改数组不进入 `systemUpdates`。独占提示词（complete 段）会把它丢掉——那时本步
   // 不声称延迟加载生效（见 present）。
   const guidanceSection = promptSection(GUIDANCE_SECTION_NAME,
-    `Some tools are deferred, not disabled. When a task requires external facts, verification or an action that no loaded capability can supply, use ${resolved.toolName} with the needed action and object even if names are unfamiliar. Use mode="browse" to inspect an unfamiliar source's purposes and argument names without loading schemas, then search or select a fitting tool. Metadata is non-exhaustive and is not permission to act. Existing skill/provider entries may activate other tools. Answer directly without tools when the supplied information is sufficient. Stop discovery once you have enough to act or answer; if targeted exploration finds no fitting capability, report the limitation instead of guessing or repeating the same query.`,
+    `Some tools are deferred, not disabled. When a task requires external facts, verification or an action that no loaded capability can supply, use ${resolved.toolName} with the needed action and object even if names are unfamiliar. Copy exact names character-for-character, and for one clear target request max_results=1. Use mode="browse" to inspect an unfamiliar source's purposes and argument names without loading schemas, then search or select a fitting tool. Metadata is non-exhaustive and is not permission to act. Existing skill/provider entries may activate other tools. Answer directly without tools when the supplied information is sufficient. Stop discovery once you have enough to act or answer; if targeted exploration finds no fitting capability, report the limitation instead of guessing or repeating the same query.`,
     GUIDANCE_SECTION_ORDER)
   {
     const systemPrompt = typeof ctx.get === 'function' ? ctx.get('systemPrompt') : undefined
@@ -1605,17 +2095,224 @@ export function installToolSearchRuntime(ctx, config = {}) {
     return [...(fallbackActiveSections.get(agent) ?? [])]
   }
   const snapshotFor = (agent, step, assemblyTools) => {
-    const { mode, view, availableToolNames } = viewFor(agent, step, assemblyTools)
+    const { mode, view, availableToolNames, entryUnavailable, entryState, entryReason, viewUnavailable, viewReason } = viewFor(agent, step, assemblyTools)
+    const state = discovery.presentationSnapshot(agent, managedIdentitiesFor(view))
     return {
       agent,
       scope: agent,
       step,
       mode,
       view,
-      state: stateFor(agent),
+      state,
+      cuaGuidanceState: cuaGuidanceStateFor(agent).state,
+      entryUnavailable,
+      entryState: entryState ?? (entryUnavailable ? 'not-admitted' : 'admitted'),
+      entryReason,
+      viewUnavailable: viewUnavailable === true,
+      viewReason,
+      guidanceMissing: guidanceMissingAgents.has(agent),
       config: resolved,
       activeDynamicSections: activeSectionsFor(agent),
       availableToolNames,
+    }
+  }
+
+  // The first-party CUA provider registers its prompt through `systemPrompt.section()` in an
+  // Agent-keyed scope, and every MCP client does the same for its `mcp:<server>` instructions.
+  // Registering an empty same-name section through the Agent's own `systemPrompt` service
+  // targets exactly that scope without creating a second one (Cordis get binds the caller).
+  // Neither consumer's text is copied or mutated; disposing the shadow restores the Host's
+  // current original wording verbatim.
+  // Note: CUA 先例 — .agents/notes/implemented/2026-12-18-cua-guidance-deferral.md
+  // Note: MCP 说明按需 — .agents/notes/implemented/2026-12-20-mcp-instruction-deferral.md
+  const dshCuaIsActive = () => {
+    const provider = typeof ctx.get === 'function' ? ctx.get('computerUse') : undefined
+    return provider?.providerName === 'dsh-cua'
+  }
+  function cuaGuidanceStateFor(agent) {
+    if (!dshCuaIsActive()) return { state: 'inactive' }
+    const session = agent?.session
+    const result = typeof projectionPort.readStateOf === 'function'
+      ? projectionPort.readStateOf(session)
+      : { ok: false, reason: 'projection-read-unavailable' }
+    if (result?.ok !== true) return { state: 'unknown', reason: result?.reason }
+    const saved = result.value
+    if (saved === undefined || saved === null) return { state: 'unknown', reason: 'projection-empty' }
+    const loaded = Array.isArray(saved.activeSections) && saved.activeSections.includes(CUA_GUIDANCE_SECTION_NAME)
+    return { state: loaded ? 'loaded' : 'pending' }
+  }
+  const cuaGuidanceAdmitted = (agent) => {
+    if (!dshCuaIsActive()) return true
+    const state = cuaGuidanceStateFor(agent).state
+    return state === 'loaded'
+  }
+
+  const MAX_INSTRUCTION_SOURCES = 128
+  /** 把一次已确认仍有效的组装观察写入说明缓存（只读 assembly）。 */
+  const applyPromptSources = (state, agent, assembly, sample) => {
+    const sections = Array.isArray(assembly?.sections) ? assembly.sections : undefined
+    if (sections === undefined) return
+    const seen = new Set()
+    for (const section of sections) {
+      if (!isMcpInstructionSection(section?.name)) continue
+      const server = section.name.slice('mcp:'.length)
+      seen.add(server)
+      if (section.retire === true) {
+        if (state.instructions.delete(server)) state.version += 1
+        continue
+      }
+      if (typeof section.text !== 'string' || section.text.trim() === '') {
+        // 采样上下文绑定采样那一刻的遮罩集合；普通请求按当前遮罩状态判断。
+        const ownShadow = sample === undefined
+          ? shadows.isShadowed(agent, section.name)
+          : sample.has(section.name)
+        if (!ownShadow && state.instructions.delete(server)) state.version += 1
+        continue
+      }
+      // 每步组装都会看到同一份原文：只有真的变了才推进缓存版本，否则目录缓存每步失效。
+      if (state.instructions.get(server) === section.text) continue
+      state.instructions.delete(server)
+      state.instructions.set(server, section.text)
+      state.version += 1
+      if (state.instructions.size > MAX_INSTRUCTION_SOURCES) {
+        state.instructions.delete(state.instructions.keys().next().value)
+      }
+    }
+    for (const server of [...state.instructions.keys()]) {
+      if (seen.has(server)) continue
+      state.instructions.delete(server)
+      state.version += 1
+    }
+  }
+
+  /** 说明缓存与引导保留状态的唯一提交入口；过期观察两项都不写。 */
+  const commitPromptObservation = (agent, observation, {
+    assembly, sample, preserved, suppressSearchEntry = false,
+  }) => {
+    const record = promptObservations.get(agent)
+    if (record === undefined || observation <= record.committed) return false
+    record.committed = observation
+    applyPromptSources(promptSourcesFor(agent), agent, assembly, sample)
+    recordGuidancePreservation(agent, preserved, suppressSearchEntry)
+    return true
+  }
+
+  // 无提交、同 scope 的公开组装预检：在首次挂本插件限制之前识别 complete persona 等
+  // 会由宿主丢弃引导段的最终形态。assemble 不接 session，因此不会播种投影或写会话。
+  const preflightGuidancePreservation = async (agent, sample) => {
+    const service = agentSystemPrompt(agent)
+    if (typeof service?.assemble !== 'function') return
+    const observation = beginPromptObservation(agent)
+    try {
+      const assembly = await service.assemble({
+        scope: agent,
+        ...(sample === undefined ? {} : { [PROMPT_SHADOW_SAMPLE]: sample }),
+      })
+      if (retired) return
+      const preserved = Array.isArray(assembly?.sections)
+        && assembly.sections.some((section) => section?.name === GUIDANCE_SECTION_NAME
+          && typeof section.text === 'string' && section.text.trim() !== '')
+      const completePersona = Array.isArray(assembly?.sections)
+        && assembly.sections.some((section) => section?.complete === true)
+      commitPromptObservation(agent, observation, {
+        assembly,
+        sample,
+        preserved,
+        suppressSearchEntry: completePersona
+          && (suppressSearchEntryAgents.has(agent) || presentedSearchEntry(assembly)),
+      })
+    } catch (error) {
+      noteDiagnostic({ code: 'GUIDANCE_PREFLIGHT_FAILED', message: error?.message ?? String(error) })
+    }
+  }
+
+  // 一台服务器的说明被遮时，宿主若把 provider 的注册也释放了，最后一条同名注册（我们的空
+  // section）会决定 retirement 文案；照抄 mcp-client 自己的原句，避免退化成通用措辞。
+  const mcpInstructionRetired = (server) => `The earlier instructions supplied by MCP server ${JSON.stringify(server)} no longer apply.`
+
+  /**
+   * 本次组装该遮哪些段：CUA 与逐台服务器的 MCP 说明共用同一份策略/发现快照。
+   * 取不到快照或投影未就绪时返回空计划——**揭示原文**，不猜。
+   * @param {object|undefined} agent
+   * @param {object} [step]
+   * @returns {Map<string, {orderName: string, replacement?: string, retirement?: string}>}
+   */
+  const promptShadowPlan = (agent, step) => {
+    const plan = new Map()
+    if (agent === undefined) return plan
+    if (projectionPort.status().state !== 'ready') return plan
+    const snapshot = snapshotFor(agent, step)
+    if (snapshot.entryUnavailable || snapshot.guidanceMissing || snapshot.viewUnavailable) return plan
+    if (dshCuaIsActive() && snapshot.cuaGuidanceState === 'pending' && shouldDeferComputerUseGuidance(snapshot)) {
+      plan.set(CUA_GUIDANCE_SECTION_NAME, { orderName: 'TOOL_COMPUTER_USE' })
+    }
+    for (const server of deferredInstructionServers(snapshot)) {
+      const text = mcpInstructionRetired(server)
+      plan.set(`mcp:${server}`, { orderName: 'MCP_SERVERS', replacement: text, retirement: text })
+    }
+    return plan
+  }
+
+  const shadows = createPromptShadowManager({
+    ctx,
+    acquire,
+    noteDiagnostic,
+    onChange: (agent) => {
+      // 采样集合随本次预检上下文传递；遮罩可以立即同步重挂（CUA 等 provider 重注册后
+      // 必须马上继续隐藏），但采样结果按采样那一刻的集合归因。
+      const sample = shadows.beginSampling(agent)
+      const observed = preflightGuidancePreservation(agent, sample)
+      syncGuidanceSafely(agent)
+      return observed.then(() => {
+        if (!retired) syncGuidanceSafely(agent)
+      })
+    },
+  })
+
+  async function preflightThenSync(agent) {
+    if (retired) return
+    // 宿主提示词变化后先把新的 provider 原文抓进摘要缓存，再重算计划；
+    // 同时在遮罩已存在时这一步也只读，不会改写 provider 的注册。
+    const sample = shadows.beginSampling(agent)
+    await preflightGuidancePreservation(agent, sample)
+    if (!retired) syncGuidanceSafely(agent)
+  }
+  const syncGuidance = (agent, step) => {
+    if (agent === undefined || agent === null) return
+    shadows.sync(agent, promptShadowPlan(agent, step))
+  }
+  const syncGuidanceSafely = (agent, step) => {
+    try {
+      syncGuidance(agent, step)
+    } catch (error) {
+      // Prompt optimization must never veto Agent creation or a provider-owned registration.
+      noteDiagnostic({ code: 'PROMPT_SHADOW_SYNC_FAILED', message: error?.message ?? String(error) })
+      try { shadows.sync(agent, new Map()) } catch { /* 已尽力退回原文 */ }
+    }
+  }
+
+  // Agent creation is serialized and awaited before the first request. Register after CUA
+  // so every shadow is in place before the first system-prompt assembly.
+  acquire(() => ctx.on('agent/created', async ({ agent }) => {
+    if (retired) return
+    const sample = shadows.beginSampling(agent)
+    await preflightGuidancePreservation(agent, sample)
+    if (!retired) syncGuidanceSafely(agent)
+  }, { append: true }))
+  // Reconcile live policy changes before later steps. The event's message decision remains
+  // provider-owned; policy mutations also call this sync function from their commit path.
+  acquire(() => ctx.on('agent/pre-step', (payload, next) => {
+    if (retired) return next()
+    syncGuidanceSafely(payload?.agent)
+    return next()
+  }, { append: true }))
+  for (const agent of (typeof ctx.get === 'function' ? ctx.get('agents')?.list?.() ?? [] : [])) {
+    void preflightThenSync(agent)
+  }
+  const notifyEntryAdmissionChanged = (agent) => {
+    if (typeof config.onEntryAdmissionChanged !== 'function') return
+    try { config.onEntryAdmissionChanged(agent) } catch (error) {
+      warnOnce(ctx, 'entryAdmissionSync', `准入状态变化后对齐失败：${error?.message ?? error}`)
     }
   }
 
@@ -1638,6 +2335,108 @@ export function installToolSearchRuntime(ctx, config = {}) {
     },
   }
 
+  const loadObservations = new WeakMap()
+  const loadStateReason = (snapshot) => {
+    if (snapshot?.guidanceMissing === true) return 'guidance-not-preserved'
+    if (snapshot?.entryUnavailable === true) return 'entry-unavailable'
+    if (snapshot?.viewUnavailable === true) return 'view-unavailable'
+    if (snapshot?.view?.degraded === true) return 'view-unavailable'
+    if ((snapshot?.view?.managed?.size ?? 0) === 0) {
+      return (snapshot?.view?.configuredDeferred ?? 0) > 0
+        ? 'deferred-not-in-current-step'
+        : 'disabled-or-empty'
+    }
+    return 'managed'
+  }
+  const observedSectionChars = (presented, name) => {
+    const section = (presented?.sections ?? []).find((entry) => entry?.name === name)
+    return typeof section?.text === 'string' ? section.text.length : null
+  }
+  const recordLoadObservation = (agent, step, snapshot, presented, reason) => {
+    if (agent === undefined || agent === null) return
+    const managed = snapshot?.view?.managed
+    const discovered = snapshot?.state?.discovered
+    const declared = stepShapeOf(step) === 'declarations' && Array.isArray(step.declarations)
+      ? new Set(step.declarations.map((definition) => definition?.name).filter((name) => typeof name === 'string'))
+      : null
+    const native = snapshot?.mode === 'native'
+    const deferred = snapshot === null || snapshot === undefined || managed === undefined || discovered === undefined
+      ? null
+      : deferredOf(managed, discovered)
+    // 视图不可读或入口未准入时，依赖当前候选的计数与声明差集无法证明：报 null，不报 0 或旧值。
+    const viewObserved = snapshot !== null && snapshot !== undefined
+      && snapshot.entryUnavailable !== true
+      && snapshot.viewUnavailable !== true
+      && snapshot.view?.degraded !== true
+    const entryState = snapshot === null || snapshot === undefined
+      ? null
+      : snapshot.entryState ?? (snapshot.entryUnavailable === true ? 'not-admitted' : 'admitted')
+    loadObservations.set(agent, {
+      step,
+      observedAt: Date.now(),
+      reason,
+      mode: snapshot?.mode ?? null,
+      runtimeGeneration: host.generation,
+      runtimeInstance,
+      projection: projectionPort.status().state,
+      entryAvailable: entryState === 'admitted' ? true : entryState === 'unknown' || entryState === null ? null : false,
+      entryReason: snapshot?.entryReason ?? null,
+      availableToolCount: viewObserved ? snapshot.availableToolNames?.size ?? null : null,
+      managedCount: viewObserved ? managed?.size ?? null : null,
+      discoveredCount: viewObserved ? discovered?.size ?? null : null,
+      deferredCount: viewObserved && deferred !== null ? deferred.size : null,
+      declarationsObserved: declared !== null,
+      declaredDeferredCount: viewObserved && declared !== null && native && deferred !== null
+        ? [...deferred].filter((name) => declared.has(name)).length
+        : null,
+      declaredDiscoveredCount: viewObserved && declared !== null && native && managed !== undefined && discovered !== undefined
+        ? [...managed.keys()].filter((name) => discovered.has(name) && declared.has(name)).length
+        : null,
+      catalogChars: observedSectionChars(presented, CATALOG_SECTION_NAME),
+      capabilityChars: observedSectionChars(presented, 'tool-search:capabilities'),
+    })
+  }
+  const loadStateFor = (agent, step) => {
+    const runtimeStatus = {
+      generation: host.generation,
+      instance: runtimeInstance,
+      retired,
+    }
+    const saved = agent !== null && typeof agent === 'object' ? loadObservations.get(agent) : undefined
+    if (saved === undefined) {
+      return {
+        state: 'unobserved',
+        runtime: runtimeStatus,
+        projection: projectionPort.status().state,
+        stepMatches: null,
+      }
+    }
+    return {
+      state: saved.reason,
+      observedAt: saved.observedAt,
+      runtime: { ...runtimeStatus, generation: saved.runtimeGeneration },
+      projection: saved.projection,
+      stepMatches: step === undefined ? null : saved.step === step,
+      mode: saved.mode,
+      entry: { available: saved.entryAvailable, reason: saved.entryReason },
+      counts: {
+        available: saved.availableToolCount,
+        managed: saved.managedCount,
+        discovered: saved.discoveredCount,
+        deferred: saved.deferredCount,
+      },
+      actualDeclarations: {
+        observed: saved.declarationsObserved,
+        deferredVisibleCount: saved.declaredDeferredCount,
+        discoveredVisibleCount: saved.declaredDiscoveredCount,
+      },
+      promptSections: {
+        catalogChars: saved.catalogChars,
+        capabilityChars: saved.capabilityChars,
+      },
+    }
+  }
+
   let recordedMissingGuidance = false
 
   /**
@@ -1656,28 +2455,48 @@ export function installToolSearchRuntime(ctx, config = {}) {
       noteDiagnostic({ code: 'ASSEMBLY_WITHOUT_SECTIONS' })
       return assembly
     }
-    if (!sections.some((section) => section?.name === GUIDANCE_SECTION_NAME && section.text === guidanceSection.text)) {
+    const observation = beginPromptObservation(agent)
+    const completePersona = sections.some((section) => section?.complete === true)
+    const cuaGuidanceVisible = !completePersona && sections.some((section) => section?.name === CUA_GUIDANCE_SECTION_NAME
+      && typeof section.text === 'string' && section.text.trim() !== '')
+    const cuaGuidanceOwned = !completePersona && !cuaGuidanceVisible
+      && shadows.isShadowed(agent, CUA_GUIDANCE_SECTION_NAME)
+    const searchGuidancePreserved = !completePersona
+      && sections.some((section) => section?.name === GUIDANCE_SECTION_NAME && section.text === guidanceSection.text)
+    commitPromptObservation(agent, observation, {
+      assembly,
+      sample: context?.[PROMPT_SHADOW_SAMPLE],
+      preserved: searchGuidancePreserved,
+      suppressSearchEntry: completePersona
+        && (suppressSearchEntryAgents.has(agent) || presentedSearchEntry(assembly, step)),
+    })
+    if (!searchGuidancePreserved) {
       lastCatalogAssembly = null
       if (!recordedMissingGuidance) {
         noteDiagnostic({ code: 'PRESENTATION_GUIDANCE_NOT_PRESERVED', message: 'the host did not preserve ToolSearch guidance; this step keeps the host presentation' })
         recordedMissingGuidance = true
       }
-      if (step !== undefined) hostPresentedSteps.set(step, { agent, searchObsolete: true })
+      if (step !== undefined) hostPresentedSteps.set(step, { agent, searchObsolete: true, cuaGuidanceVisible, completePersona, cuaGuidanceOwned })
+      recordLoadObservation(agent, step, null, null,
+        completePersona ? 'host-exclusive-guidance' : 'guidance-not-preserved')
       return assembly
     }
     if (projectionPort.pending) await projectionPort.ready
     const snapshot = snapshotFor(agent, step, assembly?.tools)
-    if (step !== undefined) hostPresentedSteps.set(step, { agent, searchObsolete: false })
+    if (step !== undefined) hostPresentedSteps.set(step, { agent, searchObsolete: false, cuaGuidanceVisible, completePersona, cuaGuidanceOwned })
+    const observedReason = loadStateReason(snapshot)
+    recordLoadObservation(agent, step, snapshot, null, observedReason)
+    if (snapshot.viewUnavailable) return assembly
     const presented = await presentAssembly(assembly, snapshot, presentationHandlers, {
       guidanceSection: GUIDANCE_SECTION_NAME,
       catalogSection: CATALOG_SECTION_NAME,
       capabilitySection: 'tool-search:capabilities',
       catalogOrder: CATALOG_SECTION_ORDER,
       capabilityOrder: CAPABILITY_SECTION_ORDER,
-      // 只有 0.2 的声明由 assembly 承载；0.3 的隐藏由注册集合（native）/SDK 文本（PTC）负责。
-      declarationMask: host.shape !== TOOLS_SHAPE.REGISTRY,
+      declarationMask: false,
       onDiagnostic: noteDiagnostic,
     })
+    recordLoadObservation(agent, step, snapshot, presented, observedReason)
     // 投影不可用时用本步实际输出的非空受管动态段同步降级集合（投影就绪时不双写）。
     if (projectionPort.status().state !== 'ready') {
       const active = new Set()
@@ -1696,6 +2515,7 @@ export function installToolSearchRuntime(ctx, config = {}) {
     presentationPort = installPresentationPort(ctx, present, { onDiagnostic: noteDiagnostic, shape: host.shape })
     return presentationPort.dispose
   })
+
 
   /**
    * 能力状态：面板与 RPC 读这一份，而不是"supported: true"一个布尔。
@@ -1739,8 +2559,8 @@ export function installToolSearchRuntime(ctx, config = {}) {
   }
 
   /**
-   * 恢复能力：投影可用时按它的真实就绪状态报，不可用就降级（native 还能从派生消息恢复，
-   * PTC 不能）。绝不把"有目录但恢复不了"写成 ready。
+   * 恢复能力：投影可用时按它的真实就绪状态报；不可用时运行期仍能搜索，但重建后
+   * 无法恢复发现权限。绝不把"有目录但恢复不了"写成 ready。
    */
   function restoreStatus() {
     const { state, reason, legacy } = projectionPort.status()
@@ -1748,7 +2568,7 @@ export function installToolSearchRuntime(ctx, config = {}) {
     if (state === 'unavailable' || state === 'failed') {
       return {
         state: state === 'unavailable' ? 'degraded' : state,
-        reason: `${reason}; native can recover bounded recent discoveries from session messages, not exact evictions; PTC cannot restore without a projection`,
+        reason: `${reason}; name-only session messages cannot prove definition identity; reload needs a projection`,
       }
     }
     return { state, reason }
@@ -1771,7 +2591,7 @@ export function installToolSearchRuntime(ctx, config = {}) {
       const { mode, view } = viewFor(agent)
       if (mode !== 'native') return true
       if (!view.managed.has(name)) return true
-      return stateFor(agent).discovered.has(name)
+      return activeDiscovered(agent, view).has(name)
     } catch {
       return true
     }
@@ -1783,16 +2603,40 @@ export function installToolSearchRuntime(ctx, config = {}) {
    */
   const nativeDeferralFor = (agent) => {
     try {
-      if (projectionPort.pending) return undefined
-      const { mode, view } = viewFor(agent)
-      if (mode !== 'native') return { mode, deferred: new Set() }
-      return { mode, deferred: deferredOf(view.managed, stateFor(agent).discovered) }
+      if (projectionPort.pending) return { status: 'waiting', reason: 'projection-pending', observed: false }
+      const { mode, view, entryUnavailable, entryReason, viewUnavailable, viewReason } = viewFor(agent)
+      if (mode === 'native' && suppressSearchEntryAgents.has(agent)) {
+        return {
+          status: 'entry-suppressed',
+          mode,
+          deferred: new Set(),
+          entryUnavailable: true,
+          suppressToolName: resolved.toolName,
+          observed: true,
+        }
+      }
+      if (viewUnavailable) return { status: 'unavailable', mode, reason: viewReason ?? 'view-unavailable', observed: false }
+      if (mode !== 'native') return { status: 'ready', mode, deferred: new Set(), observed: true }
+      if (entryUnavailable) return {
+        status: 'entry-unavailable',
+        mode,
+        deferred: new Set(),
+        entryUnavailable: true,
+        entryReason,
+        observed: true,
+      }
+      return {
+        status: 'ready',
+        mode,
+        deferred: deferredOf(view.managed, activeDiscovered(agent, view)),
+        observed: true,
+      }
     } catch {
       return undefined
     }
   }
 
-  return Object.assign(cleanup, {
+  const runtime = Object.assign(cleanup, {
     // `ready` 保持"发现集投影安装结果"的原语义（调用方读它的 state）；
     // SDK 渲染器在真正用到的地方各自 await。
     ready: projectionPort.ready,
@@ -1801,5 +2645,14 @@ export function installToolSearchRuntime(ctx, config = {}) {
     catalog: () => lastCatalogAssembly,
     isVisibleFor,
     nativeDeferralFor,
+    loadStateFor,
+    syncCuaGuidanceFor: (agent) => syncGuidanceSafely(agent),
   })
+  // Object.assign 会立即求值 getter；注册实际名称必须保留活动期语义，dispose 一开始即为 null。
+  Object.defineProperty(runtime, 'toolName', {
+    enumerable: true,
+    configurable: false,
+    get() { return retired ? null : resolved.toolName },
+  })
+  return runtime
 }

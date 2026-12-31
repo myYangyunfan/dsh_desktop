@@ -26,10 +26,10 @@ const PLUGINS = path.join(DSH, 'assets', 'plugins');
 const PLUGIN_MODULE_TABLE = require('../lib/plugin-module-table');
 
 const FIVE = [
-  ['web-search-free', 'dsh-free-search', '1.3.0', 'MIT'],
-  ['shop', 'dsh-plugin-shop', '0.9.6', 'Apache-2.0'],
+  ['web-search-free', 'dsh-free-search', '1.8.2', 'SEE LICENSE IN LICENSE'],
+  ['shop', 'dsh-plugin-shop', '0.9.7', 'Apache-2.0'],
   ['network-proxy', '@local/dsh-network-proxy', '1.0.4', 'MIT'],
-  ['mcp-manager-ui', 'dsh-toolbox-ui', '2.0.2', 'MIT'],
+  ['mcp-manager-ui', 'dsh-toolbox-ui', '2.5.0', 'MIT'],
   ['dsh-notify', '@bittersmilezzz/dsh-notify', '0.4.5', 'MIT'],
 ];
 

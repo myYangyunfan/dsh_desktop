@@ -3,14 +3,14 @@ import { mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { allMcpEntries, entriesForName, MCP_NAME, toolInventory } from "./mcp-registry.js";
-import { toolCatalogFor } from "./tool-catalog.js";
+import { catalogAvailability, toolCatalogFor } from "./tool-catalog.js";
 import { hostMcpServerNames } from "./host-mcp-servers.js";
 import { connectionStatusOf, createHostedConnection, phaseCodeOf } from "./mcp-connection-host.js";
-import { mountMcpClientFiber } from "./mcp-connection-fiber.js";
 import { readWorkspaceConfig, readWorkspaceConfigSource, toMcpClientConfig, workspaceConfigVersion, writeWorkspaceConfig, WORKSPACE_CONFIG_REL } from "./workspace-config.js";
 import { HostState } from "./host-state.js";
 import { rootContextOf } from "./host-context.js";
-import { canonicalWorkspacePath, readWorkspaceRegistry, registeredWorkspacePaths } from "./workspace-registry.js";
+import { assertRegisteredWorkspace, canonicalWorkspacePath, readWorkspaceRegistry } from "./workspace-registry.js";
+import { definitionIsDerivedFrom } from "./tool-search-host.js";
 
 
 // ---------- workspace 项目层运行时 ----------
@@ -47,6 +47,34 @@ function hostStateOf(ctx) { return hostStateOfRoot(appRoot(ctx)); }
 /** 测试接缝：本实例的状态计数（只报数，不泄露内容）。与 checkForUpdate 同一惯例。 */
 function hostStateFacts(ctx) { return hostStateOf(ctx).facts(); }
 
+function markToolSearchEvidenceStale(ctx) {
+	const state = hostStateOf(ctx);
+	for (const agentState of agentWorkspaceStates.values()) {
+		if (agentState.root !== state.root) continue;
+		agentState.toolSearchEvidenceStale = true;
+		agentState.toolSearchEvidenceEpoch += 1;
+	}
+}
+
+// 一次自有写入通常只产生一个同步 tools/change。多于一个说明事件监听器又做了外部写入；
+// 不能把它当成本插件自己的回声吞掉，必须让准入证据失效并进入下一轮完整重读。
+function withOwnToolMutation(ctx, operation) {
+	const state = hostStateOf(ctx);
+	const counter = { events: 0 };
+	state.toolMutationStack.push(counter);
+	try {
+		return operation();
+	} finally {
+		state.toolMutationStack.pop();
+		if (counter.events > 1) {
+			markToolSearchEvidenceStale(ctx);
+			// 自有写入期间出现了额外交互写入：当前事务结束时必须确认一次，不能吞掉真实外部变化。
+			if (state.toolsChangeResyncDepth > 0) state.toolsChangeResyncDirty = true;
+			else if (state.toolsChangeFlush === undefined) scheduleToolsChangeFlush(ctx, state);
+		}
+	}
+}
+
 // 配置缓存按 app root 隔离（多 app 同进程时互不串读），每 app 内按插入序有上限。
 // 配置缓存住在 HostState 里（per app root，条数上限见 HostState.cacheLimit）。
 // 某个项目目录的写序：既要串行化 read→modify→write（与全局 withPatchWrite 对称，防止并发写
@@ -68,11 +96,11 @@ function workspaceWriteStamp(wsPath) { return workspaceWriteState.get(wsPath)?.s
 // 它**不是**任何存活性凭据：会话是否还活着由 cordis 的 agentCtx.effect() 判定，
 // 本代挂载器是否还在管事由 installAgentRuntime 的 generation 令牌判定。
 // ⚠️ 也**不**进 HostState：它的键是 agent（不是 app root），而 agent → root 的映射并不存在，
-// 所以它只能是一张全进程可查的表（`liveAgents()` 必须能枚举 —— WeakMap 做不到）。
+// 所以它只能是一张可按当前 app root 枚举的记录表（WeakMap 做不到）。
 // 它的 owner 机制已经存在且是两层的：会话销毁走 agentCtx.effect 的 disposer 删自己那条，
 // 插件卸载由 cleanup() 按 state.root 过滤后逐条删。它是本模块里唯一"记录者与清除者都对"
 // 的旧表，搬进 HostState 只会把一个正确的机制拆成两半。
-const agentWorkspaceStates = new Map(); // agent -> { root, wsPath, restrict*, toolSearchRestrict*, toolSearchDenied*, ... }；随 agent scope 清理
+const agentWorkspaceStates = new Map(); // agent -> { root, wsPath, workspaceRestrict, toolSearchRestrict, generation, ... }；随 agent scope 清理
 // 当前活着的挂载器代次（按 app root）：reconcile 与挂载用同一个令牌，于是「插件已卸载」在
 // 两处是同一个事实，而不是各写一套判定。
 // 项目 MCP 挂载失败（serverName 冲突/启动/连接失败）的可观测记录：Host 无法直接看到 agent 层
@@ -92,12 +120,16 @@ const workspaceScopeErrors = new Map(); // wsPath -> Map<serverName, message>
 // 而一次次都不打就等于把故障留在暗处。
 // 诊断日志去重：按「内容变化」打一次（面板每 5s 轮询会重复走到同一条路径），住在 HostState 里
 // —— 它是"这个实例已经告过什么"，卸载后应当回到空白，否则重装的新代再也告不出同一条故障。
+const WORKSPACE_REGISTRY_WARNING_KEY = "workspaceRegistry.list()";
 function warnDiagnosticOnce(ctx, key, message) {
 	const warned = hostStateOf(ctx).warned;
 	if (warned.get(key) === message) return;
 	if (warned.size >= HostState.warnLimit && !warned.has(key)) warned.clear();
 	warned.set(key, message);
 	ctx?.logger?.warn?.(message);
+}
+function clearDiagnosticWarning(ctx, key) {
+	hostStateOf(ctx).warned.delete(key);
 }
 // cordis FiberState.ACTIVE 的代号：建连完成前读空集是正常中间态，不是故障信号。
 
@@ -180,6 +212,18 @@ function toolsServiceOf(ctx) {
 	const get = typeof ctx.get === "function" ? ctx.get.bind(ctx) : null;
 	return (get && get("tools")) || ctx.tools || null;
 }
+function agentsServiceOf(ctx) {
+	const get = typeof ctx.get === "function" ? ctx.get.bind(ctx) : null;
+	try {
+		const injected = get?.("agents");
+		if (injected) return injected;
+	} catch { /* 属性读取仍可能来自无注入能力的轻量夹具。 */ }
+	try {
+		return ctx.agents ?? null;
+	} catch {
+		return null;
+	}
+}
 async function loadScopeModule(ctx) {
 	// 通过宿主 loader 解析 dsh-scope：与宿主 dsh-tools 用同一份模块（Node ESM 按解析路径缓存），
 	// createScope 造出的作用域才会被宿主的 ToolRuntime 认得。
@@ -238,14 +282,8 @@ async function prepareConnectionContext(ctx, connectionCtx, scopeKey, scopeMod, 
 		resolveHostModule(ctx, MCP_NAME, parentUrl), resolveHostModule(ctx, toolsName, parentUrl),
 	]);
 	const [resolvedMcp, resolvedTools] = await Promise.all([ctx.loader.import(mcpUrl), ctx.loader.import(toolsUrl)]);
-	// 0.3 起项目连接走官方 `McpClientHost`：**用它那份类**挂载（不再直接调 apply/Config）。
-	// 于是"身份不一致"的判据变成"宿主解析出的模块有没有提供 Host"，而不再是比较两个函数引用——
-	// 我们用的是宿主给的那个类，天然就是同一份模块实例。
-	// 0.2 没有这个类：退回该代自己的身份判据（同一份模块的 `apply`/`Config`），挂载走
-	// `ctx.plugin()` + `connectionStatusOf(fiber)`（见 mcp-connection-fiber.js）。
 	const HostClass = resolvedMcp.McpClientHost;
-	const usesHostClass = typeof HostClass === "function";
-	if (!usesHostClass && (resolvedMcp.apply !== mcpClient.apply || resolvedMcp.Config !== mcpClient.Config)) throw mismatch("MCP entry");
+	if (typeof HostClass !== "function") throw mismatch("McpClientHost");
 	// Cordis traces methods with proxies; their prototype still carries the real
 	// constructor. Check the service actually provided, not a loader candidate.
 	const toolsConstructor = toolsServiceOf(ctx)?.constructor?.prototype?.constructor;
@@ -260,7 +298,7 @@ async function prepareConnectionContext(ctx, connectionCtx, scopeKey, scopeMod, 
 	// key; Cordis makes outer disposal await this child and its MCP connection.
 	const preparedCtx = mcpScope.scopeOf(connectionCtx) === scopeKey ? connectionCtx : mcpScope.createScope(connectionCtx, scopeKey).ctx;
 	if (mcpScope.scopeOf(preparedCtx) !== scopeKey || toolsScope.scopeOf(preparedCtx) !== scopeKey) throw mismatch("nested scope");
-	return { context: preparedCtx, HostClass: usesHostClass ? HostClass : undefined, clientModule: usesHostClass ? undefined : resolvedMcp };
+	return { context: preparedCtx, HostClass };
 }
 
 async function createSharedConnection(ctx, cell, server, clientConfig, isCurrent) {
@@ -279,24 +317,13 @@ async function createSharedConnection(ctx, cell, server, clientConfig, isCurrent
 			await scoped.dispose();
 			return undefined;
 		}
-		// 官方 Host 在**隔离过 `mcpClientHost` 的上下文**上挂载：服务名固定，不隔离就撞
-		// （W0 E3 实测）。作用域仍是唯一的工具隔离单位，工具按该上下文的 scope key 注册。
-		// 0.2 没有 Host 类：走该代公开的 `ctx.plugin()` + `connectionStatusOf(fiber)`。
-		hosted = prepared.HostClass !== undefined
-			? createHostedConnection({
-				connectionCtx,
-				clientConfig,
-				serverName: server.name,
-				wsPath,
-				HostClass: prepared.HostClass,
-			})
-			: mountMcpClientFiber({
-				connectionCtx,
-				clientModule: prepared.clientModule,
-				clientConfig,
-				serverName: server.name,
-				wsPath,
-			});
+		hosted = createHostedConnection({
+			connectionCtx,
+			clientConfig,
+			serverName: server.name,
+			wsPath,
+			HostClass: prepared.HostClass,
+		});
 	} catch (error) {
 		await scoped.dispose();
 		throw error;
@@ -587,14 +614,23 @@ async function reconcileWorkspaceConnections(ctx, wsPath, { creatingAgent, signa
 	let forceReconnect = reconnect;
 	let readyDeadline;
 	while (active()) {
-		const config = await readWorkspaceConfigCached(ctx, wsPath);
+		let config;
+		try {
+			config = await readWorkspaceConfigCached(ctx, wsPath);
+		} catch (error) {
+			if (reconnect !== undefined) throw error;
+			const message = String(error?.message ?? error);
+			ctx.logger?.warn?.(`mcp-manager: 读取项目配置失败，跳过连接对齐 ${wsPath}: ${message}`);
+			return { retired: [...retired], remounted: 0, config: { status: "read-failed", error: message } };
+		}
 		const isCurrent = () => active() && workspaceSnapshotIsCurrent(ctx, wsPath, config);
 		if (!isCurrent()) continue;
 		if (config.error) {
 			if (reconnect !== undefined) throw new Error(config.error);
 			ctx.logger?.warn?.(`mcp-manager: 项目配置无效，跳过连接对齐 ${wsPath}: ${config.error}`);
-			break;
+			return { retired: [...retired], remounted: 0, config: { status: "invalid", error: config.error } };
 		}
+		const configResult = config.missing ? { status: "absent" } : { status: "valid", version: config.version };
 		if (reconnect !== undefined && !config.servers.some((server) => server.name === reconnect)) {
 			throw new Error(`项目配置里没有这个 MCP：${reconnect}`);
 		}
@@ -627,9 +663,9 @@ async function reconcileWorkspaceConnections(ctx, wsPath, { creatingAgent, signa
 			if (entry) releaseSharedConnection(ctx, entry);
 			if (!isCurrent()) continue;
 		}
-		return { retired: [...retired], remounted };
+		return { retired: [...retired], remounted, config: configResult };
 	}
-	return { retired: [...retired], remounted: 0 };
+	return { retired: [...retired], remounted: 0, config: { status: "cancelled" } };
 }
 function agentSlotIndex(ctx, agent) {
 	const slotsByAgent = hostStateOf(ctx).projectSlots;
@@ -685,6 +721,25 @@ function disposeProjectSlot(slot) {
 // 所以每注册一个工具都会同步再排一轮重算。这里不抑制那批事件（见 reconcileSessionProjectTools），
 // 靠的是本条重算的**幂等性**：注册项在 register 返回后立刻落进 projected，重入的一轮因此在哨兵
 // 处短路，不会对同一个名字再注册一次。
+function admittedDefinitionMap(ctx, agent) {
+	const tools = toolsServiceOf(ctx);
+	if (typeof tools?.getAll !== "function") return undefined;
+	try {
+		return new Map(tools.getAll(agent).map((definition) => [definition?.name, definition]));
+	} catch {
+		return null;
+	}
+}
+function applyProjectVisibility(ctx, slot) {
+	const { agent } = slot;
+	const visibility = hostStateOf(ctx).toolVisibility;
+	const visible = (name) => (typeof visibility === "function" ? visibility(agent, name) : true);
+	for (const [name, projected] of slot.projected) {
+		if (visible(name)) continue;
+		try { withOwnToolMutation(ctx, () => projected.dispose()); } catch { /* noop */ }
+		slot.projected.delete(name);
+	}
+}
 function syncSessionProjectTools(ctx, slot) {
 	if (slot.disposed || slot.entry.released) return;
 	const { entry, agentCtx, agent } = slot;
@@ -713,9 +768,9 @@ function syncSessionProjectTools(ctx, slot) {
 			// 先撤旧定义再注册新定义（同一层里同名不能并存）。
 			if (projected !== undefined) {
 				slot.projected.delete(name);
-				try { projected.dispose(); } catch { /* noop */ }
+				try { withOwnToolMutation(ctx, () => projected.dispose()); } catch { /* noop */ }
 			}
-			const dispose = agentTools.register(def);
+			const dispose = withOwnToolMutation(ctx, () => agentTools.register(def));
 			slot.projected.set(name, { definition: def, dispose });
 		} catch (error) {
 			failed = true;
@@ -723,13 +778,29 @@ function syncSessionProjectTools(ctx, slot) {
 			ctx.logger?.warn?.(`mcp-manager: 项目 MCP ${entry.serverName} 工具 ${name} 注册失败: ${error?.message ?? error}`);
 		}
 	}
+	// 注册只把定义放进 Agent 层；它本身不能证明所选 root 会准入这个名字。只有公开的
+	// getAll(agent) 里出现同一身份（或带 origin 链的派生副本）时，才形成搜索准入证据。
+	const state = agentWorkspaceStates.get(agent);
+	if (state && toolCatalogFor(ctx).facts().shape === "registry"
+		&& [...slot.projected.values()].some((projected) => state.projectAdmissions.get(projected.definition) !== state.toolSearchEvidenceEpoch)) {
+		const admitted = admittedDefinitionMap(ctx, agent);
+		for (const [name, projected] of slot.projected) {
+			if (state.projectAdmissions.get(projected.definition) === state.toolSearchEvidenceEpoch) continue;
+			const visible = admitted?.get(name);
+			if (visible !== undefined && sameToolDefinition(visible, projected.definition)) {
+				state.projectAdmissions.set(projected.definition, state.toolSearchEvidenceEpoch);
+			}
+		}
+	}
+	// 证据刚建立后重算可见性；同一轮内先正常投射、证明准入，再按策略隐藏。
+	applyProjectVisibility(ctx, slot);
 	// 只在本轮全部成功、且确实拿到了工具时才清除失败记录。放在循环里清会让前一个工具刚记下的
 	// 失败被后一个工具的成功抹掉，于是面板看起来一切正常而会话实际缺工具。
 	if (!failed && slot.projected.size) clearWorkspaceMountError(entry.wsPath, entry.serverName);
 	// 撤掉已从共享连接消失的工具（服务器 tools/list_changed 或断连）。
 	for (const [name, projected] of slot.projected) {
 		if (present.has(name)) continue;
-		try { projected.dispose(); } catch { /* noop */ }
+		try { withOwnToolMutation(ctx, () => projected.dispose()); } catch { /* noop */ }
 		slot.projected.delete(name);
 	}
 }
@@ -751,18 +822,28 @@ function resyncAgentProjections(ctx, agent) {
 function workspaceConnectionDefinitions(ctx, wsPath) {
 	const bucket = hostStateOf(ctx).connections;
 	const out = [];
-	if (!bucket || typeof wsPath !== "string" || wsPath === "") return out;
+	if (!bucket || typeof wsPath !== "string" || wsPath === "") return { status: "ready", definitions: out };
 	const catalog = toolCatalogFor(ctx);
+	let unavailable;
 	for (const cell of bucket.values()) {
 		const entry = cell.entry;
 		if (!entry || entry.released || entry.wsPath !== wsPath) continue;
 		const owned = catalog.own(entry.scopeKey);
 		// 目录还没拿到宿主 dsh-scope 模块时归属判不了：跳过这条连接，而不是把"判不了"当"没有工具"。
 		// 下一次 tools/change 会重算，候选集不是一次性承诺。
-		if (!Array.isArray(owned)) continue;
-		for (const definition of owned) out.push(definition);
+		if (!Array.isArray(owned)) {
+			unavailable ??= { status: "unavailable", reason: "connection-ownership-unavailable" };
+			continue;
+		}
+		// 与投射/面板同一条归属口径（issue #38）：宿主在连接作用域里注册的三个共享资源工具
+		// （list_mcp_resources / list_mcp_resource_templates / read_mcp_resource）按定义身份
+		// 会被 `own()` 算进"本作用域自己的注册"，但它们不属于这台服务器。候选集若照单全收，
+		// 未发现资源工具就会以 `mcp__<server>__` 之外的裸名进入目录/搜索/守卫，并让
+		// `connectionDefinitions` 的代次哨兵退化成跨重连不变的共享定义。
+		if (typeof entry.serverName !== "string" || entry.serverName === "") continue;
+		for (const definition of serverOwnedDefinitions(owned, entry.serverName)) out.push(definition);
 	}
-	return out;
+	return unavailable ?? { status: "ready", definitions: out };
 }
 // 撤回某 app root 下所有存活会话的项目工具投射并释放引用（插件 HMR/卸载时调用）。
 // 不撤的话，运行中会话的工具定义仍指向已被销毁的共享连接（僵尸工具）。
@@ -985,13 +1066,36 @@ function readConnectionTools(ctx, entry) {
 // Note: 按定义身份隔离继承项，不能用前缀或同名条目充当归属 — .agents/notes/implemented/2026-11-23-project-tool-definition-ownership.md
 // 0.3：连接作用域自己的注册 = 该作用域可见集合 减去 全局可见集合（按定义身份做差）。
 // 这条读法**不依赖名字前缀**——前缀只能选候选，不能证明归属（W0 E2 实测同身份可用）。
-function connectionDefinitions(ctx, { scopeKey }) {
-	const definitions = new Map();
+//
+// 但"连接作用域里的定义"≠"这台服务器的工具"：宿主 `@deepseek-ai/dsh-mcp-resources` 在
+// **第一个 resource provider 所在作用域** 顺带注册三个共享资源工具（`list_mcp_resources`、
+// `list_mcp_resource_templates`、`read_mcp_resource`），mcp-client 又是在连接作用域里调用
+// `mcpResources.register()` 的。按定义身份做差会把它们算成这条连接自己的工具，于是每个项目
+// 连接各带一份同名定义，第二条连接把它们投影进 Agent 作用域时必然撞名（issue #38）；
+// 而且 `readConnectionTools` 的代次哨兵会取到这三个身份稳定的定义，重连换了一整代定义也
+// 判定"没变"，会话继续握着已关闭 client 上的旧工具。
+//
+// 归属仍按定义身份判（`own()`）；这里再加一条**命名空间**判据：MCP 对模型可见的工具名是
+// `mcp__<serverName>__<rawName>` 的纯函数（mcp-client README 的公开契约），连接只为自己的
+// 服务器注册工具；共享资源工具不带任何服务器前缀，因此不是任何连接的自有工具。前缀在这里
+// 用来**排除明确不属于该服务器的定义**，不是用来推断归属。
+//
+// 这条过滤是**唯一**一处：会话投射、面板、ToolSearch 候选集（workspaceConnectionDefinitions）
+// 都必须走它——少走一处就会让面板干净而候选集仍把宿主工具当项目工具。
+function serverOwnedDefinitions(owned, serverName) {
+	if (typeof serverName !== "string" || serverName === "") {
+		throw new Error("项目 MCP 连接缺少 serverName：无法划分该连接自己的工具命名空间");
+	}
+	const prefix = `mcp__${serverName}__`;
+	return owned.filter((definition) => typeof definition?.name === "string" && definition.name.startsWith(prefix));
+}
+function connectionDefinitions(ctx, { scopeKey, serverName }) {
 	const owned = toolCatalogFor(ctx).own(scopeKey);
 	// "读不到"不能当"空集"：空 Map 会被 settleScopeRead 读成"这条连接没有工具"，
 	// 进而影响 hadTools/终态判定。抛给调用方的故障路径，由 scopeReadFailed 如实记录。
 	if (!Array.isArray(owned)) throw new Error("项目工具归属暂不可读：宿主 dsh-scope 目录模块尚未就绪");
-	for (const definition of owned) definitions.set(definition.name, definition);
+	const definitions = new Map();
+	for (const definition of serverOwnedDefinitions(owned, serverName)) definitions.set(definition.name, definition);
 	return definitions;
 }
 // 一次读取的收支，两种投影共用：记「这条连接曾经有工具」，并按作用域隔离结论写/清诊断。
@@ -1158,9 +1262,10 @@ function workspaceRestrictErrorView(wsPath) {
 // 该项目当前有多少个会话持有项目作用域。共享连接下它不再是“撞名”的诊断线索（已不可能
 // 撞名），而是告知面板「这份连接当前被几个会话共用、何时会释放」——也就是配置何时才能生效。
 // 按 wsPath 统计而不区分 app root：与 mountErrors 一致，诊断对象是项目目录本身。
-function liveWorkspaceAgentCount(wsPath) {
+function liveWorkspaceAgentCount(ctx, wsPath) {
+	const root = appRoot(ctx);
 	let count = 0;
-	for (const state of agentWorkspaceStates.values()) if (state.wsPath === wsPath) count += 1;
+	for (const state of agentWorkspaceStates.values()) if (state.root === root && state.wsPath === wsPath) count += 1;
 	return count;
 }
 
@@ -1176,33 +1281,50 @@ function liveWorkspaceAgentCount(wsPath) {
 
 
 async function listWorkspaceRecords(ctx) {
-	try { return readWorkspaceRegistry(ctx).records; }
+	try {
+		const registry = readWorkspaceRegistry(ctx);
+		clearDiagnosticWarning(ctx, WORKSPACE_REGISTRY_WARNING_KEY);
+		return { ok: true, records: registry.records, paths: registry.paths };
+	}
 	catch (error) {
 		const message = error?.message ?? String(error);
 		const cause = error?.cause;
 		const detail = cause?.message ? `${message}: ${cause.message}` : message;
-		warnDiagnosticOnce(ctx, "workspaceRegistry.list()", `mcp-manager: 读取工作区注册表失败，项目标签页会显示为空：${detail}`);
-		return [];
+		warnDiagnosticOnce(
+			ctx,
+			WORKSPACE_REGISTRY_WARNING_KEY,
+			`mcp-manager: 读取工作区注册表失败，项目标签页暂时无法列出项目：${detail}`,
+		);
+		return {
+			ok: false,
+			records: [],
+			paths: [],
+			error: {
+				code: typeof error?.code === "string" && error.code !== "" ? error.code : "WORKSPACE_REGISTRY_READ_FAILED",
+				detail,
+				retryable: true,
+			},
+		};
 	}
 }
-// 显式写入授权使用 workspace-registry.js 的严格投影；列表读取只在 listWorkspaceRecords
-// 这一处把共享读取错误降级为空列表并告警。
+// 显式项目入口的读取与写入都使用 workspace-registry.js 的同一份规范化和授权；
+// listWorkspaceRecords 只负责把故障转换成可重试的结构化状态。
 
-// 「本插件只写自己认识的工作区」这条不变量在这里表达**一次**。写一个工作区的配置与读一个目录的
-// 配置不是同一件事：只按 canonical 路径写，等于把「往任意目录写 `.dsh/mcp.json`」暴露给浏览器，
-// 而那是与「读任意文件」完全不同量级的能力。
-function assertRegisteredWorkspace(ctx, wsPath) {
-	if (!registeredWorkspacePaths(ctx).includes(wsPath)) throw new Error("目标工作区不在已注册的工作区列表里：请先在 DSH 中打开它一次");
-}
 // 所有会落盘 <工作区>/.dsh/mcp.json 的 Remote 的唯一入口（`withWorkspaceWrite` 留在模块内，
 // 不再对外导出——它是串行化本身，不构成对"能写哪里"的授权）。校验放在排队之前：未注册的路径
 // 连队列都不该进（也省得为一个不存在的目标建一条写队列）。
 function withRegisteredWorkspaceWrite(ctx, wsPath, operation) {
 	assertRegisteredWorkspace(ctx, wsPath);
 	return withWorkspaceWrite(wsPath, async () => {
+		assertRegisteredWorkspace(ctx, wsPath);
 		const config = await readWorkspaceConfig(wsPath, readFile);
 		if (config.error) throw new Error(config.error);
-		return operation(config, (changes) => writeWorkspaceConfigFile(wsPath, config, changes));
+		return operation(config, (changes) => writeWorkspaceConfigFile(
+			wsPath,
+			config,
+			changes,
+			() => assertRegisteredWorkspace(ctx, wsPath),
+		));
 	});
 }
 async function readWorkspaceConfigCached(ctx, wsPath) {
@@ -1232,7 +1354,7 @@ function workspaceSnapshotIsCurrent(ctx, wsPath, config) {
 	return latest?.config.version === config.version;
 }
 // Note: 原文、计划与提交版本绑定同一项目快照 —— .agents/notes/implemented/2026-11-23-workspace-config-ownership.md
-async function writeWorkspaceConfigFile(wsPath, config, { servers = config.servers, exclude, toolLoading }) {
+async function writeWorkspaceConfigFile(wsPath, config, { servers = config.servers, exclude, toolLoading }, beforeCommit) {
 	await writeWorkspaceConfig(
 		wsPath,
 		{ servers, exclude, toolLoading, previous: config.raw },
@@ -1241,6 +1363,7 @@ async function writeWorkspaceConfigFile(wsPath, config, { servers = config.serve
 			if (workspaceConfigVersion(current) !== config.version) {
 				throw new Error("FS_STALE_VERSION: 项目 MCP 配置在读取后已更改，请刷新后重试");
 			}
+			beforeCommit?.();
 			await writeFileAtomic(path, text, { mode: 0o600 });
 			// 在锁内推进缓存代次，解锁后读者不可能命中写入前的快照。
 			workspaceWriteEntry(wsPath).stamp += 1;
@@ -1327,141 +1450,480 @@ function denyForExclude(ctx, exclude) {
 	bucket.set(cacheKey, deny);
 	return deny;
 }
+function createRestrictSlot() {
+	return {
+		disposer: undefined,
+		retired: [],
+		key: undefined,
+		denied: new Set(),
+		basis: new Map(),
+	};
+}
+function clearRestrictSlot(slot) {
+	slot.key = undefined;
+	slot.denied = new Set();
+	slot.basis = new Map();
+}
+function retryRestrictReleases(slot, wrap = (operation) => operation()) {
+	const remaining = [];
+	let firstError;
+	for (const dispose of slot.retired) {
+		try { wrap(dispose); } catch (error) { remaining.push(dispose); firstError ??= error; }
+	}
+	slot.retired = remaining;
+	return firstError;
+}
+function reconcileRestrictSlot(slot, wrap) {
+	const error = retryRestrictReleases(slot, wrap);
+	// key/denied/basis describe the restriction the host may still be enforcing.
+	// Only after the active disposer and every retired one are gone is it safe to clear them.
+	if (error === undefined && slot.disposer === undefined) clearRestrictSlot(slot);
+	return error;
+}
+function retireRestrictSlot(slot, wrap) {
+	if (slot.disposer) {
+		slot.retired.push(slot.disposer);
+		slot.disposer = undefined;
+	}
+	return reconcileRestrictSlot(slot, wrap);
+}
+function replaceRestrictSlot(slot, { mount, key, denied, basis = new Map() }, wrap = (operation) => operation()) {
+	const previous = slot.disposer;
+	// Mount first: if the host rejects the replacement, the old active
+	// restriction and its metadata remain untouched.
+	const mounted = wrap(mount);
+	slot.disposer = mounted;
+	slot.key = key;
+	slot.denied = new Set(denied);
+	slot.basis = new Map(basis);
+	if (previous) slot.retired.push(previous);
+	return slot.retired.length > 0 ? reconcileRestrictSlot(slot, wrap) : undefined;
+}
 function applyWorkspaceRestrict(ctx, agentCtx, agent, exclude) {
 	const state = agentWorkspaceStates.get(agent);
-	if (!state) return;
+	if (!state) return false;
+	const slot = state.workspaceRestrict;
+	const own = (operation) => withOwnToolMutation(ctx, operation);
 	const deny = denyForExclude(ctx, exclude);
 	// key 基于展开后的 deny 工具名：全局工具集变化或 exclude 变化都会触发重算。
 	const key = JSON.stringify(deny);
-	if (state.restrictKey === key) {
-		state.excludeDeny = new Set(deny);
-		return;
+	const pendingError = reconcileRestrictSlot(slot, own);
+	if (slot.disposer !== undefined && slot.key === key) {
+		slot.denied = new Set(deny);
+		if (pendingError) recordWorkspaceRestrictError(ctx, state.wsPath, deny, pendingError);
+		else clearWorkspaceRestrictError(state.wsPath);
+		return false;
 	}
-	if (state.restrictDisposer) { try { state.restrictDisposer(); } catch { /* noop */ } state.restrictDisposer = undefined; }
 	if (!deny.length) {
-		state.restrictKey = key;
-		state.excludeDeny = new Set();
+		const hadRestriction = slot.disposer !== undefined || slot.retired.length > 0 || slot.key !== undefined;
+		const error = retireRestrictSlot(slot, own);
+		if (error) {
+			recordWorkspaceRestrictError(ctx, state.wsPath, [], error);
+			ctx.logger?.warn?.(`mcp-manager: 释放项目 exclude 限制失败: ${error?.message ?? error}`);
+			return true;
+		}
 		clearWorkspaceRestrictError(state.wsPath);
-		return;
+		return hadRestriction;
 	}
 	try {
-		state.restrictDisposer = agentCtx.tools.restrict({ deny });
-		// 仅在 restrict 真正生效后记账：先记账会让抛错的这次被误认为已应用，
-		// 之后同一 deny 因 key 命中被跳过，限制永远补不上。
-		state.restrictKey = key;
-		state.excludeDeny = new Set(deny);
-		clearWorkspaceRestrictError(state.wsPath);
+		const releaseError = replaceRestrictSlot(slot, {
+			mount: () => agentCtx.tools.restrict({ deny }),
+			key,
+			denied: deny,
+		}, own);
+		if (releaseError) {
+			recordWorkspaceRestrictError(ctx, state.wsPath, deny, releaseError);
+			ctx.logger?.warn?.(`mcp-manager: 旧项目 exclude 限制释放失败，已保留重试: ${releaseError?.message ?? releaseError}`);
+		} else {
+			clearWorkspaceRestrictError(state.wsPath);
+		}
+		return true;
 	} catch (error) {
-		state.restrictKey = undefined;
 		recordWorkspaceRestrictError(ctx, state.wsPath, deny, error);
 		ctx.logger?.warn?.(`mcp-manager: restrict(${deny.join(", ")}) 失败: ${error?.message ?? error}`);
+		return true;
 	}
 }
 // ---------- 0.3 Native 继承层 ToolSearch 隐藏（per-agent 独立 restrict）----------
 // 与 workspace exclude 的 restrict **完全分离**：两条 disposer 各自释放，多条 restrict 由宿主取交集。
 // 只处理继承层工具（全局 Loader MCP / 内置 / 条件工具）；项目工具走注册集合（isVisibleFor）。
-// 一旦该 Agent 被观测为 PTC，立刻释放这条 restrict（PTC 绑定必须保持完整）。
-function releaseToolSearchRestrict(state) {
-	if (state.toolSearchRestrictDisposer) {
-		try { state.toolSearchRestrictDisposer(); } catch { /* noop */ }
-		state.toolSearchRestrictDisposer = undefined;
+// 一旦该 Agent 被观测为 PTC 或搜索入口不被宿主 root 准入，立刻释放这条 restrict。
+const sameToolDefinition = (left, right) => definitionIsDerivedFrom(left, right) || definitionIsDerivedFrom(right, left);
+
+function readHostRootDefinitions(ctx, viewer) {
+	const tools = toolsServiceOf(ctx);
+	if (typeof tools?.getAll !== "function") {
+		return { status: "unavailable", reason: "tools-get-all-unavailable" };
 	}
-	state.toolSearchRestrictKey = undefined;
-	state.toolSearchDenied = new Set();
+	try {
+		const definitions = tools.getAll(viewer);
+		if (!Array.isArray(definitions)) {
+			return { status: "failed", reason: "tools-get-all-not-array" };
+		}
+		return { status: "ready", definitions };
+	} catch (error) {
+		return { status: "failed", reason: "tools-get-all-failed", error: String(error?.message ?? error) };
+	}
+}
+
+function catalogParentOf(ctx, agent) {
+	const catalog = toolCatalogFor(ctx);
+	const info = typeof catalog.parentOf === "function" ? catalog.parentOf(agent) : { available: false };
+	return info?.available ? info : null;
+}
+
+// 0.3 Native 的候选工具真值：所选 root 当前真准入的定义 + 本插件主动隐藏且仍被 root 准入的
+// 继承项 + 可证明 root 会接受的新项目定义。独立目录集合不能当候选，它不包含 root 的 allow 过滤。
+function nativeToolCandidates(ctx, agent) {
+	const catalog = toolCatalogFor(ctx);
+	const facts = catalog.facts();
+	if (facts.shape !== "registry") return { status: "unsupported", reason: "tools-shape-not-registry" };
+	const availability = catalogAvailability(facts);
+	if (availability !== "ready") {
+		return availability === "failed"
+			? { status: "failed", reason: "tool-catalog-initialization-failed" }
+			: { status: "waiting", reason: "tool-catalog-not-ready" };
+	}
+	const state = agentWorkspaceStates.get(agent);
+	const parentInfo = catalogParentOf(ctx, agent);
+	if (parentInfo === null) return { status: "unavailable", reason: "scope-parent-unavailable" };
+	const actualRead = readHostRootDefinitions(ctx, agent);
+	if (actualRead.status !== "ready") return actualRead;
+	const baseRead = readHostRootDefinitions(ctx, parentInfo.parent);
+	if (baseRead.status !== "ready") return { ...baseRead, reason: "parent-" + baseRead.reason };
+	const actual = actualRead.definitions;
+	const base = baseRead.definitions;
+	const byName = new Map();
+	for (const definition of actual) byName.set(definition.name, definition);
+	if (state) {
+		const excluded = state.workspaceRestrict.denied;
+		const active = state.toolSearchRestrict;
+		for (const name of [...active.basis.keys()]) {
+			if (!active.denied.has(name)) { active.basis.delete(name); continue; }
+			if (excluded.has(name) || byName.has(name)) continue;
+			const current = base.find((definition) => definition?.name === name);
+			if (current === undefined) continue;
+			const basis = active.basis.get(name);
+			if (!sameToolDefinition(current, basis)) continue;
+			byName.set(name, current);
+		}
+	}
+	const projectRead = workspaceConnectionDefinitions(ctx, state?.wsPath ?? null);
+	if (projectRead.status !== "ready") return projectRead;
+	const projectDefinitions = projectRead.definitions;
+	if (state) {
+		for (const definition of projectDefinitions) {
+			if (state.projectAdmissions.get(definition) !== state.toolSearchEvidenceEpoch) continue;
+			const current = byName.get(definition.name);
+			// 同名项只采用当前 Agent 实际观察到的身份；项目证明不能把继承项“洗”成另一版。
+			if (current === undefined || sameToolDefinition(current, definition)) byName.set(definition.name, definition);
+		}
+	}
+	return { status: "ready", definitions: [...byName.values()] };
+}
+
+function noteToolSearchRestriction(state, status, reason, denyCount, error) {
+	if (!state) return;
+	state.toolSearchRestriction = {
+		status,
+		reason,
+		denyCount: denyCount ?? state.toolSearchRestrict?.denied?.size ?? 0,
+		...(error === undefined ? {} : { error: String(error?.message ?? error) }),
+	};
 }
 function denyForToolSearch(ctx, agent, state, deferredNames) {
 	const catalog = toolCatalogFor(ctx);
-	if (catalog.facts().shape !== "registry") return [];
-	if (typeof deferredNames?.has !== "function" || deferredNames.size === 0) return [];
-	const agentDefs = new Map(catalog.definitions(agent).map((definition) => [definition.name, definition]));
+	if (catalog.facts().shape !== "registry") return { deny: [], basis: new Map() };
+	if (typeof deferredNames?.has !== "function" || deferredNames.size === 0) return { deny: [], basis: new Map() };
+	const parentInfo = catalogParentOf(ctx, agent);
 	const inherited = catalog.inheritedDefinitions(agent);
-	if (!Array.isArray(inherited)) return null; // 父链/目录读不到：保持现状，不猜
+	if (parentInfo === null || !Array.isArray(inherited)) return null; // 父链/目录读不到：保持现状，不猜
+	const baseRead = readHostRootDefinitions(ctx, parentInfo.parent);
+	const actualRead = readHostRootDefinitions(ctx, agent);
+	if (baseRead.status !== "ready" || actualRead.status !== "ready") return null;
+	const base = baseRead.definitions;
+	const actual = actualRead.definitions;
+	const actualByName = new Map(actual.map((definition) => [definition.name, definition]));
 	const inheritedByName = new Map(inherited.map((definition) => [definition.name, definition]));
-	const projectNames = new Set(workspaceConnectionDefinitions(ctx, state.wsPath).map((definition) => definition.name));
-	const excluded = state.excludeDeny ?? new Set();
+	const baseByName = new Map(base.map((definition) => [definition.name, definition]));
+	const projectRead = workspaceConnectionDefinitions(ctx, state.wsPath);
+	if (projectRead.status !== "ready") return null;
+	const projectDefinitions = projectRead.definitions;
+	const excluded = state.workspaceRestrict?.denied ?? new Set();
+	const activeRestrict = state.toolSearchRestrict;
+	// 当前 restrict 生效时，被本插件隐藏的继承项不会出现在 root 的可见集里。上一轮已经
+	// 绑定到同一 base 定义、且仍属于本插件 deny 的项，和实际可见项一样都是本轮观察事实；
+	// 不能因此把它们误判为“root 不再准入”并在每轮释放/重挂。
+	for (const [name, basisDef] of activeRestrict?.basis ?? []) {
+		if (!activeRestrict.denied?.has(name)) continue;
+		const current = baseByName.get(name);
+		if (current !== undefined && sameToolDefinition(current, basisDef)) actualByName.set(name, current);
+	}
 	const deny = [];
+	const basis = new Map();
 	for (const name of deferredNames) {
-		if (excluded.has(name) || projectNames.has(name)) continue;
-		const parent = inheritedByName.get(name);
-		if (parent === undefined) continue;
-		const own = agentDefs.get(name);
-		// Agent 自己作用域上的注册（或同名遮蔽者）不受 restrict 影响：跳过而不是假装藏住。
-		if (own !== undefined && own !== parent) continue;
+		if (excluded.has(name)) continue;
+		const actualDef = actualByName.get(name);
+		if (actualDef === undefined) continue;
+		// Agent own 层的项目定义不受 per-agent restrict 影响，由具名可见性钩子负责隐藏。
+		if (projectDefinitions.some((definition) => sameToolDefinition(actualDef, definition))) continue;
+		const inheritedDef = inheritedByName.get(name);
+		const baseDef = baseByName.get(name);
+		if (inheritedDef === undefined || baseDef === undefined) continue;
+		if (!sameToolDefinition(inheritedDef, baseDef)) continue;
+		if (!sameToolDefinition(actualDef, baseDef)) continue;
 		deny.push(name);
+		basis.set(name, baseDef);
 	}
 	deny.sort();
-	return deny;
+	return { deny, basis };
 }
 function syncToolSearchRestrict(ctx, agent, state, nativeDeferral) {
-	if (!state) return;
+	if (!state) return false;
 	const catalog = toolCatalogFor(ctx);
-	if (catalog.facts().shape !== "registry") return;
-	if (nativeDeferral === undefined) return; // 投影未就绪/视图不可读：保持现状，等下一轮对齐
-	if (nativeDeferral.mode !== "native") {
-		releaseToolSearchRestrict(state);
-		return;
+	const slot = state.toolSearchRestrict;
+	const own = (operation) => withOwnToolMutation(ctx, operation);
+	let cleanupError = reconcileRestrictSlot(slot, own);
+	const note = (status, reason, denyCount, error) => {
+		noteToolSearchRestriction(state, status, reason, denyCount, error);
+		if (cleanupError !== undefined) {
+			state.toolSearchRestriction.releaseError = String(cleanupError?.message ?? cleanupError);
+		}
+	};
+	const release = () => {
+		const result = retireRestrictSlot(slot, own);
+		if (result === undefined) {
+			cleanupError = undefined;
+			return true;
+		}
+		cleanupError = result;
+		note("failed", "restrict-release-failed", slot.denied.size, result);
+		ctx.logger?.warn?.(`mcp-manager: 释放 ToolSearch 限制失败: ${result?.message ?? result}`);
+		return false;
+	};
+	const applyDeny = (deny, basis, reason) => {
+		const key = JSON.stringify(deny);
+		if (slot.disposer !== undefined && slot.key === key) {
+			slot.denied = new Set(deny);
+			slot.basis = new Map(basis);
+			note("applied", "unchanged", deny.length);
+			return;
+		}
+		if (!deny.length) {
+			if (!release()) return;
+			note("applied", reason, 0);
+			return;
+		}
+		try {
+			const releaseError = replaceRestrictSlot(slot, {
+				mount: () => agent.ctx.tools.restrict({ deny }),
+				key,
+				denied: deny,
+				basis,
+			}, own);
+			cleanupError = releaseError;
+			note("applied", reason, deny.length);
+			if (releaseError) {
+				ctx.logger?.warn?.(`mcp-manager: 旧 ToolSearch 限制释放失败，已保留重试: ${releaseError?.message ?? releaseError}`);
+			}
+		} catch (error) {
+			note("failed", "restrict-mount-failed", slot.denied.size, error);
+			ctx.logger?.warn?.(`mcp-manager: ToolSearch restrict(${deny.join(", ")}) 失败: ${error?.message ?? error}`);
+		}
+	};
+	if (catalog.facts().shape !== "registry") {
+		if (!release()) return true;
+		note("released", "tools-shape-not-registry", 0);
+		return true;
 	}
-	const deny = denyForToolSearch(ctx, agent, state, nativeDeferral.deferred);
-	if (deny === null) return;
-	const key = JSON.stringify(deny);
-	if (state.toolSearchRestrictKey === key) {
-		state.toolSearchDenied = new Set(deny);
-		return;
+	if (nativeDeferral === undefined) {
+		note("waiting", "deferral-unavailable");
+		return false; // 投影未就绪/视图不可读：保持现状，等下一轮对齐
 	}
-	if (state.toolSearchRestrictDisposer) {
-		try { state.toolSearchRestrictDisposer(); } catch { /* noop */ }
-		state.toolSearchRestrictDisposer = undefined;
+	const status = nativeDeferral.status ?? "ready";
+	if (status === "waiting" || status === "unavailable" || status === "pending") {
+		note("waiting", nativeDeferral.reason ?? status);
+		return nativeDeferral.observed === true;
 	}
-	if (!deny.length) {
-		state.toolSearchRestrictKey = key;
-		state.toolSearchDenied = new Set();
-		return;
+	if (status === "entry-suppressed" && nativeDeferral.mode === "native"
+		&& typeof nativeDeferral.suppressToolName === "string" && nativeDeferral.suppressToolName !== "") {
+		applyDeny([nativeDeferral.suppressToolName], new Map(), "guidance-not-preserved");
+		return true;
 	}
-	try {
-		state.toolSearchRestrictDisposer = agent.ctx.tools.restrict({ deny });
-		state.toolSearchRestrictKey = key;
-		state.toolSearchDenied = new Set(deny);
-	} catch (error) {
-		state.toolSearchRestrictKey = undefined;
-		state.toolSearchDenied = new Set();
-		ctx.logger?.warn?.(`mcp-manager: ToolSearch restrict(${deny.join(", ")}) 失败: ${error?.message ?? error}`);
+	if (nativeDeferral.mode !== "native" || status === "entry-unavailable" || nativeDeferral.entryUnavailable === true) {
+		const reason = nativeDeferral.mode !== "native" ? "mode-not-native" : "entry-unavailable";
+		if (!release()) return true;
+		note("released", reason, 0);
+		return true;
 	}
+	const resolved = denyForToolSearch(ctx, agent, state, nativeDeferral.deferred);
+	if (resolved === null) {
+		note("waiting", "admission-evidence-unavailable");
+		return false;
+	}
+	const { deny, basis } = resolved;
+	applyDeny(deny, basis, deny.length ? "restrict-mounted" : "no-inherited-candidates");
+	return true;
 }
-function setToolSearchDeferralProvider(ctx, provider) {
-	hostStateOf(ctx).toolSearchDeferralProvider = typeof provider === "function" ? provider : undefined;
+function setToolSearchRuntimeProvider(ctx, provider) {
+	hostStateOf(ctx).toolSearchRuntimeProvider = provider !== null && typeof provider === "object" ? provider : undefined;
 }
 function toolSearchDeniedNamesFor(agent) {
-	return agentWorkspaceStates.get(agent)?.toolSearchDenied ?? new Set();
+	return agentWorkspaceStates.get(agent)?.toolSearchRestrict?.denied ?? new Set();
 }
 function workspaceExcludedToolNamesFor(agent) {
-	return agentWorkspaceStates.get(agent)?.excludeDeny ?? new Set();
+	return agentWorkspaceStates.get(agent)?.workspaceRestrict?.denied ?? new Set();
+}
+// ToolSearch restrict 与 CUA 指引共用的单一同步实现（两件事各自失败记账、互不短路）。
+function syncAgentToolSearch(ctx, agent, state) {
+	const provider = hostStateOf(ctx).toolSearchRuntimeProvider;
+	if (!state) return false;
+	let observed = false;
+	if (typeof provider?.nativeDeferralFor === "function") {
+		try {
+			const deferral = provider.nativeDeferralFor(agent);
+			if (deferral !== undefined) observed = syncToolSearchRestrict(ctx, agent, state, deferral);
+			else noteToolSearchRestriction(state, "waiting", "deferral-unavailable");
+		} catch (error) {
+			noteToolSearchRestriction(state, "failed", "deferral-read-failed", state.toolSearchRestrict?.denied?.size ?? 0, error);
+			ctx.logger?.warn?.(`mcp-manager: 同步 ToolSearch restrict 失败: ${error?.message ?? error}`);
+		}
+	} else noteToolSearchRestriction(state, "waiting", "runtime-provider-unavailable");
+	try { provider?.syncCuaGuidanceFor?.(agent); } catch (error) {
+		ctx.logger?.warn?.(`mcp-manager: 同步 CUA 指引策略失败: ${error?.message ?? error}`);
+	}
+	return observed;
+}
+function syncProjectSlotsForAgent(ctx, agent) {
+	const slots = hostStateOf(ctx).projectSlots.get(agent);
+	if (!slots) return;
+	for (const slot of [...slots.values()]) {
+		try { syncSessionProjectTools(ctx, slot); } catch (error) {
+			ctx.logger?.warn?.(`mcp-manager: 同步项目工具投射失败: ${error?.message ?? error}`);
+		}
+	}
+}
+function applyProjectVisibilityForAgent(ctx, agent) {
+	const slots = hostStateOf(ctx).projectSlots.get(agent);
+	if (!slots) return;
+	for (const slot of [...slots.values()]) {
+		try { applyProjectVisibility(ctx, slot); } catch (error) {
+			ctx.logger?.warn?.(`mcp-manager: 同步项目工具投射失败: ${error?.message ?? error}`);
+		}
+	}
+}
+/**
+ * One per-agent visibility transaction. A stale host observation is refreshed
+ * by retiring the plugin restriction first, syncing project admissions, then
+ * recomputing the restriction from fresh evidence. If evidence stays unknown,
+ * the previous restriction is restored before returning and stale remains set.
+ */
+function recomputeAgentToolVisibility(ctx, agent, state) {
+	if (!state) return;
+	const wasStale = state.toolSearchEvidenceStale === true;
+	if (wasStale && state.toolSearchRefreshing === true) return;
+	if (!wasStale) {
+		syncProjectSlotsForAgent(ctx, agent);
+		syncAgentToolSearch(ctx, agent, state);
+		return;
+	}
+	const slot = state.toolSearchRestrict;
+	const own = (operation) => withOwnToolMutation(ctx, operation);
+	const previousRestriction = {
+		key: slot.key,
+		denied: new Set(slot.denied),
+		basis: new Map(slot.basis),
+	};
+	state.projectAdmissions.clear();
+	if (slot.disposer || slot.retired.length > 0) {
+		const released = retireRestrictSlot(slot, own);
+		if (released !== undefined) {
+			noteToolSearchRestriction(state, "failed", "restrict-release-failed", previousRestriction.denied.size, released);
+			ctx.logger?.warn?.(`mcp-manager: 刷新证据前释放 ToolSearch 限制失败: ${released?.message ?? released}`);
+			return;
+		}
+	}
+	state.toolSearchRefreshing = true;
+	let observed = false;
+	try {
+		// Project tools are registered before visibility is applied, so their
+		// current admissions are observed while the plugin restriction is absent.
+		syncProjectSlotsForAgent(ctx, agent);
+		observed = syncAgentToolSearch(ctx, agent, state);
+	} catch (error) {
+		noteToolSearchRestriction(state, "failed", "visibility-recompute-failed", previousRestriction.denied.size, error);
+		ctx.logger?.warn?.(`mcp-manager: ToolSearch 可见性重算失败: ${error?.message ?? error}`);
+	} finally {
+		state.toolSearchRefreshing = false;
+	}
+	// 释放和重新观察在同一同步事务内；读取不到时立即恢复旧 deny，不留事件循环窗口。
+	if (previousRestriction.denied.size > 0
+		&& (state.toolSearchRestriction?.status === "waiting" || state.toolSearchRestriction?.status === "failed")) {
+		try {
+			const releaseError = replaceRestrictSlot(slot, {
+				mount: () => agent.ctx.tools.restrict({ deny: [...previousRestriction.denied] }),
+				key: previousRestriction.key,
+				denied: previousRestriction.denied,
+				basis: previousRestriction.basis,
+			}, own);
+			noteToolSearchRestriction(
+				state,
+				"waiting",
+				state.toolSearchRestriction?.reason ?? "admission-evidence-unavailable",
+				previousRestriction.denied.size,
+			);
+			if (releaseError) state.toolSearchRestriction.releaseError = String(releaseError?.message ?? releaseError);
+		} catch (error) {
+			noteToolSearchRestriction(state, "failed", "restore-after-refresh-failed", 0, error);
+		}
+	}
+	state.toolSearchEvidenceStale = !observed;
+	applyProjectVisibilityForAgent(ctx, agent);
+}
+/** Retry a stale host-observation refresh from search / request preparation. */
+function refreshToolSearchEvidence(ctx, agent) {
+	const state = agentWorkspaceStates.get(agent);
+	if (!state || state.root !== appRoot(ctx) || state.toolSearchEvidenceStale !== true) return false;
+	resyncAllLiveAgents(ctx, { agent });
+	return true;
 }
 /**
  * 单一同步出口：把所有存活 Agent（或指定的 agent/wsPath 子集）的项目工具投射与
  * 0.3 Native restrict 对齐一次。策略写入口、运行时重装与 discovery 提交都只调它。
  */
 function resyncAllLiveAgents(ctx, options = {}) {
+	const host = hostStateOf(ctx);
+	host.toolsChangeResyncDepth += 1;
+	try {
+		return resyncAllLiveAgentsBody(ctx, options);
+	} finally {
+		host.toolsChangeResyncDepth -= 1;
+		drainToolsChangeResync(ctx, host);
+	}
+}
+function resyncAllLiveAgentsBody(ctx, options) {
 	const { agent, wsPath } = options;
 	const stateRoot = appRoot(ctx);
-	const provider = hostStateOf(ctx).toolSearchDeferralProvider;
+	ensureLiveAgentsAdopted(ctx, agent);
 	const targets = agent !== undefined ? [agent] : [...agentWorkspaceStates.keys()];
 	for (const target of targets) {
 		const state = agentWorkspaceStates.get(target);
 		if (!state || state.root !== stateRoot) continue;
 		if (wsPath !== undefined && state.wsPath !== wsPath) continue;
-		const slots = hostStateOf(ctx).projectSlots.get(target);
-		if (slots) {
-			for (const slot of [...slots.values()]) {
-				try { syncSessionProjectTools(ctx, slot); } catch (error) {
-					ctx.logger?.warn?.(`mcp-manager: 同步项目工具投射失败: ${error?.message ?? error}`);
-				}
-			}
-		}
-		if (typeof provider === "function") {
-			try {
-				syncToolSearchRestrict(ctx, target, state, provider(target));
-			} catch (error) {
-				ctx.logger?.warn?.(`mcp-manager: 同步 ToolSearch restrict 失败: ${error?.message ?? error}`);
+		recomputeAgentToolVisibility(ctx, target, state);
+	}
+}
+function ensureLiveAgentsAdopted(ctx, agent) {
+	const stateRoot = appRoot(ctx);
+	const generation = currentAgentRuntimeGeneration(ctx);
+	if (generation) {
+		const listed = agent !== undefined ? [agent] : liveAgentsForHost(ctx).agents;
+		for (const target of listed) {
+			if (!target) continue;
+			const state = agentWorkspaceStates.get(target);
+			const status = generation.agentStatuses.get(target);
+			if (!state || state.root !== stateRoot || state.generation !== generation || status?.phase !== "adopted") {
+				void adoptAgentForGeneration(ctx, generation, target);
 			}
 		}
 	}
@@ -1474,39 +1936,72 @@ function resyncAllLiveAgents(ctx, options = {}) {
 // wsPath 省略时重算全部（tools/change 场景：全局工具集变了，所有会话的 deny 都要重新展开）。
 // 按 wsPath 分组：同一工作区的会话共用同一份配置，而这个函数每次 tools/change 都会跑一遍全部会话，
 // 逐个会话读配置就是 O(会话数) 次 stat（一次 200 个工具的注册会派发 200+ 次事件，issue #8）。
-async function reconcileWorkspaceRestricts(ctx, wsPath) {
+async function reconcileWorkspaceRestricts(ctx, wsPath, options = {}) {
 	const root = appRoot(ctx);
 	const byPath = new Map();
+	const recompute = new Set();
+	const onlyChanged = options.onlyChanged === true;
 	for (const [agent, state] of agentWorkspaceStates) {
 		// 多 app 同进程：别拿其他 app 的全局工具集去展开本 app 会话的 deny。
 		if (state.root !== root) continue;
 		if (!agent?.ctx) continue;
-		if (wsPath ? state.wsPath !== wsPath : !state.hasWorkspaceConfig) continue;
+		if (wsPath ? state.wsPath !== wsPath : false) continue;
 		const group = byPath.get(state.wsPath);
 		if (group) group.push(agent);
 		else byPath.set(state.wsPath, [agent]);
 	}
 	for (const [path, agents] of byPath) {
+		if (typeof path !== "string" || path === ""
+			|| agents.every((agent) => !agentWorkspaceStates.get(agent)?.hasWorkspaceConfig)) {
+			if (!onlyChanged) for (const agent of agents) recompute.add(agent);
+			continue;
+		}
 		let config;
 		try {
 			config = await readWorkspaceConfigCached(ctx, path);
-		} catch { continue; /* 下一次变化再重试 */ }
-		if (config.error || !workspaceSnapshotIsCurrent(ctx, path, config)) continue;
-		for (const agent of agents) {
-			try {
+		} catch (error) {
+			for (const agent of agents) {
 				const state = agentWorkspaceStates.get(agent);
 				if (!state) continue;
-				state.hasWorkspaceConfig = !config.missing;
-				applyWorkspaceRestrict(ctx, agent.ctx, agent, config.exclude);
-				// exclude 变化/全局工具集变化都可能改变 ToolSearch 的继承层隐藏集合。
-				const provider = hostStateOf(ctx).toolSearchDeferralProvider;
-				if (typeof provider === "function") {
-					try { syncToolSearchRestrict(ctx, agent, state, provider(agent)); } catch (error) {
-						ctx.logger?.warn?.(`mcp-manager: 同步 ToolSearch restrict 失败: ${error?.message ?? error}`);
-					}
-				}
-			} catch { /* 下一次变化再重试 */ }
+				state.projectConfig = { status: "read-failed", error: String(error?.message ?? error) };
+				if (!onlyChanged) recompute.add(agent);
+			}
+			continue;
 		}
+		if (config.error) {
+			for (const agent of agents) {
+				const state = agentWorkspaceStates.get(agent);
+				if (!state) continue;
+				state.projectConfig = { status: "invalid", error: config.error };
+				if (!onlyChanged) recompute.add(agent);
+			}
+			continue;
+		}
+		if (!workspaceSnapshotIsCurrent(ctx, path, config)) {
+			// Config changed during this read: do not apply a stale snapshot, but
+			// still let any stale host evidence finish its visibility transaction.
+			if (!onlyChanged) for (const agent of agents) recompute.add(agent);
+			continue;
+		}
+		for (const agent of agents) {
+			const state = agentWorkspaceStates.get(agent);
+			if (!state) continue;
+			let changed = false;
+			try {
+				state.hasWorkspaceConfig = !config.missing;
+				state.projectConfig = config.missing ? { status: "absent" } : { status: "valid", version: config.version };
+				changed = applyWorkspaceRestrict(ctx, agent.ctx, agent, config.exclude);
+			} catch (error) {
+				changed = true;
+				ctx.logger?.warn?.(`mcp-manager: 应用项目 exclude 失败，保留当前限制: ${error?.message ?? error}`);
+			}
+			if (!onlyChanged || changed) recompute.add(agent);
+		}
+	}
+	// Every entry point commits through the same visibility transaction; applying
+	// project exclude above only changes input and never performs a second sync.
+	for (const agent of recompute) {
+		if (agentWorkspaceStates.get(agent)?.root === root) resyncAllLiveAgents(ctx, { agent });
 	}
 }
 // 工具集变化时重算所有存活会话的项目工具投射（共享连接异步就绪/重连/工具增减）。这是生产
@@ -1531,19 +2026,46 @@ function reconcileSessionProjectTools(ctx) {
 // 这是「工具集可能变了」的**唯一**入口：生产上由 tools/change 监听器调用（宿主每次
 // register/dispose/restrict 都在同一 tick 里同步派发），夹具没有事件总线时直接调它，
 // 等价于派发了那次事件——所以它导出，而不是藏在模块里。
-function noteToolsChanged(ctx) {
+function noteToolsChanged(ctx, { external = true } = {}) {
 	const state = hostStateOf(ctx);
+	if (external) markToolSearchEvidenceStale(ctx);
 	const pending = state.toolsChangeFlush;
 	if (pending !== undefined) return pending;
+	// 同步事务内由本插件释放/重挂限制产生的 tools/change 只是自己的回声：事务已经在处理
+	// 这次结果，再排一轮相同事务会在持续读取失败时形成无限微任务循环。真正的外部变化
+	// （external=true）或事务期间被 withOwnToolMutation 捕获的额外交互仍会进入下一轮。
+	if (!external) return Promise.resolve();
+	if (state.toolsChangeResyncDepth > 0) {
+		state.toolsChangeResyncDirty = true;
+		return Promise.resolve();
+	}
+	return scheduleToolsChangeFlush(ctx, state);
+}
+function drainToolsChangeResync(ctx, state) {
+	if (state.toolsChangeResyncDepth !== 0 || state.toolsChangeResyncDirty !== true) return;
+	if (state.toolsChangeFlush !== undefined) return;
+	state.toolsChangeResyncDirty = false;
+	scheduleToolsChangeFlush(ctx, state);
+}
+function scheduleToolsChangeFlush(ctx, state) {
 	// 代次在**事件发生时**前进，而不是等微任务 flush：工具集在 emit 那一刻就已经变了
 	// （宿主每个 register/dispose/restrict 都在同一 tick 里同步 emit），任何紧接着的同步读
 	// 都必须看到新代次——否则它会枚举到新清单、却按旧代次缓存下来。
 	// 合并批次仍然只前进一次（上面那条 pending 短路），与旧语义「每轮合并一次」相同。
 	state.epoch += 1;
-	const flush = Promise.resolve().then(() => {
+	const flush = Promise.resolve().then(async () => {
 		state.toolsChangeFlush = undefined;
-		reconcileSessionProjectTools(ctx);
-		return reconcileWorkspaceRestricts(ctx);
+		state.toolsChangeResyncDepth += 1;
+		try {
+			// Apply the visibility transaction synchronously from current inputs
+			// before awaiting any workspace config I/O; the next request in this
+			// tick must not observe a stale half-refreshed restriction.
+			resyncAllLiveAgents(ctx);
+			await reconcileWorkspaceRestricts(ctx, undefined, { onlyChanged: true });
+		} finally {
+			state.toolsChangeResyncDepth -= 1;
+			drainToolsChangeResync(ctx, state);
+		}
 	});
 	state.toolsChangeFlush = flush;
 	return flush;
@@ -1622,42 +2144,182 @@ async function waitForConnectionReady(entry, deadline, signal) {
 	}
 }
 // 会话记录 + 生命周期归属：同一会话只登记一次。配置变更后的 reconcile 会重跑挂载路径，
-// 重复登记会把旧 state 连同它的 restrictDisposer 一起覆盖成孤儿（再也无人撤销那条 restrict）。
+// 重复登记会把旧 state 连同它限制槽里的 disposer 一起覆盖成孤儿（再也无人撤销那条 restrict）。
+function currentAgentRuntimeGeneration(ctx) {
+	const generation = hostStateOf(ctx).generation;
+	return generation?.active === true ? generation : undefined;
+}
+function liveAgentsForHost(ctx) {
+	const root = appRoot(ctx);
+	const tracked = [...agentWorkspaceStates]
+		.filter(([, state]) => state.root === root)
+		.map(([agent]) => agent);
+	const registry = agentsServiceOf(ctx);
+	if (!registry || typeof registry.list !== "function") {
+		return { status: "unavailable", reason: "agents-service-unavailable", agents: tracked };
+	}
+	let listed;
+	try {
+		listed = registry.list();
+	} catch (error) {
+		ctx.logger?.warn?.(`mcp-manager: 枚举宿主存活 Agent 失败: ${error?.message ?? error}`);
+		return { status: "failed", reason: "agents-list-failed", error: String(error?.message ?? error), agents: tracked };
+	}
+	if (!Array.isArray(listed)) {
+		return { status: "failed", reason: "agents-list-not-array", agents: tracked };
+	}
+	const agents = new Set(tracked);
+	for (const agent of listed) {
+		if (!agent || typeof agent !== "object") continue;
+		if (agent.ctx && rootContextOf(agent.ctx) !== root) continue;
+		agents.add(agent);
+	}
+	return { status: "ready", agents: [...agents] };
+}
+function setGenerationAgentStatus(generation, agent, phase, detail = {}) {
+	if (!generation || !agent) return;
+	generation.agentStatuses.set(agent, { phase, ...detail });
+}
 function ensureAgentWorkspaceState(ctx, agentCtx, agent, wsPath) {
+	const root = appRoot(ctx);
 	const existing = agentWorkspaceStates.get(agent);
-	if (existing) return existing;
+	if (existing) {
+		if (existing.root !== root) throw new Error("mcp-manager: 同一 Agent 不能跨 app root 挂载项目 MCP");
+		const generation = currentAgentRuntimeGeneration(ctx);
+		if (generation && existing.generation !== generation) {
+			// 接管旧代的 Agent 记录时，旧 restrict 的调用时机属于旧代。先释放并让本代重新挂载，
+			// 否则旧代随后清理/其调用上下文失效会把新代误以为仍有效的那一条限制带走。
+			const own = (operation) => withOwnToolMutation(ctx, operation);
+			const projectReleaseError = retireRestrictSlot(existing.workspaceRestrict, own);
+			const toolSearchReleaseError = retireRestrictSlot(existing.toolSearchRestrict, own);
+			if (projectReleaseError) {
+				ctx.logger?.warn?.(`mcp-manager: 接管时释放项目 exclude 限制失败，已保留重试: ${projectReleaseError?.message ?? projectReleaseError}`);
+			}
+			if (toolSearchReleaseError) {
+				ctx.logger?.warn?.(`mcp-manager: 接管时释放 ToolSearch 限制失败，已保留重试: ${toolSearchReleaseError?.message ?? toolSearchReleaseError}`);
+			}
+			existing.projectAdmissions.clear();
+			existing.toolSearchEvidenceEpoch += 1;
+			existing.toolSearchEvidenceStale = true;
+			existing.toolSearchRefreshing = false;
+			existing.generation = generation;
+			existing.toolSearchRestriction = {
+				status: "pending",
+				reason: "generation-adopted",
+				denyCount: existing.toolSearchRestrict.denied.size,
+			};
+		}
+		return existing;
+	}
 	// 不允许缺少 effect()：没有生命周期归属就宁可不挂项目 MCP。
 	if (typeof agentCtx.effect !== "function") throw new Error("会话作用域没有 effect()，无法为项目 MCP 建立生命周期归属");
+	let state;
 	agentCtx.effect(() => () => {
-		const state = agentWorkspaceStates.get(agent);
-		if (state?.toolSearchRestrictDisposer) {
-			try { state.toolSearchRestrictDisposer(); } catch { /* noop */ }
+		if (agentWorkspaceStates.get(agent) !== state) return;
+		const own = (operation) => withOwnToolMutation(ctx, operation);
+		const projectReleaseError = retireRestrictSlot(state.workspaceRestrict, own);
+		const toolSearchReleaseError = retireRestrictSlot(state.toolSearchRestrict, own);
+		if (projectReleaseError) {
+			ctx.logger?.warn?.(`mcp-manager: Agent 销毁时释放项目 exclude 限制失败: ${projectReleaseError?.message ?? projectReleaseError}`);
 		}
+		if (toolSearchReleaseError) {
+			ctx.logger?.warn?.(`mcp-manager: Agent 销毁时释放 ToolSearch 限制失败: ${toolSearchReleaseError?.message ?? toolSearchReleaseError}`);
+		}
+		state.generation?.agentStatuses?.delete(agent);
 		agentWorkspaceStates.delete(agent);
 	}, "mcp-manager.workspaceScope");
-	const state = {
-		root: appRoot(ctx),
+	state = {
+		root,
+		generation: currentAgentRuntimeGeneration(ctx),
 		wsPath,
-		restrictKey: undefined,
-		restrictDisposer: undefined,
-		excludeDeny: new Set(),
+		workspaceRestrict: createRestrictSlot(),
 		toolLoading: undefined,
-		toolSearchRestrictKey: undefined,
-		toolSearchRestrictDisposer: undefined,
-		toolSearchDenied: new Set(),
+		toolSearchRestrict: createRestrictSlot(),
+		projectAdmissions: new Map(),
+		toolSearchEvidenceEpoch: 0,
+		toolSearchEvidenceStale: false,
+		toolSearchRefreshing: false,
+		projectConfig: {
+			status: "unknown",
+			reason: "not-read",
+		},
+		toolSearchRestriction: {
+			status: "pending",
+			reason: "not-synchronized",
+			denyCount: 0,
+		},
 	};
 	agentWorkspaceStates.set(agent, state);
 	return state;
+}
+function isCurrentAgentGeneration(ctx, generation) {
+	return generation?.active === true && hostStateOf(ctx).generation === generation;
+}
+function adoptAgentForGeneration(ctx, generation, agent, options = {}) {
+	if (!isCurrentAgentGeneration(ctx, generation) || !agent || typeof agent !== "object") return Promise.resolve({ phase: "cancelled", reason: "stale-generation" });
+	if (generation.disposedAgents.has(agent)) return Promise.resolve({ phase: "cancelled", reason: "agent-disposed" });
+	const pending = generation.agentAdoptions.get(agent);
+	if (pending) return pending;
+	const completed = generation.agentStatuses.get(agent);
+	if (completed?.phase === "adopted" && agentWorkspaceStates.get(agent)?.generation === generation) {
+		return Promise.resolve({ phase: "adopted", deduplicated: true });
+	}
+	const task = Promise.resolve().then(async () => {
+		if (!isCurrentAgentGeneration(ctx, generation) || generation.disposedAgents.has(agent)) {
+			return { phase: "cancelled", reason: generation.disposedAgents.has(agent) ? "agent-disposed" : "stale-generation" };
+		}
+		setGenerationAgentStatus(generation, agent, "pending", { reason: "adopting" });
+		try {
+			await toolCatalogFor(ctx).ready;
+			if (!isCurrentAgentGeneration(ctx, generation)) return { phase: "cancelled", reason: "stale-generation" };
+			if (generation.disposedAgents.has(agent)) return { phase: "cancelled", reason: "agent-disposed" };
+			const mounted = await mountProjectMcpForAgent(ctx, agent, options);
+			if (!isCurrentAgentGeneration(ctx, generation)) return { phase: "cancelled", reason: "stale-generation" };
+			if (generation.disposedAgents.has(agent)) return { phase: "cancelled", reason: "agent-disposed" };
+			if (agentWorkspaceStates.get(agent) === undefined) return { phase: "cancelled", reason: "agent-disposed" };
+			if (mounted?.phase === "failed") {
+				setGenerationAgentStatus(generation, agent, "failed", {
+					reason: mounted.reason ?? "mount-failed",
+					...(mounted.error === undefined ? {} : { error: mounted.error }),
+				});
+				return mounted;
+			}
+			if (mounted?.phase === "cancelled") {
+				setGenerationAgentStatus(generation, agent, "cancelled", { reason: mounted.reason ?? "cancelled" });
+				return mounted;
+			}
+			setGenerationAgentStatus(generation, agent, "adopted", {
+				wsPath: agentWorkspaceStates.get(agent)?.wsPath ?? null,
+			});
+			return { phase: "adopted" };
+		} catch (error) {
+			if (isCurrentAgentGeneration(ctx, generation)) {
+				setGenerationAgentStatus(generation, agent, "failed", {
+					reason: "adopt-failed",
+					error: String(error?.message ?? error),
+				});
+			}
+			ctx.logger?.error?.(options.surface === "agent/created"
+				? `mcp-manager: agent/created 挂载流程异常（已吞掉，不阻断会话创建）: ${error?.message ?? error}`
+				: `mcp-manager: 接管存活 Agent 失败（已隔离到该 Agent，不阻断其他会话）: ${error?.message ?? error}`);
+			return { phase: "failed", error: String(error?.message ?? error) };
+		} finally {
+			if (generation.agentAdoptions.get(agent) === task) generation.agentAdoptions.delete(agent);
+		}
+	});
+	generation.agentAdoptions.set(agent, task);
+	return task;
+}
+function adoptLiveHostAgents(ctx, generation, options = {}) {
+	if (!isCurrentAgentGeneration(ctx, generation)) return Promise.resolve([]);
+	const read = liveAgentsForHost(ctx);
+	const agents = read.agents;
+	return Promise.all(agents.map((agent) => adoptAgentForGeneration(ctx, generation, agent, options)));
 }
 // 本项目配置里的工具加载策略（读侧归一后的形状）。拿不到就是 undefined：
 // 调用方按"没有项目覆盖"处理，而不是编一份默认策略出来。
 function agentToolLoadingPolicy(agent) {
 	return agentWorkspaceStates.get(agent)?.toolLoading;
-}
-// 当前活着的会话（按 agent 对象）。面板枚举工具时要问**每个会话**：DSH 0.2 把大量
-// 模型可见工具注册在 agent 作用域里，只看全局视图会漏掉它们。
-function liveAgents() {
-	return [...agentWorkspaceStates.keys()];
 }
 // 面板保存项目策略后，存活会话必须立刻看到新值（视图按 revision 自愈，不需要重连）。
 function setAgentToolLoadingPolicy(ctx, wsPath, policy) {
@@ -1679,32 +2341,55 @@ function setAgentToolLoadingPolicy(ctx, wsPath, policy) {
 // 所以这里任何失败都只记账 + 告警，让会话照常开起来。
 async function mountProjectMcpForAgent(ctx, agent, options = {}) {
 	const agentCtx = agent?.ctx;
-	if (!agentCtx) {
-		ctx.logger?.warn?.("mcp-manager: agent/created 未提供 agent.ctx（dsh-agent 契约已变？），本次不挂载项目 MCP");
-		return;
-	}
+	if (!agentCtx) throw new Error("Agent 缺少公开 ctx，无法挂载项目 MCP 与按需限制");
+	const state = ensureAgentWorkspaceState(ctx, agentCtx, agent, null);
+	// 全局按需策略不依赖项目配置能否解析，先独立对齐；项目连接和 exclude 随后另行记账。
+	recomputeAgentToolVisibility(ctx, agent, state);
 	const cwd = agent.session?.header?.cwd;
-	const provider = hostStateOf(ctx).toolSearchDeferralProvider;
 	if (typeof cwd !== "string" || cwd.length === 0) {
-		// 没有工作区路径的会话仍要受 0.3 Native 全局/继承层按需策略约束：登记状态后同步一次 restrict。
-		const state = ensureAgentWorkspaceState(ctx, agentCtx, agent, null);
-		if (typeof provider === "function") {
-			try { syncToolSearchRestrict(ctx, agent, state, provider(agent)); } catch (error) {
-				ctx.logger?.warn?.(`mcp-manager: 同步 ToolSearch restrict 失败: ${error?.message ?? error}`);
-			}
-		}
-		return;
+		state.projectConfig = { status: "not-applicable" };
+		return { phase: "adopted", reason: "no-workspace" };
 	}
 	const wsPath = canonicalWorkspacePath(cwd);
-	// 会话归属不依赖配置文件存在：面板首建配置后也能找回已经运行的会话。
-	ensureAgentWorkspaceState(ctx, agentCtx, agent, wsPath);
-	await reconcileWorkspaceConnections(ctx, wsPath, { creatingAgent: agent, signal: options.signal });
+	state.wsPath = wsPath;
+	const ownerGeneration = state.generation;
+	const result = await reconcileWorkspaceConnections(ctx, wsPath, { creatingAgent: agent, signal: options.signal });
+	if (agentWorkspaceStates.get(agent) !== state
+		|| state.generation !== ownerGeneration
+		|| currentAgentRuntimeGeneration(ctx) !== ownerGeneration) {
+		return { phase: "cancelled", reason: "generation-superseded" };
+	}
+	state.projectConfig = result.config ?? { status: "unknown", reason: "connector-returned-no-config" };
+	if (state.projectConfig.status === "invalid" || state.projectConfig.status === "read-failed") {
+		recomputeAgentToolVisibility(ctx, agent, state);
+		return {
+			phase: "failed",
+			reason: state.projectConfig.status === "invalid" ? "project-config-invalid" : "project-config-read-failed",
+			...(state.projectConfig.error === undefined ? {} : { error: state.projectConfig.error }),
+		};
+	}
+	if (state.projectConfig.status === "cancelled") {
+		return { phase: "cancelled", reason: "mount-superseded" };
+	}
+	recomputeAgentToolVisibility(ctx, agent, state);
+	return { phase: "adopted" };
 }
 
 async function syncWorkspaceForAgent(ctx, agent, state, config, desired, generation, { isCurrent, readyDeadline, signal }) {
 	if (agentWorkspaceStates.get(agent) !== state) return;
 	const { wsPath } = state;
 	const agentCtx = agent.ctx;
+	// 项目加载策略必须在**第一次投射**之前就位：`syncSessionProjectTools` 会先注册工具以取得
+	// “root 真的准入”的证据，再调用 `applyProjectVisibility` 按 ToolSearch 的受管集隐藏。策略
+	// 晚一步写进 state 时，第一次 visibility 计算会把整台服务器当成常驻，工具于是出现在首个
+	// 请求里（0.3 Native 首轮实测：deferred 的项目工具仍被声明，直到下一次发现触发重算）。
+	// 配置事实与“连接是否挂成功”无关，提前提交不会把挂载失败伪装成成功。
+	state.configVersion = config.version;
+	state.hasWorkspaceConfig = !config.missing;
+	state.projectConfig = config.missing
+		? { status: "absent" }
+		: { status: "valid", version: config.version };
+	state.toolLoading = config.toolLoading;
 	for (const server of desired.values()) {
 		if (!isCurrent()) return;
 		try {
@@ -1730,16 +2415,8 @@ async function syncWorkspaceForAgent(ctx, agent, state, config, desired, generat
 		}
 	}
 	if (!isCurrent() || agentWorkspaceStates.get(agent) !== state) return;
-	state.configVersion = config.version;
-	state.hasWorkspaceConfig = !config.missing;
-	state.toolLoading = config.toolLoading;
 	applyWorkspaceRestrict(ctx, agentCtx, agent, config.exclude);
-	const provider = hostStateOf(ctx).toolSearchDeferralProvider;
-	if (typeof provider === "function") {
-		try { syncToolSearchRestrict(ctx, agent, state, provider(agent)); } catch (error) {
-			ctx.logger?.warn?.(`mcp-manager: 同步 ToolSearch restrict 失败: ${error?.message ?? error}`);
-		}
-	}
+	recomputeAgentToolVisibility(ctx, agent, state);
 }
 // 安装：一个 agent/created 串行监听器（挂载）+ 一个 tools/change 监听器（重算投射与 restrict），
 // 两者的生命周期都挂在本代 effect 上。
@@ -1758,14 +2435,30 @@ function installAgentRuntime(ctx) {
 	// 漏掉启动早期的变化或首读必然未就绪，都会让目录/候选集在首个回合缺工具。
 	toolCatalogFor(ctx);
 	// 本代挂载器的令牌：飞行中的挂载靠它判断「我还该不该接管资源」（HMR/卸载后即失效）。
-	const generation = { active: true };
+	const generation = {
+		active: true,
+		agentAdoptions: new Map(),
+		agentStatuses: new Map(),
+		disposedAgents: new WeakSet(),
+		agentsFiber: undefined,
+		ready: Promise.resolve(),
+	};
 	let disposeAgentCreated;
+	let disposeAgentDisposed;
 	let disposeToolsChange;
+	const trackReady = (pending) => {
+		const prior = generation.ready;
+		generation.ready = Promise.all([prior, pending]).then(() => undefined);
+		return generation.ready;
+	};
 	const cleanup = () => {
 		if (!generation.active) return undefined;
 		generation.active = false;
 		try { disposeAgentCreated?.(); } catch { /* noop */ }
+		try { disposeAgentDisposed?.(); } catch { /* noop */ }
 		try { disposeToolsChange?.(); } catch { /* noop */ }
+		let agentsTeardown;
+		try { agentsTeardown = generation.agentsFiber?.dispose?.(); } catch { /* noop */ }
 		// HMR/卸载：本 app 的会话不再由本模块管理，必须全部撕干净，否则运行中会话会留下指向已
 		// 销毁连接的僵尸工具、以及再也无人重算的 restrict（旧模块的 agent 级清理只在会话销毁时
 		// 才跑，而那时旧模块已经不在了）。teardown promise 交回 cordis 等待。
@@ -1779,16 +2472,44 @@ function installAgentRuntime(ctx) {
 		// 新代自己卸载时会走同一段代码把它们收干净（同 app root 的连接也被它继承，不会漏）。
 		const current = hostStateOfRoot(root).generation;
 		if (current !== undefined && current !== generation && current.active) {
-			return undefined;
+			return agentsTeardown;
 		}
 		// 只删自己那一份：每个 app root 只有一个令牌槽位，若新旧两代短暂重叠（HMR 先装后卸），
 		// 旧代无条件删除会把新代的令牌清掉 —— 症状是配置对齐静默失效（reconcile 找不到代次就早退）。
 		if (hostStateOfRoot(root).generation === generation) hostStateOfRoot(root).generation = undefined;
 		for (const [agent, state] of agentWorkspaceStates) {
 			if (state.root !== root) continue;
-			if (state.restrictDisposer) { try { state.restrictDisposer(); } catch { /* noop */ } }
-			if (state.toolSearchRestrictDisposer) { try { state.toolSearchRestrictDisposer(); } catch { /* noop */ } }
-			agentWorkspaceStates.delete(agent);
+			// 另一代仍活跃时只由它拥有；已经失效的旧记录则必须由当前最后一代收走，
+			// 不能因“不是我创建的”永久留下孤儿 restrict。
+			if (state.generation && state.generation !== generation && state.generation.active) continue;
+			const own = (operation) => withOwnToolMutation(ctx, operation);
+			const projectReleaseError = retireRestrictSlot(state.workspaceRestrict, own);
+			const toolSearchReleaseError = retireRestrictSlot(state.toolSearchRestrict, own);
+			if (projectReleaseError) {
+				ctx.logger?.warn?.(`mcp-manager: 插件卸载时释放项目 exclude 限制失败: ${projectReleaseError?.message ?? projectReleaseError}`);
+			}
+			if (toolSearchReleaseError) {
+				ctx.logger?.warn?.(`mcp-manager: 插件卸载时释放 ToolSearch 限制失败: ${toolSearchReleaseError?.message ?? toolSearchReleaseError}`);
+			}
+			const pendingRelease = state.workspaceRestrict.disposer !== undefined
+				|| state.workspaceRestrict.retired.length > 0
+				|| state.toolSearchRestrict.disposer !== undefined
+				|| state.toolSearchRestrict.retired.length > 0;
+			if (pendingRelease) {
+				// Hand only the failed release handles to the surviving Agent. A new
+				// generation retries them during takeover; Agent disposal retries them
+				// from the existing effect; a fully released state is still removed.
+				state.projectAdmissions.clear();
+				state.toolSearchEvidenceStale = true;
+				state.toolSearchRefreshing = false;
+				state.toolSearchRestriction = {
+					status: "failed",
+					reason: "pending-release-after-unload",
+					denyCount: state.toolSearchRestrict.denied.size,
+				};
+			} else {
+				agentWorkspaceStates.delete(agent);
+			}
 		}
 		// 本实例的全部可变状态一处清（R7）：per-root 的容器、代次、以及"我在进程级表里写过
 		// 哪些键"的登记。
@@ -1800,7 +2521,9 @@ function installAgentRuntime(ctx) {
 		// 所以紧接着清容器是安全的；状态清理本身仍然是同步完成的。
 		const teardown = disposeAllProjectSlots(ctx);
 		hostStateOf(ctx).dispose();
-		return teardown;
+		if (agentsTeardown === undefined) return teardown;
+		if (teardown === undefined) return agentsTeardown;
+		return Promise.allSettled([teardown, agentsTeardown]).then(() => undefined);
 	};
 	// 生命周期归属先建立、再订阅事件：反过来的话，effect() 抛出（fiber 已 inactive）就会留下一个
 	// 被死插件永久持有的监听器，而且再也没有重新安装的机会。
@@ -1816,16 +2539,46 @@ function installAgentRuntime(ctx) {
 			// 监听器 reject，正好破坏这条边界。签名只声明"有个载荷"，取值放在 try 里面。
 			const payloadAgent = payload?.agent;
 			try {
-				// 首轮之前确保工具目录就绪：0.3 PTC 的候选集/绑定与 Native 的继承层读取都依赖它。
-				await toolCatalogFor(ctx).ready;
-				await mountProjectMcpForAgent(ctx, payloadAgent, { signal: payload?.signal });
+				await adoptAgentForGeneration(ctx, generation, payloadAgent, { signal: payload?.signal, surface: "agent/created" });
 			} catch (error) {
 				ctx.logger?.error?.(`mcp-manager: agent/created 挂载流程异常（已吞掉，不阻断会话创建）: ${error?.message ?? error}`);
 			}
 		});
+		disposeAgentDisposed = ctx.on("agent/disposed", (payload) => {
+			if (!generation.active || hostStateOf(ctx).generation !== generation) return;
+			const agent = payload?.agent;
+			if (!agent) return;
+			generation.disposedAgents.add(agent);
+			generation.agentStatuses.delete(agent);
+			generation.agentAdoptions.delete(agent);
+		});
 		// 自己投射出来的那一批事件也走这里：合并把它们和真正的外部变更吸收成同一轮，不必也不该按
 		// 「是谁发的」过滤（`tools/change` 没有载荷，过滤只能靠猜，而且会连别人的变更一起吞掉）。
-		disposeToolsChange = ctx.on("tools/change", () => noteToolsChanged(ctx));
+		disposeToolsChange = ctx.on("tools/change", () => {
+			if (!generation.active || hostStateOf(ctx).generation !== generation) return;
+			// Every emitted change invalidates content caches at event time, including
+			// coalesced batches and events classified as this plugin's own mutation.
+			hostStateOf(ctx).epoch += 1;
+			const mutation = hostStateOf(ctx).toolMutationStack.at(-1);
+			if (mutation !== undefined) {
+				mutation.events += 1;
+				return noteToolsChanged(ctx, { external: false });
+			}
+			return noteToolsChanged(ctx, { external: true });
+		});
+		// 先订阅创建事件，再枚举公开注册表。两步都进入同一个幂等接管入口：
+		// Agent 若恰好落在订阅与枚举之间，只会共享同一份挂载 promise。
+		generation.ready = trackReady(adoptLiveHostAgents(ctx, generation));
+		if (typeof ctx.inject === "function") {
+			try {
+				generation.agentsFiber = ctx.inject(["agents"], () => {
+					if (!isCurrentAgentGeneration(ctx, generation)) return undefined;
+					return trackReady(adoptLiveHostAgents(ctx, generation));
+				});
+			} catch (error) {
+				ctx.logger?.warn?.(`mcp-manager: 等待 agents 服务接管存活 Agent 失败: ${error?.message ?? error}`);
+			}
+		}
 	} catch (error) {
 		// 订阅中途失败：先把已经建立的订阅收回去（cleanup 自身置 generation.active = false，
 		// 也是幂等的），再让错误浮出去，不静默半装配状态。
@@ -1834,16 +2587,74 @@ function installAgentRuntime(ctx) {
 	}
 	return cleanup;
 }
+function agentRuntimeReady(ctx) {
+	return hostStateOf(ctx).generation?.ready ?? Promise.resolve();
+}
+// 只读诊断：运行时据此区分未接管、等待投影、真实空集和限制挂载失败，不重建 schema。
+function toolSearchRestrictionDiagnosticsFor(ctx, agent) {
+	const host = hostStateOf(ctx);
+	const generation = currentAgentRuntimeGeneration(ctx);
+	const state = agentWorkspaceStates.get(agent);
+	const status = generation?.agentStatuses.get(agent);
+	if (generation?.disposedAgents.has(agent)) {
+		return {
+			phase: "cancelled",
+			reason: "agent-disposed",
+			evidenceStale: false,
+			excludeDeniedCount: 0,
+			restriction: { status: "released", reason: "agent-disposed", denyCount: 0 },
+		};
+	}
+	if (!generation) {
+		return {
+			phase: "not-installed",
+			reason: "agent-runtime-not-installed",
+			evidenceStale: state?.toolSearchEvidenceStale === true,
+			excludeDeniedCount: state?.workspaceRestrict?.denied?.size ?? 0,
+			restriction: state?.toolSearchRestriction ?? { status: "released", reason: "unmanaged", denyCount: 0 },
+		};
+	}
+	if (state && state.root === host.root) {
+		const current = state.generation === generation;
+		const phase = current ? (status?.phase === "pending" ? "adopting" : (status?.phase ?? "pending")) : "claimed-by-previous-generation";
+		return {
+			phase,
+			reason: status?.reason ?? (phase === "adopted" ? "adopted"
+				: phase === "failed" ? "adopt-failed"
+					: phase === "cancelled" ? "adoption-cancelled"
+						: current ? "awaiting-adoption" : "awaiting-generation-takeover"),
+			...(status?.error === undefined ? {} : { error: status.error }),
+			wsPath: state.wsPath,
+			hasWorkspaceConfig: state.hasWorkspaceConfig === true,
+			projectConfig: state.projectConfig ?? { status: "unknown", reason: "not-read" },
+			evidenceStale: state.toolSearchEvidenceStale === true,
+			excludeDeniedCount: state.workspaceRestrict.denied.size,
+			restriction: state.toolSearchRestriction ?? { status: "pending", reason: "not-synchronized", denyCount: 0 },
+		};
+	}
+	return {
+		phase: status?.phase ?? "unmanaged",
+		reason: status?.reason ?? "live-agent-not-adopted",
+		...(status?.error === undefined ? {} : { error: status.error }),
+		evidenceStale: false,
+		excludeDeniedCount: 0,
+		restriction: { status: "waiting", reason: "agent-not-claimed", denyCount: 0 },
+	};
+}
 
 export {
 	agentToolLoadingPolicy,
-	liveAgents,
+	agentRuntimeReady,
+	liveAgentsForHost,
 	assertRegisteredWorkspace,
 	canonicalWorkspacePath,
 	knownGlobalMcpNames,
-	setToolSearchDeferralProvider,
+	setToolSearchRuntimeProvider,
 	syncToolSearchRestrict,
+	refreshToolSearchEvidence,
+	nativeToolCandidates,
 	toolSearchDeniedNamesFor,
+	toolSearchRestrictionDiagnosticsFor,
 	workspaceExcludedToolNamesFor,
 	resyncAllLiveAgents,
 	installAgentRuntime,
@@ -1870,8 +2681,3 @@ export {
 	workspaceScopeErrorsView,
 	workspaceToolSchemas,
 };
-
-
-
-
-

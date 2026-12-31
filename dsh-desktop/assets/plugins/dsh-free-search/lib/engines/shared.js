@@ -304,21 +304,23 @@ export function uniqueSources(sources, limit) {
 export async function fetchHtml(url, signal, acceptLang) {
   // 单次请求超时 12s，避免挂起被当成 Connection error
   let response;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort);
+  if (signal?.aborted) controller.abort();
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    const onAbort = () => controller.abort();
-    signal?.addEventListener("abort", onAbort);
     response = await proxyFetch(url, {
       headers: { "user-agent": USER_AGENT, "accept-language": acceptLang ?? activeAcceptLanguage },
       signal: controller.signal,
       redirect: "follow",
     });
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new Error(`connection error: ${error?.message ?? String(error)}`);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
   if (!response.ok) {
     throw new Error(`HTTP ${response.status} from ${url.split("?")[0]}`);
@@ -333,16 +335,34 @@ export async function fetchHtml(url, signal, acceptLang) {
 
 // 带重试的抓取：网络错误/空结果时重试，间隔 1.5s，最多 3 次
 export async function fetchHtmlWithRetry(url, signal, acceptLang) {
+  const abortError = () => (signal?.reason instanceof Error ? signal.reason : new Error("aborted"));
   let lastError;
   for (let attempt = 1; attempt <= 3; attempt++) {
+    if (signal?.aborted) throw abortError();
     try {
       const html = await fetchHtml(url, signal, acceptLang);
       if (html.length > 500) return html;
       lastError = new Error(`empty response (${html.length} bytes)`);
     } catch (error) {
       lastError = error;
+      if (signal?.aborted) throw abortError();
     }
-    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (attempt < 3) {
+      // 取消时立刻中断重试等待，别让已取消的请求还拖 1.5s 再试。
+      await new Promise((resolve) => {
+        if (signal?.aborted) return resolve();
+        const onAbort = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, 1500);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
+      if (signal?.aborted) throw abortError();
+    }
   }
   throw lastError ?? new Error("fetch failed");
 }
@@ -357,7 +377,7 @@ export const SEARXNG_INSTANCES = [
 ];
 
 export const ANYSEARCH_URL = "https://api.anysearch.com/v1/search";
-export const EXA_MCP_URL = "https://mcp.exa.ai/mcp";
+export const EXA_MCP_URL = "https://mcp.exa.ai/mcp?dynamicHighlights=true";
 
 // 当前请求生效的输出语言（zh / en），由 lang 推导；只有我们自己渲染的文案用它（#92）。
 export let activeOutputLanguage = "zh";

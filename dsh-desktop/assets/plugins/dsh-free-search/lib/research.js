@@ -10,6 +10,7 @@ import { promptLanguageOf, toolDescription, toolParam, localizedEffect } from ".
 import { httpsJson, htmlToText, callExa, callFirecrawl, callCrawl4ai } from "./fetch_upstream.js";
 import { isDomainBlocked } from "./domain_filter.js";
 import { assessEvidenceQuality } from "./quality.js";
+import { createNetGuard } from "./net_guard.js";
 
 // 模型组件的受控替身（测试/评审用；抓取层的替身在 fetch_upstream.js 的 CONTROLLED_STUBS）
 export const CONTROLLED_STUBS = { rerank: null, embed: null, decide: null, judgeQueryIntent: null };
@@ -706,9 +707,18 @@ function parseUpdatedFromHtml(html) {
 
 /** 单 URL 抓取（含缓存两分与四层回退；每次网络尝试都过预算 gate）。成功返回：
  *  { content, tier, truncated, fetchedAt(ISO，缓存命中=真实原抓时间), updatedAt(可取得时), cache } */
-async function fetchTiered(ctx, url, title, state, budget, intent) {
+async function fetchTiered(ctx, url, title, state, budget, intent, allowedCidrs = []) {
   // #72：黑名单站点直接不抓（缓存也不读）；不算失败，不写 note——这是用户主动配置的过滤
   if (isDomainBlocked(url)) return null;
+  // 与 web_fetch 共用 net_guard：平台 fetch / exa / firecrawl / crawl4ai 之前先过 URL 守卫，
+  // 防止搜索结果里的链接把宿主官方 fetch 或云端抓取层引向私网/本机。
+  const guard = createNetGuard({ allowedCidrs });
+  try {
+    await guard.assertUrl(url);
+  } catch (error) {
+    state.notes.push(`fetch blocked for ${url}: ${error?.message ?? String(error)}`);
+    return null;
+  }
   const now = Date.now();
   const cached = getFresh(url, DOC_CACHE_MAX_AGE_MS);
   if (cached && (intent.freshness === "none" || canUseCache(cached.fetched_at, intent.freshness, now)[0])) {
@@ -819,14 +829,15 @@ function enginesFromNote(content) {
   return m && m[1].trim() ? m[1].split(/,\s*/).filter(Boolean) : [];
 }
 
-export function registerResearchTool(ctx, { provider, resolveApiKey, wrapUntrustedBlock, escalationEngines, getConfig = () => ({}), ns, isToolDisabled = () => false } = {}) {  ctx.inject(["tools"], (sctx) => {
+export function registerResearchTool(ctx, { provider, resolveApiKey, wrapUntrustedBlock, escalationEngines, getConfig = () => ({}), allowedCidrs = () => [], ns, isToolDisabled = () => false, registerTool = (sctx, definition) => sctx.tools.register(definition) } = {}) {  ctx.inject(["tools"], (sctx) => {
     localizedEffect(sctx, {
       label: "free-search: research tool",
       ns,
       getLang: () => promptLanguageOf(getConfig()),
       getEnabled: () => !(isToolDisabled("research") && isToolDisabled("cache_search")),
+      getStateKey: () => (getConfig().toolbox === true ? "tb:1" : "tb:0"),
       register: (lang) => {
-      const dispose = isToolDisabled("research") ? undefined : sctx.tools.register(
+      const dispose = isToolDisabled("research") ? undefined : registerTool(sctx,
         defineTool({
           name: "research",
           description: toolDescription(lang, "research"),
@@ -1020,7 +1031,7 @@ export function registerResearchTool(ctx, { provider, resolveApiKey, wrapUntrust
                   while (fetchQueue.length) {
                     if (budget.expired || budget.fetchesUsed >= budget.fetchMax) break; // 排队任务不再启动
                     const job = fetchQueue.shift();
-                    const r = await fetchTiered(ctx, job.item.source.url, job.item.source.title, state, budget, intent);
+                    const r = await fetchTiered(ctx, job.item.source.url, job.item.source.title, state, budget, intent, allowedCidrs());
                     if (r) {
                       fetchedResults.set(job.item.key, { item: job.item, fetch: r });
                     } else if (job.item.clusterId) {
@@ -1378,7 +1389,7 @@ export function registerResearchTool(ctx, { provider, resolveApiKey, wrapUntrust
           },
         })
       );
-      const disposeCache = isToolDisabled("cache_search") ? undefined : sctx.tools.register(
+      const disposeCache = isToolDisabled("cache_search") ? undefined : registerTool(sctx,
         defineTool({
           name: "cache_search",
           description: toolDescription(lang, "cache_search"),

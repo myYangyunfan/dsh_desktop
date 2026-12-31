@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "dsh-toolbox-ui",
+    "description": "Manage MCP servers, skills and tool loading without leaving the conversation. Open Toolbox from the sidebar or click the floating button in the bottom right corner.",
+    "detail": "README.en.md"
+  }
+}

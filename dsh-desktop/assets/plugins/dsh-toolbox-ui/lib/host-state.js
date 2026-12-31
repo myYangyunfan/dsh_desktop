@@ -47,8 +47,15 @@ export class HostState {
     this.toolsChangeFlush = undefined; // tools/change 的合并刷写 promise
     // ToolSearch 的可见性钩子（native 的声明 = 注册集合）。只在装配了 ToolSearch 时存在。
     this.toolVisibility = undefined;
-    // ToolSearch 的 0.3 Native 延迟事实提供者（(agent) => { mode, deferred } | undefined）。
-    this.toolSearchDeferralProvider = undefined;
+    // ToolSearch 对 workspace-runtime 暴露的 per-agent 运行时能力，避免管理器两侧各存一份策略状态。
+    this.toolSearchRuntimeProvider = undefined;
+    // ToolSearch 自己写入 tools/register|restrict|dispose 时会同步派发 tools/change。
+    // 这些变化仍要进入合并对账，但不能让刚建立的准入证据自动失效。
+    this.toolMutationStack = [];
+    // 正在执行的限制同步事务深度。事务内由我们自己写入产生的 tools/change 是回声，
+    // 不能再排下一轮相同事务；真正的外部写入另由 toolMutationDirty 记账。
+    this.toolsChangeResyncDepth = 0;
+    this.toolsChangeResyncDirty = false;
     this.warned = new Map(); // diagnosticKey -> message（同一条日志只打一次）
     this.ownedPaths = new Set(); // 本实例在进程级表里写过的键
   }
@@ -87,7 +94,10 @@ export class HostState {
     this.scopeModule = undefined;
     this.toolsChangeFlush = undefined;
     this.toolVisibility = undefined;
-    this.toolSearchDeferralProvider = undefined;
+    this.toolSearchRuntimeProvider = undefined;
+    this.toolMutationStack.length = 0;
+    this.toolsChangeResyncDepth = 0;
+    this.toolsChangeResyncDirty = false;
     this.warned.clear();
     // 代次回到起点：这块实例的内存已经清空，缓存键必须跟着失效（否则新代第一次读就命中空缓存）。
     this.epoch = 0;
@@ -109,6 +119,7 @@ export class HostState {
       hasSchemasCache: this.schemasCache !== undefined,
       hasInventoryCache: this.inventoryCache !== undefined,
       hasScopeModule: this.scopeModule !== undefined,
+      toolMutations: this.toolMutationStack.length,
     };
   }
 }

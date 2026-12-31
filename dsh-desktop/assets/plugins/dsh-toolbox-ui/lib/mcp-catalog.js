@@ -1,12 +1,12 @@
 // MCP 服务目录 —— 「MCP 市场」的数据源。
 //
-// ⚠️ 本文件由 `scripts/build-catalog.mjs` 从 `.tasks/mcp-servers-verified.yaml` 生成。
+// ⚠️ 本文件由 `scripts/build-catalog.mjs` 从 `scripts/data/mcp-servers/verified.yaml` 生成。
 //    要增删条目请改那份 YAML（它逐条带来源），然后重跑：
 //
 //      node scripts/build-catalog.mjs
 //
 // 语言：中文字段是**基准**（label / summary / access / vendor / categoryLabel），英文由**可选的**副本
-// `.tasks/mcp-servers-verified-en.yaml` 提供，生成时写成 `*En` 字段（labelEn 等）。
+// `scripts/data/mcp-servers/verified-en.yaml` 提供，生成时写成 `*En` 字段（labelEn 等）。
 // 副本缺席也能生成，产物就只有中文——面板回落显示中文，即改前的行为。
 // 客户端按界面语言在「原字段 / *En」之间挑，见 lib/client.js 的 pickCatalogText。
 //
@@ -38,7 +38,7 @@
 //
 // 收录纪律：**宁可少，不可错**。一条装不上的配置比没有这条更糟——用户会以为是插件的锅。
 // 所以只收能追到官方文档/官方仓库的条目；拿不到一手来源的宁可不收（哪些被排除、为什么，
-// 见 `.tasks/mcp-servers-report.md`）。
+// 见 `scripts/data/mcp-servers/report.md`）。
 //
 // ⚠️ 已知边界：DSH 的 mcp-client **不支持 OAuth 交互授权**（transport.ts 只传
 //    `requestInit.headers`，没有 authProvider）。所以只支持 OAuth、拿不到静态 Token 的
@@ -720,6 +720,23 @@ export const MCP_CATALOG = [
     args: ['arxiv-mcp-server'],
     packages: ['arxiv-mcp-server'],
     homepage: 'https://github.com/blazickjp/arxiv-mcp-server',
+  },
+  {
+    id: 'health-vietnam',
+    label: 'Health Vietnam',
+    summary: '循证健康百科、检验参考范围、WHO 亚太临床计算器、健康测验与越南医疗目录（含招聘/薪酬查询），共 12 个只读工具（8 种 MCP 语言）',
+    category: 'ai',
+    categoryLabel: 'AI 与知识',
+    vendor: 'Health Vietnam',
+    access: '完全免费，无需认证、无需 API Key；限流 100 次/日/IP（数据中心/VPN/代理出口 20 次/日）；查询内容会发送到 healthvietnam.com，请勿输入身份信息或病历；只读教育性信息，不替代临床诊疗',
+    labelEn: 'Health Vietnam',
+    summaryEn: 'Evidence-based health encyclopedia, lab reference ranges, WHO Asia-Pacific clinical calculators, health quizzes, and a Vietnam healthcare directory with recruitment/salary lookups; 12 read-only tools in 8 MCP languages',
+    accessEn: 'Completely free, no authentication or API key; rate limit 100 requests/day/IP (20/day from data-center, VPN, or proxy egress); queries are sent to healthvietnam.com, so do not enter identity data or medical records; read-only educational information, not medical advice',
+    vendorEn: 'Health Vietnam',
+    categoryLabelEn: 'AI & knowledge',
+    transport: 'streamable-http',
+    url: 'https://healthvietnam.com/mcp',
+    homepage: 'https://healthvietnam.com/ai-agent',
   },
   {
     id: 'chrome-devtools',

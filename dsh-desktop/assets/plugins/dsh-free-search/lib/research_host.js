@@ -102,6 +102,7 @@ export function createResearchHost({
   quietMs = QUIET_MS,
   serviceWaitMs = SERVICE_WAIT_MS,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  onProgress,
 } = {}) {
   if (!ctx || typeof ctx.get !== "function") {
     throw new Error("the host context is not available; research needs workspaceRegistry and sessionController");
@@ -110,6 +111,9 @@ export function createResearchHost({
   const waiters = new Map(); // sessionId -> waiter for the turn being awaited
   const childSets = new Map(); // sessionId -> Set<childSessionId>
   const nativeAgents = new Map(); // sessionId -> Agent when the host has no sessionController
+  const runId = randomUUID();
+  const runDir = path.join(workspacePath, "runs", runId);
+  const runStartedAt = Date.now();
   let off = null;
   let closed = false;
 
@@ -212,6 +216,28 @@ export function createResearchHost({
     off = null;
   };
 
+  // DSH 0.4 removed Workspace.path; the main directory now comes from the
+  // workspace's default environment. Keep the old path fallback for 0.2/0.3.
+  const workspaceDirectory = async (registry, sources, fallback) => {
+    const environments = registry?.environments;
+    const mainDirectory = environments?.mainDirectory;
+    if (typeof mainDirectory === "function") {
+      for (const source of sources) {
+        const environmentId = safe(() => source?.defaultEnvironmentId, undefined);
+        if (environmentId === undefined || environmentId === null || environmentId === "") continue;
+        try {
+          const resolved = await mainDirectory.call(environments, environmentId);
+          if (typeof resolved === "string" && resolved.trim() !== "") return resolved;
+        } catch {}
+      }
+    }
+    for (const source of sources) {
+      const direct = safe(() => source?.path, undefined);
+      if (typeof direct === "string" && direct.trim() !== "") return direct;
+    }
+    return fallback;
+  };
+
   const ensureWorkspace = async () => {
     fs.mkdirSync(workspacePath, { recursive: true });
     const registry = service("workspaceRegistry");
@@ -247,17 +273,40 @@ export function createResearchHost({
       if (workspaceId === undefined || workspaceId === null || workspaceId === "") {
         return { id: "", path: workspacePath, title };
       }
-      let workspace = { ...view, id: workspaceId };
+      // Keep the host's entity/object itself instead of spreading it: DSH 0.4
+      // exposes `defaultEnvironmentId` on the prototype, and spreading drops
+      // prototype getters/methods such as `attachSession`.
+      const entity = view;
+      let renamedView = null;
       // `WorkspaceCreateRequest` has no title; rename once so the sidebar says
       // what the workspace is for instead of its folder name.
       if (title && view?.title !== title && typeof registry.rename === "function") {
         try {
           const renamed = await registry.rename({ workspaceId, title });
-          const renamedView = renamed?.workspace ?? renamed;
-          if (renamedView) {
-            workspace = { ...renamedView, id: renamedView.workspaceId ?? renamedView.id ?? workspaceId };
-          }
+          renamedView = renamed?.workspace ?? renamed ?? null;
         } catch {}
+      }
+      const resolvedPath = await workspaceDirectory(registry, [entity, renamedView], workspacePath);
+      const attachSource =
+        typeof entity?.attachSession === "function"
+          ? entity
+          : typeof renamedView?.attachSession === "function"
+            ? renamedView
+            : null;
+      const workspace = {
+        id: workspaceId,
+        path: resolvedPath,
+        title: renamedView?.title ?? view?.title ?? title,
+      };
+      if (entity && (typeof entity === "object" || typeof entity === "function")) {
+        Object.defineProperty(workspace, "entity", {
+          value: entity,
+          enumerable: false,
+          configurable: true,
+        });
+      }
+      if (attachSource) {
+        workspace.attachSession = (sessionId) => attachSource.attachSession(sessionId);
       }
       return workspace;
     }
@@ -492,7 +541,7 @@ export function createResearchHost({
     if (text === "") throw new Error("deep research prompt is empty");
     const workspace = await ensureWorkspace();
     const sessionId = await createSession(workspace, sessionTitle);
-    const remaining = Number(timeoutMs) > 0 ? Math.max(1000, Number(timeoutMs)) : 0;
+    const remaining = Number(timeoutMs) > 0 ? Math.max(1000, Number(timeoutMs) - (Date.now() - runStartedAt)) : 0;
     const turn = waitTurn(sessionId, remaining, waitChildren);
     const abort = new AbortController();
     const signals = [signal, runSignal].filter((value) => value !== undefined && value !== null);
@@ -544,10 +593,14 @@ export function createResearchHost({
   };
 
   return {
+    v2: true,
+    runId,
+    runDir,
     subagents: Math.max(0, Math.min(8, Number(subagents) || 0)),
     timeoutMs: Number(timeoutMs) > 0 ? Number(timeoutMs) : 0,
     run,
     close,
+    ...(typeof onProgress === "function" ? { onProgress } : {}),
     /** Test hook: let a fake host emit the same events the real one does. */
     _handleEvent: handleEvent,
   };

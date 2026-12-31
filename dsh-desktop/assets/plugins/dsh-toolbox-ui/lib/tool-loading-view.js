@@ -3,8 +3,24 @@
 import { allMcpEntries } from './mcp-registry.js'
 import { combinedGlobalEntries, deferTableFor, serverDeferTable, toolSearchDisabled } from './tool-search-config.js'
 import { uniqueOwner } from './tool-search-runtime.js'
-import { groupStatesOf, protectedToolNames } from './tool-loading-policy.js'
+import { groupStatesOf, protectedToolNames, runtimeSearchToolName } from './tool-loading-policy.js'
 import { TOOL_LOADING_CONFIG_KEY } from './tool-search-settings.js'
+import { toolboxToolIdentity } from './toolbox-tool-identity.js'
+import { COMPACTOR_SERVICE } from './rpc-contract.js'
+import { toolSearchRestrictionDiagnosticsFor } from './workspace-runtime.js'
+
+export function readToolSearchDiagnostics(ctx, runtime, selected) {
+  if (selected === undefined || selected === null || typeof runtime?.loadStateFor !== 'function') return null
+  try {
+    return {
+      load: runtime.loadStateFor(selected) ?? null,
+      workspace: toolSearchRestrictionDiagnosticsFor(ctx, selected),
+    }
+  } catch (error) {
+    ctx?.logger?.warn?.(`dsh-toolbox-ui: ToolSearch 加载状态读取失败：${error?.message ?? error}`)
+    return null
+  }
+}
 
 export function readToolLoadingView(gateway, { wsPath, projectPolicy } = {}) {
   const { ctx, globalToolLoading: global } = gateway
@@ -34,15 +50,22 @@ export function readToolLoadingView(gateway, { wsPath, projectPolicy } = {}) {
   const inherited = Object.keys(policy.tools).length === 0 ? effective : gateway.loadingPolicy(agent, available, {
     ...options, [agent === undefined ? 'policy' : 'projectPolicy']: { ...policy, tools: {} },
   }).entries
-  const protectedNames = protectedToolNames(gateway.toolSearchRuntime?.settings?.toolName)
+  const runtimeSearchName = runtimeSearchToolName(gateway.toolSearchRuntime)
+  const protectedNames = protectedToolNames(runtimeSearchName)
+  const compactor = typeof ctx.get === 'function' ? ctx.get(COMPACTOR_SERVICE) : undefined
+  const ownsCompactorTool = typeof compactor?.ownsTool === 'function'
+    ? (name) => compactor.ownsTool(name) === true
+    : null
   const tools = []
   for (const { name, description } of available) {
     const owner = owners.get(name)
     if (agent === undefined && name.startsWith('mcp__') && owner === null) continue
     const actual = effective.get(name)
     const parent = inherited.get(name)
+    const identity = toolboxToolIdentity(name, { runtimeSearchName, ownsCompactorTool })
     tools.push({
       name, owner, kind: owner === null ? 'builtin' : 'mcp', description: description ?? '',
+      ...(identity === null ? {} : { source: 'toolbox', displayName: identity.label }),
       protected: protectedNames.includes(name), policy: actual.policy, reason: actual.reason,
       inheritedPolicy: parent.policy, inheritedReason: parent.reason,
     })

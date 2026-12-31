@@ -124,6 +124,12 @@ export async function searchExaMCP(query, maxResults, timeRange, signal) {
     .filter((b) => b.type === "text")
     .map((b) => b.text)
     .join("\n");
+  const isRateLimitText = (value) =>
+    /\b(?:hit|exceeded|reached)\b[\s\S]{0,40}\brate limit\b|free mcp rate limit|too many requests/i.test(String(value ?? ""));
+  if (json.result?.isError === true) {
+    const detail = textBlocks.replace(/\s+/g, " ").trim().slice(0, 200) || "upstream returned isError";
+    throw new Error(isRateLimitText(detail) ? `Exa MCP rate limit (HTTP 429): ${detail}` : `Exa MCP error: ${detail}`);
+  }
   // 解析 "Title: X\nURL: Y\nPublished: Z\nHighlights:\n..."
   const blocks = textBlocks.split(/\n(?=Title:)/);
   for (const block of blocks) {
@@ -139,6 +145,12 @@ export async function searchExaMCP(query, maxResults, timeRange, signal) {
       // 只保留日期形态（ISO 或 YYYY-MM-DD），过滤 "N/A" 等占位符
       ...(published && /^\d{4}-\d{2}-\d{2}/.test(published) ? { publishedAt: published } : {}),
     });
+  }
+  // Exa's anonymous MCP endpoint signals rate limiting with HTTP 200 + plain text
+  // (no JSON-RPC error, no Title: blocks). Surface it as 429 so cooldown/fallback fire.
+  if (sources.length === 0 && isRateLimitText(textBlocks)) {
+    const detail = textBlocks.replace(/\s+/g, " ").trim().slice(0, 200);
+    throw new Error(`Exa MCP rate limit (HTTP 429): ${detail}`);
   }
   // The endpoint has no date parameter; drop dated results that fall outside the
   // requested window and let the chain fall through when nothing is left.

@@ -13,78 +13,208 @@
 // 并发语义：所有提交都是**同步**的（JS 单线程内无 await），搜索里"异步准备签名"发生在
 // 提交之后，因此不会用旧快照覆盖新状态。
 
-import { createState, discover, evict, orderedNames, promise, seed, sizeOf, touch, versionOf } from './tool-search-state.js'
+import {
+  activeEntries,
+  activeIdentities,
+  admitCall as admitCallState,
+  createState,
+  discover,
+  evict as evictState,
+  hasActiveIdentity,
+  orderedEntries,
+  promise,
+  reconcile as reconcileState,
+  recordSuccessfulUse as recordSuccessfulUseState,
+  seed,
+  sizeOf,
+  versionOf,
+} from './tool-search-state.js'
+
+/** Restore source exists but could not be read yet; retry on a later stateFor call. */
+export const RESTORE_PENDING = Symbol('tool-search.restore-pending')
+
+/** A search commit was attempted before the saved discovery state could be restored. */
+export class DiscoveryRestorePendingError extends Error {
+  constructor() {
+    super('the saved discovery state is temporarily unavailable; no discovery was committed. Retry after the session projection can be read')
+    this.name = 'DiscoveryRestorePendingError'
+    this.code = 'DISCOVERY_RESTORE_PENDING'
+    this.retryable = true
+  }
+}
 
 /**
  * @param {object} options
  * @param {number} options.maxDiscovered - 运行期发现集上限。
- * @param {(agent: object) => string[]|undefined} options.restore - 首次接触某个 agent 时的恢复种子
+ * @param {number} [options.extraProtection] - 仅保护近期成功使用且被容量移出基础集合的额外名额。
+ * @param {(agent: object) => Array<{name: string, identity: string}>|undefined} options.restore - 首次接触某个 agent 时的恢复种子
  *   （有序，旧→新）。返回 `undefined` = 没有可用来源（保持空集）。
  * @param {(event: object) => void} [options.onDiagnostic]
+ * @param {(agent: object) => void} [options.onRestore] - 恢复完成（false → true）时通知调用方重新对齐
  */
-export function createDiscoveryStore({ maxDiscovered, restore, onDiagnostic }) {
+export function createDiscoveryStore({ maxDiscovered, extraProtection = 0, restore, onDiagnostic, onRestore }) {
   /** @type {WeakMap<object, ReturnType<typeof createState> & {restored: boolean}>} */
   const states = new WeakMap()
+  const stepIds = new WeakMap()
+  let nextStepId = 1
+  const stepIdOf = (step) => {
+    if (step === null || (typeof step !== 'object' && typeof step !== 'function')) return step
+    let id = stepIds.get(step)
+    if (id === undefined) {
+      id = nextStepId
+      nextStepId += 1
+      stepIds.set(step, id)
+    }
+    return id
+  }
 
   const stateFor = (agent) => {
     let state = states.get(agent)
-    if (state !== undefined) return state
-    state = { ...createState(), restored: false }
-    states.set(agent, state)
+    if (state?.restored === true) return state
+    if (state === undefined) {
+      state = { ...createState(), restored: false }
+      states.set(agent, state)
+    }
     const saved = restore?.(agent)
+    if (saved === RESTORE_PENDING) return state
     if (Array.isArray(saved)) {
-      // 恢复是**有序替换**：投影/派生消息给的是完整集合，不是增量。
-      seed(state, saved.length > maxDiscovered ? saved.slice(-maxDiscovered) : saved)
+      // 恢复是**有序替换**：投影给出完整集合与逐项身份，不是增量。
+      assertEntries(saved)
+      const restored = saved.length > maxDiscovered ? saved.slice(-maxDiscovered) : saved
+      seed(state, restored)
     }
     state.restored = true
+    onRestore?.(agent)
     return state
   }
 
   /**
-   * 淘汰到预算。**即时执行**：淘汰只影响后续呈现，不撤销注册/准入，所以在途调用与
-   * PTC 程序绑定都不依赖它（推迟到"执行根结束"反而会让结果里的计数与实际不一致）。
-   *
-   * `cap` 是**本次提交的批次长度**：`select:` 一次能返回超过 maxDiscovered 的名字，若按
-   * 运行期上限硬砍，本批靠前的名字会在**同一条结果里**被淘汰，而结果的 instruction 又写着
-   * "按名字直接调"——下一次调用必被守卫拒。所以一次提交的保护下限抬到本批长度；
-   * 叠加 `promise` 的承诺保护，本批在下一批到来之前始终可用。
+   * Search results may only replace the saved snapshot after restore has settled.
+   * Reads (browse, guard, rendering) still use stateFor and never throw here.
    */
-  const converge = (state, cap = 0) => evict(state, Math.max(maxDiscovered, cap))
+  const writableStateFor = (agent) => {
+    const state = stateFor(agent)
+    if (state.restored !== true) throw new DiscoveryRestorePendingError()
+    return state
+  }
+
+  const assertEntries = (entries) => {
+    if (!Array.isArray(entries)
+      || !entries.every((entry) => entry !== null && typeof entry === 'object'
+        && typeof entry.name === 'string' && entry.name !== ''
+        && typeof entry.identity === 'string' && entry.identity !== '')) {
+      throw new TypeError('discovery entries require a nonempty name and definition identity')
+    }
+  }
+  const sameActive = (left, right) => {
+    if (left.size !== right.size) return false
+    for (const [name, identity] of left) if (right.get(name) !== identity) return false
+    return true
+  }
+  const admittedNames = (state, admitted) => {
+    const names = new Set()
+    for (const [name, identity] of activeIdentities(state)) {
+      if (admitted === undefined || admitted.get(name) === identity) names.add(name)
+    }
+    return names
+  }
 
   return {
-    stateFor,
-
     /**
      * 提交一次搜索的发现（同步）。返回本次**真正新增**的名字。
      * @param {object} agent
-     * @param {string[]} names
+     * @param {Array<{name: string, identity: string}>} entries
      * @returns {string[]}
      */
-    discover(agent, names) {
-      const state = stateFor(agent)
-      const fresh = discover(state, names)
+    discover(agent, entries) {
+      assertEntries(entries)
+      const state = writableStateFor(agent)
+      const fresh = discover(state, entries)
       return fresh
     },
 
     /** 记录"这些 schema 刚交给模型"（含本批里早就发现过的）。 */
-    claim(agent, names) {
-      const state = stateFor(agent)
-      promise(state, names, maxDiscovered)
+    claim(agent, entries, step) {
+      assertEntries(entries)
+      const state = writableStateFor(agent)
+      promise(state, entries, maxDiscovered, stepIdOf(step))
     },
 
-    /** 模型真的调用了某个工具：兑现承诺并刷新 LRU。 */
-    touch(agent, name) {
-      touch(stateFor(agent), name)
+    /** 守卫已接受调用：刷新基础 LRU 并兑现当前身份的搜索承诺。 */
+    admitCall(agent, name, identity) {
+      const state = stateFor(agent)
+      if (state.restored !== true) return false
+      return admitCallState(state, name, identity)
+    },
+
+    /** 调用成功结束：只记录近期使用证据，不改基础 LRU 或后续承诺。 */
+    recordSuccessfulUse(agent, name, identity) {
+      const state = stateFor(agent)
+      if (state.restored !== true) return false
+      return recordSuccessfulUseState(state, name, identity)
+    },
+
+    /**
+     * 对齐当前目录：基础项只在同名身份变化时删除，暂时不可见仍保留历史证据；
+     * 额外保护项还必须继续受管，失去资格立即释放。
+     */
+    reconcile(agent, currentEntries, managed) {
+      const state = stateFor(agent)
+      if (state.restored !== true) return []
+      return reconcileState(state, currentEntries, managed)
     },
 
     /** 按预算淘汰；`cap` 传入本批长度以保护刚返回的整批。 */
-    evict(agent, cap = 0) {
-      return converge(stateFor(agent), cap)
+    evict(agent, cap = 0, admitted) {
+      return evictState(writableStateFor(agent), Math.max(maxDiscovered, cap), extraProtection, admitted)
     },
 
-    /** 有序快照（旧 → 新）：v2 协议写出的就是它。 */
+    /**
+     * Atomically commit one search batch: discover, promise, converge, then
+     * return the exact ordered identity snapshot written to the projection.
+     * Fails before any mutation while the saved state is still unavailable.
+     */
+    commit(agent, entries, cap = 0, options = {}) {
+      assertEntries(entries)
+      const state = writableStateFor(agent)
+      const before = activeIdentities(state)
+      const discoveredNow = discover(state, entries)
+      promise(state, entries, maxDiscovered, stepIdOf(options.step))
+      evictState(state, Math.max(maxDiscovered, cap), extraProtection, options.admitted)
+      const activeChanged = !sameActive(before, activeIdentities(state))
+      return {
+        discoveredNow,
+        activeChanged,
+        entries: orderedEntries(state),
+        size: sizeOf(state),
+      }
+    },
+
     snapshot(agent) {
-      return orderedNames(stateFor(agent))
+      return activeEntries(stateFor(agent)).map(({ name }) => name)
+    },
+
+    /** 当前运行期可调用集合，按当前受管定义身份取交集。 */
+    activeNames(agent, admitted) {
+      return admittedNames(stateFor(agent), admitted)
+    },
+
+    /** 呈现层需要的完整只读事实：当前活跃名字与同一次状态读取的版本号。 */
+    presentationSnapshot(agent, admitted) {
+      const state = stateFor(agent)
+      return {
+        discovered: admittedNames(state, admitted),
+        version: versionOf(state),
+      }
+    },
+
+    hasActiveIdentity(agent, name, identity) {
+      return hasActiveIdentity(stateFor(agent), name, identity)
+    },
+
+    /** 基础集合的有序身份快照（旧 → 新）：额外保护是运行期事实，不写入恢复契约。 */
+    snapshotEntries(agent) {
+      return orderedEntries(stateFor(agent))
     },
 
     size(agent) {

@@ -5,6 +5,32 @@
  * present, and what is cooling down right now. No network calls, so it is safe
  * to ask at any time and cheap enough to show in the settings page.
  */
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+
+/** Best-effort DSH host version for diagnostics (env override, argv path, require). */
+export function detectDshVersion({ env = process.env, argv = process.argv } = {}) {
+  const explicit = String(env?.DSH_VERSION ?? "").trim();
+  if (explicit) return explicit;
+  let dir = argv?.[1] ? path.dirname(path.resolve(String(argv[1]))) : "";
+  while (dir) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+      if (pkg?.name === "@deepseek-ai/dsh" && typeof pkg.version === "string" && pkg.version) return pkg.version;
+    } catch {}
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  try {
+    const resolved = createRequire(import.meta.url).resolve("@deepseek-ai/dsh/package.json");
+    const version = JSON.parse(fs.readFileSync(resolved, "utf8"))?.version;
+    if (typeof version === "string" && version) return version;
+  } catch {}
+  return "unknown";
+}
+
 export function formatDuration(ms) {
   if (ms === null || ms === undefined) return "session";
   if (!Number.isFinite(ms)) return "session";
@@ -20,8 +46,11 @@ export function formatDuration(ms) {
 
 export function buildDoctorReport({
   version = "?",
+  dshVersion = "",
   nodeVersion = "?",
   dshHome = "",
+  redactPaths = false,
+  migrations = undefined,
   provider = "",
   effectiveProvider = "",
   searchProvider = "",
@@ -32,13 +61,23 @@ export function buildDoctorReport({
   poolsConfigured = false,
   tools = { enabled: [], disabled: [] },
   toolsKnown = [],
+  grokStatus = null,
   engines = [],
   suppressWarnings = false,
   now = Date.now(),
 } = {}) {
   const lines = [];
   lines.push(`dsh-free-search ${version}`);
-  lines.push(`node ${nodeVersion}${dshHome ? ` · ${dshHome}` : ""}`);
+  if (dshVersion) lines.push(`dsh ${dshVersion}`);
+  const homeLabel = dshHome ? (redactPaths ? "~/.dsh" : dshHome) : "";
+  lines.push(`node ${nodeVersion}${homeLabel ? ` · ${homeLabel}` : ""}`);
+  if (Array.isArray(migrations)) {
+    lines.push(
+      migrations.length > 0
+        ? `migrations: ${migrations.length} moved engines (${migrations.join(", ")})`
+        : "migrations: none"
+    );
+  }
   const effectiveLabel = `geo default (${effectiveProvider || "?"})`;
   lines.push(
     `preferred: ${provider || effectiveLabel} · prompt ${promptLanguage}, ${promptChars} chars${promptInjected ? "" : ", not injected"}`
@@ -63,6 +102,9 @@ export function buildDoctorReport({
   }
   const enabledTools = toolsKnown.filter((id) => !tools.disabled.includes(id));
   lines.push(`tools: ${enabledTools.length}/${toolsKnown.length} on${enabledTools.length ? ` (${enabledTools.join(", ")})` : ""}`);
+  if (grokStatus && typeof grokStatus === "object" && grokStatus.status) {
+    lines.push(`x (grok): ${grokStatus.status}${grokStatus.note ? ` (${grokStatus.note})` : ""}`);
+  }
   lines.push("");
   lines.push("engines:");
 

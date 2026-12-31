@@ -7,6 +7,41 @@
  * being used" plus how it has been behaving).
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
+/**
+ * Race a startFn promise against an AbortSignal. engineRuntime.run only gates
+ * concurrency and passes signal through — some engine runners ignore signal and
+ * never settle, which would otherwise hold the caller past its timeout budget.
+ * Late settlement of inner is swallowed by the handlers (no unhandled rejection),
+ * and concurrency slot release stays inside engineRuntime.run's own finally.
+ */
+export function runWithSignalAbort(startFn, signal) {
+  if (!signal) return Promise.resolve().then(startFn);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      fn(value);
+    };
+    const onAbort = () => {
+      const reason = signal.reason instanceof Error ? signal.reason : new Error("aborted");
+      finish(reject, reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    // Always invoke startFn even when the signal is already aborted: downstream
+    // runners / fetch must still receive the aborted signal (existing contract).
+    // The outer race only ensures a signal-ignoring runner cannot hang forever.
+    Promise.resolve().then(startFn).then(
+      (value) => finish(resolve, value),
+      (error) => finish(reject, error),
+    );
+    if (signal.aborted) onAbort();
+  });
+}
+
 export function createEngineRuntime({ now = () => Date.now() } = {}) {
   const active = new Map();
   const waiters = new Map();
@@ -61,9 +96,13 @@ export function createEngineRuntime({ now = () => Date.now() } = {}) {
   }
 
   async function run(engine, limit, fn, { signal } = {}) {
+    // 排队时唤醒回调由 release() 发起，若直接 await acquire 再跑 fn，
+    // 后面的代码会落在「放行者的 AsyncLocalStorage」里（会话 id、会话策略都串号）。
+    // 进队前抓一份完整快照，fn 在快照里执行，排队前后看到的都是调用方的上下文。
+    const contextSnapshot = AsyncLocalStorage.snapshot();
     await acquire(engine, Math.max(1, limit), signal);
     try {
-      return await fn();
+      return await contextSnapshot(fn);
     } finally {
       release(engine);
     }

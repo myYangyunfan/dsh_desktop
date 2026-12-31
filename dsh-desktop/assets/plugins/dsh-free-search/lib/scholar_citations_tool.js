@@ -13,15 +13,16 @@ function citationLines(rows) {
   }).join("\n");
 }
 
-export function registerScholarCitationsTool(ctx, { wrapUntrustedBlock, getConfig = () => ({}), ns, isToolDisabled = () => false, resolveS2Key = null } = {}) {
+export function registerScholarCitationsTool(ctx, { wrapUntrustedBlock, getConfig = () => ({}), ns, isToolDisabled = () => false, resolveS2Key = null, registerTool = (sctx, definition) => sctx.tools.register(definition) } = {}) {
   ctx.inject(["tools"], (sctx) => {
     localizedEffect(sctx, {
       label: "free-search: scholar citations tool",
       ns,
       getLang: () => promptLanguageOf(getConfig()),
       getEnabled: () => !isToolDisabled("scholar_citations"),
+      getStateKey: () => (getConfig().toolbox === true ? "tb:1" : "tb:0"),
       register: (lang) => {
-        const dispose = sctx.tools.register(
+        const dispose = registerTool(sctx,
           defineTool({
             name: "scholar_citations",
             description: toolDescription(lang, "scholar_citations"),

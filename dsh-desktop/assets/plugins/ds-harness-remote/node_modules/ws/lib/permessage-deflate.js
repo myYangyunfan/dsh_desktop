@@ -4,7 +4,7 @@ const zlib = require('zlib');
 
 const bufferUtil = require('./buffer-util');
 const Limiter = require('./limiter');
-const { kStatusCode } = require('./constants');
+const { kStatusCode, NOOP } = require('./constants');
 
 const FastBuffer = Buffer[Symbol.species];
 const TRAILER = Buffer.from([0x00, 0x00, 0xff, 0xff]);
@@ -12,7 +12,7 @@ const kPerMessageDeflate = Symbol('permessage-deflate');
 const kTotalLength = Symbol('total-length');
 const kCallback = Symbol('callback');
 const kBuffers = Symbol('buffers');
-const kError = Symbol('error');
+const windowBitsRegex = /^(?:[89]|1[0-5])$/;
 
 //
 // We limit zlib concurrency, which prevents severe memory fragmentation
@@ -108,7 +108,7 @@ class PerMessageDeflate {
   /**
    * Accept an extension negotiation offer/response.
    *
-   * @param {Array} configurations The extension negotiation offers/reponse
+   * @param {Array} configurations The extension negotiation offers/response
    * @return {Object} Accepted configuration
    * @public
    */
@@ -210,13 +210,25 @@ class PerMessageDeflate {
    * @private
    */
   acceptAsClient(response) {
+    if (response.length > 1) {
+      throw new Error('Multiple extension negotiation responses');
+    }
+
     const params = response[0];
 
-    if (
-      this._options.clientNoContextTakeover === false &&
-      params.client_no_context_takeover
-    ) {
+    if (!params.client_no_context_takeover) {
+      if (this._options.clientNoContextTakeover) {
+        params.client_no_context_takeover = true;
+      }
+    } else if (this._options.clientNoContextTakeover === false) {
       throw new Error('Unexpected parameter "client_no_context_takeover"');
+    }
+
+    if (
+      this._options.serverNoContextTakeover &&
+      !params.server_no_context_takeover
+    ) {
+      throw new Error('Missing parameter "server_no_context_takeover"');
     }
 
     if (!params.client_max_window_bits) {
@@ -233,13 +245,21 @@ class PerMessageDeflate {
       );
     }
 
+    if (
+      typeof this._options.serverMaxWindowBits === 'number' &&
+      (!params.server_max_window_bits ||
+        params.server_max_window_bits > this._options.serverMaxWindowBits)
+    ) {
+      throw new Error('Missing or invalid parameter "server_max_window_bits"');
+    }
+
     return params;
   }
 
   /**
    * Normalize parameters.
    *
-   * @param {Array} configurations The extension negotiation offers/reponse
+   * @param {Array} configurations The extension negotiation offers/response
    * @return {Array} The offers/response with normalized parameters
    * @private
    */
@@ -256,26 +276,24 @@ class PerMessageDeflate {
 
         if (key === 'client_max_window_bits') {
           if (value !== true) {
-            const num = +value;
-            if (!Number.isInteger(num) || num < 8 || num > 15) {
+            if (!windowBitsRegex.test(value)) {
               throw new TypeError(
                 `Invalid value for parameter "${key}": ${value}`
               );
             }
-            value = num;
+            value = +value;
           } else if (!this._isServer) {
             throw new TypeError(
               `Invalid value for parameter "${key}": ${value}`
             );
           }
         } else if (key === 'server_max_window_bits') {
-          const num = +value;
-          if (!Number.isInteger(num) || num < 8 || num > 15) {
+          if (!windowBitsRegex.test(value)) {
             throw new TypeError(
               `Invalid value for parameter "${key}": ${value}`
             );
           }
-          value = num;
+          value = +value;
         } else if (
           key === 'client_no_context_takeover' ||
           key === 'server_no_context_takeover'
@@ -365,19 +383,28 @@ class PerMessageDeflate {
     if (fin) this._inflate.write(TRAILER);
 
     this._inflate.flush(() => {
-      const err = this._inflate[kError];
-
-      if (err) {
-        this._inflate.close();
-        this._inflate = null;
-        callback(err);
+      if (!this._inflate) {
+        //
+        // The inflate stream was closed because the max payload length was
+        // exceeded.
+        //
         return;
       }
 
-      const data = bufferUtil.concat(
-        this._inflate[kBuffers],
-        this._inflate[kTotalLength]
-      );
+      //
+      // The decompressed payload of non final fragments is copied into
+      // standalone, unpooled buffers to prevent unnecessary memory from being
+      // retained. As an example consider a fragment payload that is a complete
+      // raw deflate stream with BFINAL set, followed by one extra byte as in
+      // https://github.com/websockets/ws/pull/1840#issuecomment-791581713.
+      // Assume that once decompressed, the result is a small buffer. That
+      // buffer is a view into the inflate stream output buffer that is retained
+      // for the lifetime of the view. Because the inflate stream closes
+      // automatically afterward, repeated payloads like this allocate new
+      // inflate streams and output buffers each time and pin them as well.
+      //
+      const concat = fin ? bufferUtil.concat : bufferUtil.concatSlow;
+      const data = concat(this._inflate[kBuffers], this._inflate[kTotalLength]);
 
       if (this._inflate._readableState.endEmitted) {
         this._inflate.close();
@@ -492,19 +519,18 @@ function inflateOnData(chunk) {
     return;
   }
 
-  this[kError] = new RangeError('Max payload size exceeded');
-  this[kError].code = 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH';
-  this[kError][kStatusCode] = 1009;
   this.removeListener('data', inflateOnData);
+  this.removeListener('error', inflateOnError);
+  this.on('error', NOOP);
 
-  //
-  // The choice to employ `zlib.reset()` over `zlib.close()` is dictated by the
-  // fact that in Node.js versions prior to 13.10.0, the callback for
-  // `zlib.flush()` is not called if `zlib.close()` is used. Utilizing
-  // `zlib.reset()` ensures that either the callback is invoked or an error is
-  // emitted.
-  //
-  this.reset();
+  this.close();
+  this[kPerMessageDeflate]._inflate = null;
+
+  const err = new RangeError('Max payload size exceeded');
+  err.code = 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH';
+  err[kStatusCode] = 1009;
+
+  this[kCallback](err);
 }
 
 /**
@@ -519,11 +545,6 @@ function inflateOnError(err) {
   // closed when an error is emitted.
   //
   this[kPerMessageDeflate]._inflate = null;
-
-  if (this[kError]) {
-    this[kCallback](this[kError]);
-    return;
-  }
 
   err[kStatusCode] = 1007;
   this[kCallback](err);

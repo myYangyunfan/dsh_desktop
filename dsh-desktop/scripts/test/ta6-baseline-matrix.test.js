@@ -166,7 +166,10 @@ function integrityProblems(ids, baseline) {
 // （详见 vendor/dsh-kernel/README.md）。
 // ===========================================================================
 const BASELINE = {
-  '0.3.0-rc.2': {
+  // 2026-12-31 重录：0.4.0-rc.2 形态 = .tmp-kernel/.consumer-0.4.0-rc.2 真跑矩阵；
+  // 42 changed / 12 root / 5 target-absent，与 0.3.0-rc.2 相比 shell description 新内核原生可选后由补丁补 validate 兜底仍 changed，
+  // 其余逐项同型。
+  '0.4.0-rc.2': {
     'slot-legacy-key': 'changed',
     'slot-unkeyed-compat': 'changed',
     'slot-error-isolation': 'changed',

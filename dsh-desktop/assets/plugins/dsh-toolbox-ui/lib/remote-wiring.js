@@ -21,12 +21,15 @@ import { Remote } from '@deepseek-ai/dsh-typert-protocol'
  * 把一份契约表装配成网关类上的 Remote 标记。
  *
  * @param {Function} ctor 网关类（静态块里的 `this`）
- * @param {{ method: string }[]} methods 契约表里的一份（MCP_METHODS / SKILL_METHODS）
- * @param {{ decorate: Function, metadata: object | undefined, initializers: Function[] }} options
- *   decorate 是 tsc 的 `__esDecorate`（留在 lib/index.js，逐字未改）；initializers 是该类的
- *   `_instanceExtraInitializers`（构造末尾要跑的那一队）。
+ * @param {{ method: string }[]} methods 契约表里的一份（MCP_METHODS / SKILL_METHODS / COMPACTOR_METHODS）
+ * @param {{ decorate?: Function, metadata?: object | undefined, initializers?: Function[] }} [options]
+ *   传入 tsc 的 `decorate` 时沿用降级装饰器路径；省略 `decorate` 时直接驱动标准 `Remote(method)`
+ *   装饰器并返回实例初始化函数，供纯 ESM 网关（无需手抄 `__decorate` 样板）在构造函数里调用。
+ * @returns {(instance: object) => void} 实例初始化函数（在构造函数末尾调用以写入原型标记）。
  */
-export function applyRemoteMethods(ctor, methods, { decorate, metadata, initializers }) {
+export function applyRemoteMethods(ctor, methods, options = {}) {
+  const { decorate, metadata } = options
+  const initializers = options.initializers ?? []
   const prototype = ctor.prototype
   for (const { method } of methods) {
     if (!Object.hasOwn(prototype, method) || typeof prototype[method] !== 'function') {
@@ -35,8 +38,19 @@ export function applyRemoteMethods(ctor, methods, { decorate, metadata, initiali
           `原型上只有 ${Object.getOwnPropertyNames(prototype).filter((name) => name !== 'constructor').join(', ')}`,
       )
     }
-    // access 不传：`Remote()` 只读 kind/name/static/private/initializers，tsc 生成的 access
-    // 闭包在降级后的装饰器里没有任何读者（`__esDecorate` 只是原样拷进 context）。
-    decorate(ctor, null, [Remote(method)], { kind: 'method', name: method, static: false, private: false, metadata }, null, initializers)
+    if (typeof decorate === 'function') {
+      decorate(ctor, null, [Remote(method)], { kind: 'method', name: method, static: false, private: false, metadata }, null, initializers)
+    } else {
+      Remote(method)(prototype[method], {
+        kind: 'method',
+        name: method,
+        static: false,
+        private: false,
+        addInitializer(fn) { initializers.push(fn) },
+      })
+    }
+  }
+  return (instance) => {
+    for (const init of initializers) init.call(instance)
   }
 }

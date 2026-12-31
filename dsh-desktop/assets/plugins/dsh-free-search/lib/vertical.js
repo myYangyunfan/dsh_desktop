@@ -14,15 +14,16 @@ import { scoped as activityScoped } from "./activity.js";
 export { ENGINES };
 
 
-export function registerDomainSearchTool(ctx, { wrapUntrustedBlock, getConfig = () => ({}), ns, isToolDisabled = () => false, resolveCredential = null } = {}) {
+export function registerDomainSearchTool(ctx, { wrapUntrustedBlock, getConfig = () => ({}), ns, isToolDisabled = () => false, resolveCredential = null, registerTool = (sctx, definition) => sctx.tools.register(definition) } = {}) {
   ctx.inject(["tools"], (sctx) => {
     localizedEffect(sctx, {
       label: "free-search: domain search tool",
       ns,
       getLang: () => promptLanguageOf(getConfig()),
       getEnabled: () => !isToolDisabled("domain_search"),
+      getStateKey: () => (getConfig().toolbox === true ? "tb:1" : "tb:0"),
       register: (lang) => {
-      const dispose = sctx.tools.register(
+      const dispose = registerTool(sctx,
         defineTool({
           name: "domain_search",
           description: toolDescription(lang, "domain_search"),
@@ -96,6 +97,7 @@ export function registerDomainSearchTool(ctx, { wrapUntrustedBlock, getConfig = 
                 // value keeps the source anonymous.
                 const apiKey = resolveCredential === null ? "" : String((await resolveCredential(args.engine)) ?? "");
                 const options = {};
+                options.githubPrefix = String(getConfig()?.githubPrefix ?? "").trim();
                 if (apiKey !== "") options.apiKey = apiKey;
                 if (resolveCredential !== null) options.credential = resolveCredential;
                 for (const key of ["sources", "sort", "yearFrom", "yearTo", "maxResults"]) {

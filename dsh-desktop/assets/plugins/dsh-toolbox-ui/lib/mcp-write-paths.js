@@ -171,10 +171,9 @@ async function applyWorkspaceImport(ctx, wsPath, normalized, mode) {
 // 这里也要校验目标：写路径由 withRegisteredWorkspaceWrite 兜底，而**预览**没有写动作，用户
 // 正是在预览里该知道"这个目标不能写"。同一条规则（assertRegisteredWorkspace），不是两份判断。
 async function resolveWorkspaceCopy(ctx, payload, writeTarget) {
-	const from = canonicalWorkspacePath(String(payload?.from || ""));
-	const to = writeTarget?.path ?? canonicalWorkspacePath(String(payload?.to || ""));
+	const from = assertRegisteredWorkspace(ctx, canonicalWorkspacePath(String(payload?.from || "")));
+	const to = writeTarget?.path ?? assertRegisteredWorkspace(ctx, canonicalWorkspacePath(String(payload?.to || "")));
 	if (from === to) throw new Error("源与目标是同一个工作区，无需复制");
-	if (!writeTarget) assertRegisteredWorkspace(ctx, to);
 	const source = await readWorkspaceConfigCached(ctx, from);
 	if (source.error) throw new Error("源工作区配置无效：" + source.error);
 	const wanted = payload?.names;

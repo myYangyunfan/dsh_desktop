@@ -373,7 +373,7 @@ fn find_part_set(os: &str, arch: &str, assets: &[ReleaseAsset]) -> Option<(Relea
 /// 清扫陈旧 `dsh-update-*` 临时目录（V2 P2-2）：崩溃/强杀中断的下载目录以
 /// pid+nanos 命名永不复用，会永久残留（每次约 70MB）。下载前按 TTL（24h，
 /// 远大于任何正常下载窗口）清一遍，best-effort 忽略一切错误。
-fn sweep_stale_update_dirs() {
+pub(crate) fn sweep_stale_update_dirs() {
     const TTL: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
     for e in entries.flatten() {
@@ -897,7 +897,7 @@ async fn stream_to_file(
         return Err(UpdaterError::Download(format!("下载不完整：收到 {received} B，元数据标注 {} B", asset.size)));
     }
     if let Some(exp) = expected_sha {
-        let actual = format!("{:x}", hasher.finalize());
+        let actual = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
         if actual != exp {
             return Err(UpdaterError::HashMismatch { expected: exp.to_string(), actual });
         }
@@ -1003,7 +1003,7 @@ async fn stream_parts_to_file(
         )));
     }
     if let Some(exp) = expected_sha {
-        let actual = format!("{:x}", hasher.finalize());
+        let actual = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
         if actual != exp {
             return Err(UpdaterError::HashMismatch { expected: exp.to_string(), actual });
         }
@@ -1723,7 +1723,7 @@ mod tests {
     fn sha256_hex(data: &[u8]) -> String {
         let mut h = Sha256::new();
         h.update(data);
-        format!("{:x}", h.finalize())
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
     }
 
     /// 在系统 temp 的 dsh-update-* 目录里查找名字含 marker 的文件（失败清理断言用）。

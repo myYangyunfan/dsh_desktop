@@ -1,109 +1,123 @@
-import { SettingsConflictError } from "@deepseek-ai/dsh-settings";
-import { defineTool } from "@deepseek-ai/dsh-tools";
-import z from "@deepseek-ai/schemastery";
-import fs from "node:fs";
-import { AsyncLocalStorage } from "node:async_hooks";
-import { begin as activityBegin, runWith as activityRunWith, withToolScope as activityWithToolScope, noteCacheHit as activityNoteCacheHit, currentRun as activityCurrentRun, engineStart as activityEngineStart, engineEnd as activityEngineEnd, finish as activityFinish, snapshot as activitySnapshot, clear as activityClear, noteHook as activityNoteHook, noteMiss as activityNoteMiss, stats as activityStats, scoped as activityScoped, attachResult as activityAttachResult, payload as activityPayload, setPersistEnabled as activitySetPersistEnabled } from "./activity.js";
-import os from "node:os";
-import path from "node:path";
-import { exec, execFile } from "node:child_process";
-import { mcpCall, mcpContentText, parseMcpResponseText } from "./mcp_adapter.js";
-import { registerResearchTool } from "./research.js";
-import { registerDomainSearchTool } from "./vertical.js";
-import { registerScholarFulltextTool } from "./scholar_fulltext_tool.js";
-import { registerScholarCitationsTool } from "./scholar_citations_tool.js";
-import { registerParallelFetchTool } from "./parallel_fetch_tool.js";
-import { DOMAIN_CREDENTIALS } from "./domain_engines.js";
-import { PLATFORMS, searchPlatform, searchBingVideos, searchDdgVideos, searchYoutube, searchVimeo, xSearchPrompt, grokItemsFromStdout, xSourcesFromItems, searchGithub, searchV2ex, searchBilibili, searchReddit, searchHackerNews, searchStackOverflow, searchWikipedia, searchNpm } from "./platform_engines.js";
-import { createFetchProvider } from "./fetch_provider.js";
-import { setActiveSearchProxy, setSearchProxyResolver, proxyFetch } from "./proxy_fetch.js";
-import { setConfiguredFetchProxy } from "./proxy.js";
-import { fetchWeather, formatWeather, sanitizeWeatherResult, WEATHER_OUTPUT_SCHEMA } from "./weather.js";
-import { setActiveBlockedDomains, getActiveBlockedDomains, isDomainBlocked, normalizeDomainList, applyBlockedFilterToResult } from "./domain_filter.js";
-import {
-  INSTALLABLE_ENGINES,
-  discoverExternalEngines,
-  externalCredentialNames,
-  installableEngine,
-  normalizeEngineResult,
-  searchContext,
-  LEGACY_EXTERNAL_KEY_FIELDS,
-} from "./external_engines.js";
-import { INSTALLABLE_RESEARCH, discoverResearchProviders, installableResearch } from "./external_research.js";
-import { registerDeepResearchTool } from "./deep_research.js";
-import { installStatus, isValidPackageName, startInstall, startRemove, resolvePnpm, pnpmInvocation } from "./external_install.js";
-import { stripTrackingParams, normalizeUrlForDedupe } from "./url_norm.js";
-import { selectEngines, planTopUp, resolveMinSources, describeTarget, credentialRequirement, partitionByCredentials, rankMergedResults, domainOf, REQUIRED_CREDENTIALS , normalizeSearchProfile, profileAppliesTo, profileWantsMulti, effectiveMaxEngines } from "./multi_policy.js";
-import { promptLanguageOf, toolLanguageOf, systemCopy, toolDescription, toolParam, localizedEffect, effectivePromptText, normalizePromptPages, PROMPT_SEGMENTS, PROMPT_BUILTIN_LANGS } from "./prompt_i18n.js";
-export { PROMPT_SEGMENTS } from "./prompt_i18n.js";
-import { SERP_FAMILY, searchSerpEngine } from "./serp_engines.js";
-import { ALL_ENGINES, KEYLESS_ENGINES, KEY_REQUIRED_ENGINES, OPTIONAL_KEY_ENGINES, SETUP_REQUIRED_ENGINES, ENGINE_CAPABILITIES, TIME_ENGINES, EXPLICIT_ONLY_ENGINES, DEFAULT_FALLBACK_ORDER, FALLBACK_CATALOG, DEFAULT_CHAIN_ENABLED, fallbackCatalogWith } from "./engine_meta.js";
-import { createCooldownStore, cooldownDelayFor, isRegionLocked, keyCooldownId, DEFAULT_QUOTA_COOLDOWN_MS, SESSION, SHORT_COOLDOWN_MS } from "./cooldown.js";
-import { stripLoneSurrogates, truncateText, sanitizeSource, sanitizeSources, sanitizeSearchResult, sanitizeError } from "./safe_text.js";
-import { rememberSecret, redactSecrets, environmentSecrets } from "./redact.js";
-import { buildDoctorReport } from "./doctor.js";
-import { searchAgy, agyAvailable } from "./agy.js";
-import { DDG_HTML_URL, DDG_LITE_URL, BING_URL, TAVILY_URL, FIRECRAWL_URL, FIRECRAWL_KEYLESS_COOLDOWN_MS, firecrawlKeylessBlock, proxyFingerprint, PARALLEL_URL, PARALLEL_MCP_URL, PARALLEL_USER_AGENT, KEENABLE_URL, KEENABLE_MCP_URL, SERPBASE_URL, SERPLY_URL, YOUCOM_URL, YOUCOM_FREE_URL, YOUCOM_KEYS_LINK, DOUBAO_SEARCH_URL, ZHIHU_MCP_URL, USER_AGENT, ACCEPT_LANG, activeAcceptLanguage, LANG_PROFILES, MARKET_TO_LANG, TIME_RANGES, DAYS_BY_RANGE, KEENABLE_REL, SEARXNG_TIME, isoDaysAgo, parseTimeRange, approximateTimeRange, decodeEntities, SNIPPET_NOISE, cleanSnippet, SNIPPET_MAX_BY_ENGINE, snippetCap, stripTags, extractDdgUrl, uniqueSources, fetchHtml, fetchHtmlWithRetry, SEARXNG_INSTANCES, ANYSEARCH_URL, EXA_MCP_URL, activeOutputLanguage, isFirecrawlKeylessRefusal, isFirecrawlKeylessBlocked, splitApiKeys, markFirecrawlKeylessBlocked, acceptLanguageFor, setActiveAcceptLanguage, searchLanguage, configLanguage, outputLanguage, setActiveOutputLanguage, getActiveOutputLanguage, stripZhihuTracking } from "./engines/shared.js";
-import { searchDdgHtml } from "./engines/ddg.js";
-import { searchDdgLite } from "./engines/ddg-lite.js";
-import { searchBing } from "./engines/bing.js";
-import { searchSearxng } from "./engines/searxng.js";
-import { searchDegoog } from "./engines/degoog.js";
-import { searchAnysearch, resetIgnoredAnysearchKey } from "./engines/anysearch.js";
-import { searchExa, searchExaMCP } from "./engines/exa.js";
-import { searchTavily } from "./engines/tavily.js";
-import { searchFirecrawl } from "./engines/firecrawl.js";
-import { searchParallel, searchParallelMCP } from "./engines/parallel.js";
-import { searchZhipu, ZHIPU_URL } from "./engines/zhipu.js";
-import { searchKeenable, searchKeenableREST, searchKeenableMCP, formatKeenableRelative } from "./engines/keenable.js";
-import { searchPerplexity } from "./engines/perplexity.js";
-import { searchDeepSeekOfficial } from "./engines/deepseek-official.js";
-import { searchDeepSeekTools } from "./engines/deepseek-tools.js";
-import { searchSerpbase } from "./engines/serpbase.js";
-import { searchSerper } from "./engines/serper.js";
-import { searchSerply } from "./engines/serply.js";
-import { searchGoogle } from "./engines/google.js";
-import { searchMetaso } from "./engines/metaso.js";
-import { searchYandex } from "./engines/yandex.js";
-import { searchYuanbao } from "./engines/yuanbao.js";
-import { searchSpecStream } from "./engines/specstream.js";
-import { searchTapline } from "./engines/tapline.js";
-import { searchSearchApi } from "./engines/searchapi.js";
-import { searchSerpApi } from "./engines/serpapi.js";
-import { createEngineRuntime, ENGINE_CONCURRENCY_LIMIT, SERP_CONCURRENCY_LIMIT } from "./engine_runtime.js";
-import { classifyIntent, preferForIntent } from "./intent.js";
-import { dedupeNearDuplicates } from "./dedupe.js";
-import { searchYoucom, resolveYoucomApiKey } from "./engines/you.js";
-import { searchDoubao } from "./engines/doubao.js";
-import { searchZhihuGlobal } from "./engines/zhihu_global.js";
-import { searchZhihuSite } from "./engines/zhihu_site.js";
-import { searchOpenai } from "./engines/openai.js";
-import { searchGemini } from "./engines/gemini.js";
-import { searchClaude } from "./engines/claude.js";
+import { SettingsConflictError } from '@deepseek-ai/dsh-settings';
+import { defineTool } from '@deepseek-ai/dsh-tools';
+import z from '@deepseek-ai/schemastery';
+import fs from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { stats, snapshot, payload, clear, setPersistEnabled, flushSync, noteCacheHit, currentRun, engineStart, engineEnd, begin, runWith, finish, noteHook, noteMiss, withToolScope, attachResult, scoped } from './activity.js';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import './mcp_adapter.js';
+import { registerResearchTool } from './research.js';
+import { registerDomainSearchTool } from './vertical.js';
+import { createToolbox, toolboxModes, defineExtraSearch } from './toolbox.js';
+import { registerScholarFulltextTool } from './scholar_fulltext_tool.js';
+import { registerScholarCitationsTool } from './scholar_citations_tool.js';
+import { registerParallelFetchTool } from './parallel_fetch_tool.js';
+import { DOMAIN_CREDENTIALS } from './domain_engines.js';
+import { probeGrokStatus, PLATFORMS, searchPlatform, searchBingVideos, searchDdgVideos } from './platform_engines.js';
+export { PLATFORMS, grokItemsFromStdout, isInProgressPlaceholder, parseGrokResponse, probeGrokStatus, resolveGrokCommand, searchBilibili, searchBingVideos, searchDdgVideos, searchGithub, searchHackerNews, searchNpm, searchPlatform, searchReddit, searchStackOverflow, searchV2ex, searchVimeo, searchWikipedia, searchYoutube, xSearchPrompt, xSourcesFromItems } from './platform_engines.js';
+import { createFetchProvider } from './fetch_provider.js';
+import { getFresh, put } from './cache.js';
+import { QUOTA_CREDENTIAL_REFS, queryQuotaStatus } from './quota_status.js';
+import { setSearchProxyResolver, proxyFetch, setActiveSearchProxy } from './proxy_fetch.js';
+import { setConfiguredFetchProxy } from './proxy.js';
+import { sanitizeWeatherResult, fetchWeather, formatWeather, WEATHER_OUTPUT_SCHEMA } from './weather.js';
+import { searchLocalFiles, formatLocalFileResults, LOCAL_FILE_SEARCH_OUTPUT_SCHEMA } from './local_file_search.js';
+import { setActiveBlockedDomains, applyBlockedFilterToResult, isDomainBlocked, normalizeDomainList, getActiveBlockedDomains } from './domain_filter.js';
+import { installableEngine, INSTALLABLE_ENGINES, LEGACY_EXTERNAL_KEY_FIELDS, externalCredentialNames, searchContext, normalizeEngineResult, discoverExternalEngines } from './external_engines.js';
+import { installableResearch, INSTALLABLE_RESEARCH, discoverResearchProviders } from './external_research.js';
+import { resolveReportDir, revealReportFile, deleteReportFile, readReportFile, clampTimeoutSec, runDeepResearch, clampSubagents, listReports } from './deep_research.js';
+import { registerDeepResearchPreset } from './deep_research_preset.js';
+import { createResearchHost } from './research_host.js';
+import { isValidPackageName, installStatus, startRemove, startInstall, pnpmInvocation, resolvePnpm } from './external_install.js';
+import { readMigrationManifest, autoInstallMigrations, isPackageInstalled } from './engine_migrations.js';
+import { normalizeUrlForDedupe } from './url_norm.js';
+import { REQUIRED_CREDENTIALS, planCandidates, credentialRequirement, effectiveSearchBudgetMs, normalizeSearchProfile, profileAppliesTo, profileWantsMulti, effectiveMaxEngines, effectiveMinSources, partitionByCredentials, resolveMinSources, planTopUp, rankMergedResults, domainOf, describeTarget } from './multi_policy.js';
+import { assessResultQuality } from './result_quality.js';
+import { formatEvidenceSummary, summarizeEvidence, appendEvidenceSummary, stripEvidenceSummary } from './evidence_summary.js';
+import { attachSearchTrace, getSearchTrace, observabilityMeta } from './search_trace.js';
+import { toolLanguageOf, promptLanguageOf, localizedEffect, toolParam, toolDescription } from './prompt_i18n.js';
+export { PROMPT_SEGMENTS } from './prompt_i18n.js';
+import { SERP_FAMILY, searchSerpEngine } from './serp_engines.js';
+import { ALL_ENGINES, TIME_ENGINES, EXPLICIT_ONLY_ENGINES, DEFAULT_ALLOWED_ENGINES, fallbackCatalogWith, DEFAULT_CHAIN_ENABLED, DEFAULT_ZH_POOL, DEFAULT_EN_POOL, KEYLESS_ENGINES, OPTIONAL_KEY_ENGINES, ENGINE_CAPABILITIES } from './engine_meta.js';
+export { ALL_ENGINES, DEFAULT_ALLOWED_ENGINES, DEFAULT_FALLBACK_ORDER, ENGINE_CAPABILITIES, EXPLICIT_ONLY_ENGINES, KEYLESS_ENGINES, KEY_REQUIRED_ENGINES, OPTIONAL_KEY_ENGINES, SETUP_REQUIRED_ENGINES, TIME_ENGINES } from './engine_meta.js';
+import { SESSION, SHORT_COOLDOWN_MS, createCooldownStore, cooldownDelayFor, keyCooldownId, DEFAULT_QUOTA_COOLDOWN_MS } from './cooldown.js';
+import { stripLoneSurrogates, sanitizeSearchResult, sanitizeError, sanitizeSources } from './safe_text.js';
+import { redactSecrets, rememberSecret, environmentSecrets } from './redact.js';
+import { buildDoctorReport, detectDshVersion } from './doctor.js';
+import { recordInstallState } from './install_state.js';
+import { fileURLToPath } from 'node:url';
+import { agyAvailable, searchAgy } from './agy.js';
+import { outputLanguage, parseTimeRange, splitApiKeys, searchLanguage, configLanguage, isFirecrawlKeylessBlocked, setActiveAcceptLanguage, acceptLanguageFor, setActiveOutputLanguage, cleanSnippet, snippetCap } from './engines/shared.js';
+export { ANYSEARCH_URL, BING_URL, DDG_HTML_URL, DDG_LITE_URL, EXA_MCP_URL, FIRECRAWL_URL, KEENABLE_MCP_URL, KEENABLE_URL, PARALLEL_URL, SEARXNG_INSTANCES, TAVILY_URL, TIME_RANGES, YOUCOM_FREE_URL, YOUCOM_URL, ZHIHU_MCP_URL, acceptLanguageFor, approximateTimeRange, cleanSnippet, configLanguage, getActiveOutputLanguage, isFirecrawlKeylessBlocked, isFirecrawlKeylessRefusal, markFirecrawlKeylessBlocked, outputLanguage, parseTimeRange, searchLanguage, setActiveAcceptLanguage, setActiveOutputLanguage, splitApiKeys, stripZhihuTracking } from './engines/shared.js';
+import { searchDdgHtml } from './engines/ddg.js';
+export { searchDdgHtml } from './engines/ddg.js';
+import { searchDdgLite } from './engines/ddg-lite.js';
+export { searchDdgLite } from './engines/ddg-lite.js';
+import { searchBing } from './engines/bing.js';
+export { searchBing } from './engines/bing.js';
+import { searchSearxng } from './engines/searxng.js';
+export { searchSearxng } from './engines/searxng.js';
+import { searchDegoog } from './engines/degoog.js';
+export { degoogSearchUrl } from './engines/degoog.js';
+import { resetIgnoredAnysearchKey, searchAnysearch } from './engines/anysearch.js';
+export { searchAnysearch } from './engines/anysearch.js';
+import { searchExa, searchExaMCP } from './engines/exa.js';
+export { searchExa, searchExaMCP } from './engines/exa.js';
+import { searchTavily } from './engines/tavily.js';
+export { searchTavily } from './engines/tavily.js';
+import { searchFirecrawl } from './engines/firecrawl.js';
+export { searchFirecrawl } from './engines/firecrawl.js';
+import { searchParallel, searchParallelMCP } from './engines/parallel.js';
+export { searchParallel } from './engines/parallel.js';
+import { searchZhipu } from './engines/zhipu.js';
+export { ZHIPU_URL, searchZhipu } from './engines/zhipu.js';
+import { searchKeenable } from './engines/keenable.js';
+export { formatKeenableRelative, searchKeenable, searchKeenableMCP, searchKeenableREST } from './engines/keenable.js';
+import { searchPerplexity } from './engines/perplexity.js';
+export { searchPerplexity } from './engines/perplexity.js';
+import { searchDeepSeekOfficial } from './engines/deepseek-official.js';
+export { searchDeepSeekOfficial } from './engines/deepseek-official.js';
+import { searchDeepSeekTools } from './engines/deepseek-tools.js';
+export { searchDeepSeekTools } from './engines/deepseek-tools.js';
+import { runImageSearch, formatImageSearchBody } from './image_search.js';
+import { searchSerpbase } from './engines/serpbase.js';
+export { searchSerpbase } from './engines/serpbase.js';
+import { searchSerper } from './engines/serper.js';
+import { searchSerply } from './engines/serply.js';
+export { searchSerply } from './engines/serply.js';
+import { searchGoogle } from './engines/google.js';
+export { searchGoogle } from './engines/google.js';
+import { searchMetaso } from './engines/metaso.js';
+import { searchYandex } from './engines/yandex.js';
+import { searchYuanbao } from './engines/yuanbao.js';
+import { searchSearchApi } from './engines/searchapi.js';
+export { searchSearchApi } from './engines/searchapi.js';
+import { searchSerpApi } from './engines/serpapi.js';
+import { createEngineRuntime, SERP_CONCURRENCY_LIMIT, ENGINE_CONCURRENCY_LIMIT, runWithSignalAbort } from './engine_runtime.js';
+import { normalizeMultiMaxResults, effectiveAttemptTimeoutMs, ATTEMPT_TIMEOUT_COOLDOWN_MS } from './search_tiers.js';
+export { MULTI_RESULTS_MAX, normalizeMultiMaxResults } from './search_tiers.js';
+import { preferForIntent, classifyIntent } from './intent.js';
+import { dedupeNearDuplicates } from './dedupe.js';
+import { resolveYoucomApiKey, searchYoucom } from './engines/you.js';
+export { resolveYoucomApiKey, searchYoucom } from './engines/you.js';
+import { searchDoubao } from './engines/doubao.js';
+export { searchDoubao } from './engines/doubao.js';
+import { searchZhihuGlobal } from './engines/zhihu_global.js';
+export { searchZhihuGlobal } from './engines/zhihu_global.js';
+import { searchZhihuSite } from './engines/zhihu_site.js';
+export { searchZhihuSite } from './engines/zhihu_site.js';
+import { PACKAGE_VERSION } from './package_version.js';
+import { composeInjectedPrompt as composeInjectedPrompt$1, buildBlocksForLang as buildBlocksForLang$1, buildBuiltinPromptBlocks as buildBuiltinPromptBlocks$1, TOOL_IDS } from './prompt_builder.js';
+export { TOOL_IDS } from './prompt_builder.js';
+import { removeLocalPluginData, removeDeepResearchReports } from './restore.js';
+import { getSessionPolicyContext, getSessionManualDisabled, evaluateSessionPolicy, getRememberedSessionContext, detectTurnSourceKind, rememberSessionContext, normalizeSessionEnginePolicy, matchSessionRule, setSessionManualDisabled, isPromptSourceKind, runWithSessionPolicy } from './session_policy.js';
+import { OMIT_TOOL_NAMES, normalizeWebAccessMode, pickExecSessionId } from './web_access_guard.js';
+import { createSessionSwitchController, formatSwitchNotice } from './session_switch.js';
+import { createTurnBudgetGuard } from './turn_budget_guard.js';
 
-// 兼容 guard（#55）：Node 会优先解析插件目录下的嵌套依赖，若那里残留旧的
-// @deepseek-ai/schemastery（如 node_modules/dsh-free-search/node_modules/... -> 3.18.1），
-// 它会遮蔽顶层正确的 3.18.4，而旧版没有 .volatile()，导致 import 时报
-// "z.string(...).volatile is not a function" 且完全不知道原因。这里提前检测并给出可操作的修复提示。
-function assertSchemasterySupportsVolatile(schemaLib) {
-  let ok = false;
-  try {
-    ok = typeof schemaLib.string().default("x").volatile === "function";
-  } catch {
-    ok = false;
-  }
-  if (!ok) {
-    throw new Error(
-      "[dsh-free-search] the resolved @deepseek-ai/schemastery has no `.volatile()` (needs >= 3.18.2; this plugin declares ^3.18.4). " +
-        "This usually means a stale nested copy shadows the top-level install - check " +
-        "`node_modules/dsh-free-search/node_modules/@deepseek-ai/schemastery` (often a symlink to an old 3.18.x); " +
-        "delete that stale directory (or reinstall) so the top-level 3.18.4 is used, then fully restart DSH. See issue #55."
-    );
-  }
-}
-assertSchemasterySupportsVolatile(z);
-
-
+// Server module (uncertainty); edit here and run `npm run build`.
 
 // 输出契约（小步版）：给 advanced_search / multi_search 增加 meta.uncertainty。
 // 只做启发式提示，不改变结果本身；agent 可以据此决定是否二次核对。
@@ -120,9 +134,12 @@ const UNCERTAINTY_NOTES = {
   aggregator: { zh: "包含聚合站内容，建议二次核对", en: "includes aggregator content; worth a second look" },
 };
 
-export function assessUncertainty({ sources = [], timeRange = false, note: rawNote = "", lang, promptLanguage, promptToolsLang } = {}) {
-  // 运行时文案与工具说明同一套语言：界面是中文就看中文，不必再依赖一个单独的下拉。
-  const noteLang = outputLanguage(lang) === "zh" || toolLanguageOf({ promptLanguage, promptToolsLang: promptToolsLang }) === "zh" ? "zh" : "en";
+function assessUncertainty({ sources = [], timeRange = false, note: rawNote = "", lang, promptLanguage, promptToolsLang } = {}) {
+  // 运行时文案与工具说明同一套语言；显式传了 lang 且未传 promptToolsLang 时按 lang 回退（#92）。
+  const resolvedToolLang = promptToolsLang ? toolLanguageOf({ promptLanguage, promptToolsLang }) : "";
+  const noteLang = resolvedToolLang
+    ? (resolvedToolLang === "zh" || resolvedToolLang === "zh-TW" ? "zh" : "en")
+    : outputLanguage(lang);
   const note = (key) => UNCERTAINTY_NOTES[key][noteLang];
   const list = Array.isArray(sources) ? sources : [];
   const notes = [];
@@ -174,8 +191,23 @@ const UNCERTAINTY_SCHEMA = {
         notes: { type: "array", items: { type: "string" } },
       },
     },
+    quality: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        level: { type: "string" },
+        reasons: { type: "array", items: { type: "string" } },
+      },
+    },
+    engineUsed: { type: "string" },
+    latencyMs: { type: "number" },
+    degraded: { type: "boolean" },
+    fallbackChain: { type: "array", items: { type: "string" } },
+    failureReason: { type: "string" },
+    resultCount: { type: "number" },
   },
 };
+
 // 空 provider 表示自动：按出口地区挑默认引擎。
 // 中国大陆出口连不上 parallel.ai，给 bing；其它地区给 parallel。
 // 三个公开的 IP 归属源依次尝试，全部失败则退回 bing（免代理可用）。
@@ -188,12 +220,12 @@ let autoDefaultProvider = "bing";
 let autoDefaultResolve = null;
 
 /** 当前进程里已经选定的自动默认引擎。同步读取，供提示词与请求路径使用。 */
-export function currentAutoDefaultProvider() {
+function currentAutoDefaultProvider() {
   return autoDefaultProvider;
 }
 
 /** 探测一次出口地区并设定自动默认。DSH_FREE_SEARCH_DEFAULT=bing|parallel 可直接覆盖。 */
-export async function resolveAutoDefaultProvider({ fetchImpl = fetch, force = false } = {}) {
+async function resolveAutoDefaultProvider({ fetchImpl = fetch, force = false } = {}) {
   const override = String(process.env.DSH_FREE_SEARCH_DEFAULT ?? "").trim().toLowerCase();
   if (override === "bing" || override === "parallel") {
     autoDefaultProvider = override;
@@ -226,6 +258,7 @@ export async function resolveAutoDefaultProvider({ fetchImpl = fetch, force = fa
   return autoDefaultResolve;
 }
 
+// Server module (config); edit here and run `npm run build`.
 
 // rc.1: settings moved into the profile-owned plugin Config. The namespace is the
 // composition entry id (the `web-search-free` row the bundle's cordis.patch.yml
@@ -245,14 +278,6 @@ const logOnce = (log, level, message) => {
 };
 // 引擎清单位于 lib/engine_meta.js（添加引擎先改那里）。免凭据能力叫 keyless，
 // 与「费用」是两件事：KEYLESS_ENGINES 里有需要自建实例（degoog）和本机 CLI（agy）的。
-
-const PACKAGE_VERSION = (() => {
-  try {
-    return JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version ?? "?";
-  } catch {
-    return "?";
-  }
-})();
 
 // #94: one shared id list for every tool schema; per-engine sentences stay in code/docs.
 //
@@ -304,18 +329,18 @@ const applyFailureCooldown = (engine, cls, rateLimited = false, message = "") =>
 
 // #96: 取下一把 key 并推进游标；peek=true 只探测存在性，不消耗轮询位置。
 // #96: 单 key 触发 429/限流时也允许换下一把（同一池里的 key 通常有独立配额）。
-export function isKeyRotationCandidate(error) {
+function isKeyRotationCandidate(error) {
   const failure = classifyFailure(error);
   return failure.class === "auth" || failure.class === "quota" || Boolean(failure.rateLimited);
 }
 
 // #102: tool ids the user switched off (unknown ids are ignored on purpose).
-export function normalizeDisabledTools(value) {
+function normalizeDisabledTools(value) {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.map((id) => String(id ?? '').trim()).filter(Boolean))];
 }
 
-export function pickKeyFromRing(ring, peek = false, skip = null) {
+function pickKeyFromRing(ring, peek = false, skip = null) {
   const keys = Array.isArray(ring?.keys) ? ring.keys : [];
   if (keys.length === 0) return "";
   const index = Number(ring.index) || 0;
@@ -340,7 +365,10 @@ const classifyFailure = (error) => {
     return { class: "transient", message, rateLimited: true };
   }
   // #96: 配额耗尽优先于 429——部分上游日额度用尽时返回 429 + "quota exceeded"（如百度千帆）
-  if (/no_more_credits|quota\/billing|quota exceeded|out of quota|free quota exhausted|daily free quota|quota[^.\n]{0,64}exceed|insufficient (credits|balance|quota)|\bbudget\b|\b402\b|payment required/.test(m)) {
+  // Tavily reports a spent plan allowance as HTTP 432 ("This request exceeds your
+  // plan's set usage limit"), not 429/quota. Without this it falls into "unknown"
+  // and the exhausted key is never cooled. DSH-FS-TAVILY-432.
+  if (/no_more_credits|quota\/billing|quota exceeded|out of quota|free quota exhausted|daily free quota|quota[^.\n]{0,64}exceed|insufficient (credits|balance|quota)|\bbudget\b|\b402\b|payment required|\b432\b|exceeds? (?:your |the )?plan(?:'s)?(?:\s+set)?\s+usage limit|plan usage limit|usage limit (?:exceeded|reached)/.test(m)) {
     return { class: "quota", message };
   }
   if (/api key is invalid|invalid api key|key is invalid|invalid.*key.*\(http (401|403)\)|unauthorized|\b401\b|\b403\b|not configured|requires [a-z0-9_]+_api_key/.test(m)) {
@@ -381,6 +409,7 @@ const SEARCH_MODES = ["auto", "multi"];
 // 仍然只含内置引擎——外部包装完就是默认关闭，必须显式勾进白名单才跑。
 const externalEngineIds = new Set();
 const externalTimeIds = new Set();
+const externalExplicitOnlyIds = new Set();
 const externalMeta = new Map();
 // Discovery failures (import threw, apiVersion mismatch, id collision…). The
 // settings page shows these so a package that did not load is not invisible.
@@ -389,8 +418,14 @@ const externalFailures = [];
 // 已消失引擎的 runner：否则卸载后的包还会继续回答 free_search_test，直到进程重启。
 let pruneExternalRunners = null;
 
+function setPruneExternalRunners(fn) {
+  pruneExternalRunners = fn;
+}
+
 const isKnownEngine = (id) => typeof id === "string" && (ALL_ENGINES.includes(id) || externalEngineIds.has(id));
 const isTimeEngine = (id) => TIME_ENGINES.includes(id) || externalTimeIds.has(id);
+const isExplicitOnlyEngine = (id) =>
+  EXPLICIT_ONLY_ENGINES.includes(id) || externalExplicitOnlyIds.has(id);
 
 /**
  * 把发现到的外部引擎登记进来。除了两个 id 集合，还顺手补上两处下游会在意的表：
@@ -398,21 +433,27 @@ const isTimeEngine = (id) => TIME_ENGINES.includes(id) || externalTimeIds.has(id
  *   - KEY_REF_MAP：凭据中心的可写槽位白名单（credentialsSet 只认这张表）
  * 这两处补完，下游代码不需要知道「某个引擎来自外部包」。
  */
-export function setExternalEngines(engines = [], failures = []) {
+function setExternalEngines(engines = [], failures = []) {
   const previousIds = [...externalEngineIds];
   externalEngineIds.clear();
   externalTimeIds.clear();
+  externalExplicitOnlyIds.clear();
   externalMeta.clear();
   externalFailures.length = 0;
   for (const failure of failures) externalFailures.push(failure);
   for (const engine of engines) {
     externalEngineIds.add(engine.id);
     if (engine.time === true) externalTimeIds.add(engine.id);
+    if (engine.explicitOnly === true) externalExplicitOnlyIds.add(engine.id);
     externalMeta.set(engine.id, engine);
     const names = Array.isArray(engine.requiresKey) ? engine.requiresKey : [];
+    const aliases = [];
+    for (const name of names) {
+      for (const alias of engine.keyFallbacks?.[name] ?? []) aliases.push(alias);
+    }
     // 外部引擎声明的是环境变量名，settings 槽位为空：key 只从凭据中心/环境变量来。
-    REQUIRED_CREDENTIALS[engine.id] = names.map((env) => ({ env, settings: null }));
-    for (const name of names) KEY_REF_MAP[name] = name;
+    REQUIRED_CREDENTIALS[engine.id] = [...new Set([...names, ...aliases])].map((env) => ({ env, settings: null }));
+    for (const name of [...names, ...aliases]) KEY_REF_MAP[name] = name;
   }
   // 包被移除后不能留下残留：id 集合清了，但 REQUIRED_CREDENTIALS /
   // KEY_REF_MAP / engineRunners 都是按 id 追加的，必须一起撤销。
@@ -440,9 +481,11 @@ function externalEngineStatus() {
     id: engine.id,
     label: engine.label,
     time: engine.time === true,
+    explicitOnly: engine.explicitOnly === true,
     requiresKey: Array.isArray(engine.requiresKey) ? engine.requiresKey.slice() : [],
     packageName: engine.packageName ?? null,
     link: engine.link ?? null,
+    version: typeof engine.version === "string" && engine.version.trim() !== "" ? engine.version.trim() : null,
     status: "ready",
   }));
 }
@@ -456,8 +499,12 @@ function externalDiscoveryFailures() {
   }));
 }
 
-export function externalEngineIdsForTest() {
-  return { ids: [...externalEngineIds], time: [...externalTimeIds] };
+function externalEngineIdsForTest() {
+  return {
+    ids: [...externalEngineIds],
+    time: [...externalTimeIds],
+    explicitOnly: [...externalExplicitOnlyIds],
+  };
 }
 
 function normalizeDisabledEngines(value) {
@@ -470,28 +517,7 @@ function normalizeAllowedEngines(value) {
   return [...new Set(value.filter(isKnownEngine))];
 }
 
-// 首次安装时默认启用的引擎。与设置页的 DEFAULT_ALLOWED_ENGINES 同源：
-// 免 KEY 4 + 选 KEY 9 + 网页抓取 5 = 18，都是「装了就能用、不要钱」的。
-// 需 KEY / 模型内置 / 生成摘要不在这里——那些要么要申请 key，要么按量计费。
-export const DEFAULT_ALLOWED_ENGINES = [
-  "ddg",
-  "ddg-lite",
-  "bing",
-  "anysearch",
-  "searxng",
-  "exa",
-  "tavily",
-  "keenable",
-  "firecrawl",
-  "parallel",
-  "you",
-  "baidu-html",
-  "so360",
-  "sogou",
-  "wechat",
-  "toutiao",
-];
-
+// 首次安装的默认白名单来自 lib/engine_meta.js（与设置页、提示词预览同源）。
 // #106：白名单。非空时实际禁用集合 = disabledEngines ∪ (ALL_ENGINES - allowedEngines)。
 // 下游（提示词、路由、回退链、multi、engine 测试）只认禁用集合，白名单不必被它们理解。
 // #106 / allowlist-only: allowedEngines is the single enabled set. Legacy
@@ -534,7 +560,7 @@ function effectiveDisabledEngines(config) {
  * 面板关掉时不写 —— 那个文件唯一的读者就是面板，关掉还写只是负担。
  * 独立开关留着，是因为有人想要历史、但不想要那个标签页。
  */
-export function effectiveActivityPersist(config) {
+function effectiveActivityPersist(config) {
   return config?.activityPersist !== false && config?.activityPanel !== false;
 }
 
@@ -544,7 +570,7 @@ export function effectiveActivityPersist(config) {
  * 优先级：显式 fetchProxy > （开关打开时）searchProxy > 空（交给环境变量）。
  * 开关默认关：搜索走代理、抓取直连，是一种合理的部署，不能替用户改掉。
  */
-export function effectiveFetchProxy(config) {
+function effectiveFetchProxy(config) {
   const own = String(config?.fetchProxy ?? "").trim();
   if (own !== "") return own;
   if (config?.fetchUsesSearchProxy === true) return String(config?.searchProxy ?? "").trim();
@@ -578,13 +604,15 @@ function normalizeFallbackOrder(value) {
  * 不在这里面，否则用户升级后第一次搜索就可能被计费。
  */
 function normalizeChainEnabled(value) {
-  // 外部引擎默认开：装一个扩展引擎的意图就是用它。
-  const defaults = () => [...DEFAULT_CHAIN_ENABLED, ...externalEngineIds];
+  // 外部引擎默认开：装一个扩展引擎的意图就是用它；但按次计费的显式专用扩展
+  // 不自动进链，避免用户装完就产生费用。
+  const defaultExternal = [...externalEngineIds].filter((id) => !externalExplicitOnlyIds.has(id));
+  const defaults = () => [...DEFAULT_CHAIN_ENABLED, ...defaultExternal];
   if (!Array.isArray(value) || value.length === 0) return defaults();
   const unique = [...new Set(value.filter(isKnownEngine))];
   // 已保存的配置里没有新装的外部引擎时补进去——否则装完之后它默认关着，
   // 用户还得再找开关打开一次。内置引擎不受影响（只在为空时回落到默认）。
-  for (const id of externalEngineIds) {
+  for (const id of defaultExternal) {
     if (!unique.includes(id)) unique.push(id);
   }
   return unique;
@@ -619,14 +647,7 @@ function enabledEngines(disabledEngines, fallbackOrder = [], allowedEngines = []
 }
 
 // 智能路由（provider=auto 时启用）：语言/时间规则决定分组；配置了 fallbackOrder 后，分组内按全局优先级排序。
-// 语言分池（评审意见 B 恢复）：auto 的 routeHead 与 multi 的并发池按查询语言二选一；
-// config.zhPool / config.enPool 分别覆盖两组默认池；设置页各池最低 2 个引擎、不设上限。
-// 中文池默认只放免 key 的。baidu / aliyun 要 key，留在池里会在 multi 里被
-// partitionByCredentials 剔掉：用户看到 4 个、实际并发 2 个（#69 记的就是这个——
-// 并发上限先被 baidu/aliyun 占走，唯一能跑的 anysearch 被切掉，整次 multi 失败）。
-// exa / tavily 本身不限语言，能搜中文，所以放进来补足并发。
-const DEFAULT_ZH_POOL = ["bing", "anysearch", "exa", "tavily"];
-const DEFAULT_EN_POOL = ["bing", "exa", "tavily"];
+// 语言分池默认值来自 lib/engine_meta.js（与设置页、提示词预览同源）。
 const isCjkQuery = (query) => /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(String(query ?? ""));
 
 // #152：按次计费引擎（EXPLICIT_ONLY_ENGINES，共 10 个）默认永不入池——全池并发会绕过
@@ -646,7 +667,7 @@ function normalizeLanguagePool(value, fallback, poolPolicy = "off") {
   const configured = [
     ...new Set(
       (Array.isArray(value) ? value : []).filter(
-        (engine) => isKnownEngine(engine) && (allowBilled || !EXPLICIT_ONLY_ENGINES.includes(engine))
+        (engine) => isKnownEngine(engine) && (allowBilled || !isExplicitOnlyEngine(engine))
       )
     ),
   ];
@@ -659,7 +680,7 @@ function languagePool(query, { zhPool, enPool, poolPolicy } = {}) {
     : normalizeLanguagePool(enPool, DEFAULT_EN_POOL, poolPolicy);
 }
 
-function routeEngines(query, { timeRange, disabledEngines = [], fallbackOrder = [], allowedEngines = [], chainEnabled = [], zhPool, enPool, poolPolicy } = {}) {
+function routeEngines(query, { timeRange, disabledEngines = [], fallbackOrder = [], allowedEngines = [], chainEnabled = [], zhPool, enPool, poolPolicy, engineRotation = false, rotationOffset = 0, keylessFirst = false } = {}) {
   const disabled = new Set(normalizeDisabledEngines(disabledEngines));
   const allowed = normalizeAllowedEngines(allowedEngines);
   const hasCustomOrder = hasCustomFallbackOrder(fallbackOrder);
@@ -672,14 +693,24 @@ function routeEngines(query, { timeRange, disabledEngines = [], fallbackOrder = 
   const head = routeHead.slice();
 
   const routerHead = hasCustomOrder ? head : preferForIntent(head, classifyIntent(query));
+  // #69：auto 与 multi 共用 planCandidates 做候选排序；开启 engineRotation 时仅在
+  // 等价能力层内轮换（保留 timeRange 与 keylessFirst 优先级，不把池外兜底提前）。
+  const plannedHead = planCandidates(routerHead, {
+    timeRange: Boolean(timeRange),
+    isTimeCapable: isTimeEngine,
+    keylessFirst: Boolean(keylessFirst),
+    isKeyless: (engine) => !credentialRequirement(engine),
+    rotate: Boolean(engineRotation),
+    rotationOffset,
+  }).ordered;
   let ordered;
   if (timeRange) {
-    const timeHead = routerHead.filter((engine) => isTimeEngine(engine));
-    const timeOthers = enabled.filter((engine) => isTimeEngine(engine) && !routerHead.includes(engine));
-    const nonTimeHead = routerHead.filter((engine) => !isTimeEngine(engine));
+    const timeHead = plannedHead.filter((engine) => isTimeEngine(engine));
+    const timeOthers = enabled.filter((engine) => isTimeEngine(engine) && !plannedHead.includes(engine));
+    const nonTimeHead = plannedHead.filter((engine) => !isTimeEngine(engine));
     ordered = [...timeHead, ...timeOthers, ...nonTimeHead];
   } else {
-    ordered = [...routerHead];
+    ordered = [...plannedHead];
   }
 
   // 尾部就是链上剩下的引擎，按链的顺序补齐。
@@ -829,7 +860,18 @@ const SEARCH_BUDGET_MS = 30000;
 // fallback 条目（实际引擎 ≠ 首选引擎时）TTL = 配置 TTL 的 1/5（默认 5 分钟 → 60s）：
 // 首选引擎恢复后最多 1 分钟即可拿到新结果，避免回退结果被完整 TTL 钉死；首选成功条目仍用完整 TTL。
 
-function buildCacheKey(query, maxResults, timeRangeLabel, preferred, disabledEngines = [], fallbackOrder = [], blockedDomains = [], multiMaxEngines = 0, multiMinSources = 1, zhPool = [], enPool = [], poolPolicy = "off") {
+function canonicalCacheKeyValue(value) {
+  if (value === undefined || value === null) return null;
+  if (Array.isArray(value)) return value.map(canonicalCacheKeyValue);
+  if (typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value).sort()) out[key] = canonicalCacheKeyValue(value[key]);
+    return out;
+  }
+  return value;
+}
+
+function buildCacheKey(query, maxResults, timeRangeLabel, preferred, disabledEngines = [], fallbackOrder = [], blockedDomains = [], multiMaxEngines = 0, multiMinSources = 1, zhPool = [], enPool = [], poolPolicy = "off", extra = {}) {
   const disabledKey = normalizeDisabledEngines(disabledEngines).slice().sort().join(",");
   const orderKey = normalizeFallbackOrder(fallbackOrder).join(",");
   // #72：黑名单参与 key——改了 blockedDomains 后旧缓存自然失效，不会 5 分钟内仍命中旧结果。
@@ -841,22 +883,18 @@ function buildCacheKey(query, maxResults, timeRangeLabel, preferred, disabledEng
   // #152：池策略决定按次计费引擎是否入池，进而改变实际跑哪些引擎。
   const policy = normalizePoolPolicy(poolPolicy);
   const poolKey = `${policy}|${normalizeLanguagePool(zhPool, DEFAULT_ZH_POOL, policy).join(",")}|${normalizeLanguagePool(enPool, DEFAULT_EN_POOL, policy).join(",")}`;
-  return [query ?? "", maxResults ?? 5, timeRangeLabel ?? "", preferred, disabledKey, orderKey, blockedKey, multiKey, poolKey].join("\u0000");
+  // #69：搜索总预算、multi 结果上限以及其它会改变结果语义的配置也必须进 key，
+  // 否则改完设置后 5 分钟内仍会命中旧结果。调用方把新增设置放在这个可选对象里，
+  // 保持旧的 12 个位置参数兼容。
+  const extraKey = JSON.stringify(canonicalCacheKeyValue(extra));
+  return [query ?? "", maxResults ?? 5, timeRangeLabel ?? "", preferred, disabledKey, orderKey, blockedKey, multiKey, poolKey, extraKey].join("\u0000");
 }
 //#endregion
 
 
 // #109: multi_search result ceiling. The per-call maxResults still chooses the
 // requested count, but it can never exceed the ceiling configured in Settings.
-const MULTI_RESULTS_MAX = 100;
-const MULTI_RESULTS_DEFAULT = 20;
-
-function normalizeMultiMaxResults(value) {
-  const n = Math.floor(Number(value));
-  if (!Number.isFinite(n) || n < 1) return MULTI_RESULTS_DEFAULT;
-  return Math.min(n, MULTI_RESULTS_MAX);
-}
-
+// Constants + normalizeMultiMaxResults live in lib/search_tiers.js (shared).
 function multiResultLimit(requested, ceiling) {
   const cap = normalizeMultiMaxResults(ceiling);
   const asked = Math.floor(Number(requested));
@@ -894,9 +932,255 @@ function qualitySuffix(source) {
   return parts.length ? ` [${parts.join(" · ")}]` : "";
 }
 
+// 引擎 key 与凭据中心 ref 的映射（白名单：只允许这些 ref 被 UI 读写凭据中心）
+const KEY_REF_MAP = {
+  anysearchApiKey: "ANYSEARCH_API_KEY",
+  exaApiKey: "EXA_API_KEY",
+  tavilyApiKey: "TAVILY_API_KEY",
+  keenableApiKey: "KEENABLE_API_KEY",
+  firecrawlApiKey: "FIRECRAWL_API_KEY",
+  parallelApiKey: "PARALLEL_API_KEY",
+  zhipuApiKey: "ZHIPU_API_KEY",
+  perplexityApiKey: "PERPLEXITY_API_KEY",
+  serpbaseApiKey: "SERPBASE_API_KEY",
+  serperApiKey: "SERPER_API_KEY",
+  serplyApiKey: "SERPLY_API_KEY",
+  googleCseApiKey: "GOOGLE_CSE_API_KEY",
+  metasoApiKey: "METASO_API_KEY",
+  yandexApiKey: "YANDEX_API_KEY",
+  yuanbaoApiKey: "TENCENTCLOUD_WSA_APIKEY",
+  searchapiApiKey: "SEARCHAPI_API_KEY",
+  serpapiApiKey: "SERPAPI_API_KEY",
+  openalexApiKey: "OPENALEX_API_KEY",
+  semanticScholarApiKey: "SEMANTIC_SCHOLAR_API_KEY",
+  context7ApiKey: "CONTEXT7_API_KEY",
+  deepseekApiKey: "DEEPSEEK_API_KEY",
+  deepseekToolsApiKey: "DEEPSEEK_TOOLS_API_KEY",
+  saucenaoApiKey: "SAUCENAO_API_KEY",
+  googleVisionApiKey: "GOOGLE_VISION_API_KEY",
+  deepseekFetchApiKey: "DEEPSEEK_FETCH_API_KEY",
+  // 设置页写入的凭据槽位保持旧名，已保存的 key 不受影响；读取时 YDC_API_KEY 优先（见 resolveYoucomApiKey）
+  youcomApiKey: "YOUCOM_API_KEY",
+  doubaoApiKey: "DOUBAO_SEARCH_API_KEY",
+  zhihuApiKey: "ZHIHU_API_KEY",
+};
+
+function dshHomeDir() {
+  return process.env.DSH_HOME ?? path.join(os.homedir(), ".dsh");
+}
+
+// Server module (prompt); edit here and run `npm run build`.
+// The actual builder lives in lib/prompt_builder.js and is shared with the
+// settings client preview. This wrapper only injects the live server context
+// (discovered external engines and the resolved auto default provider).
+
+function serverContext() {
+  return {
+    defaultProvider: autoDefaultProvider,
+    externalIds: [...externalEngineIds],
+    externalExplicitOnly: [...externalExplicitOnlyIds],
+  };
+}
+
+function composeInjectedPrompt(cfg) {
+  return composeInjectedPrompt$1(cfg, serverContext());
+}
+
+function buildBlocksForLang(cfg, lang) {
+  return buildBlocksForLang$1(cfg, lang, serverContext());
+}
+
+function buildBuiltinPromptBlocks(cfg) {
+  return buildBuiltinPromptBlocks$1(cfg, serverContext());
+}
+
+// Server module (legacy); edit here and run `npm run build`.
+
+// ── 旧版 settings.yaml `free-search:` 段的迁移 ─────────────────────────────────
+// DSH 核心的 importLegacyDocument 只为 ui-developer-tools / ui-onboarding / shell
+// 三个段提供了映射；`free-search:` 段无法自动导入，值只会留在启动时被改名的
+// settings.yaml.imported 里。这里解析该段，并在首次启动时补种进本条目 config，
+// 用 Config.legacyYamlMigrated 去重（只写一次）。
+const LEGACY_MIGRATABLE_KEYS = [
+  "provider",
+  "sidebarEntry",
+  "slashCommands",
+  "disabledEngines",
+  "fallbackOrder",
+  "fallbackOn",
+  "cache",
+  "cacheTtl",
+  "keyStorage",
+  "lang",
+  "region",
+  "bingMarket",
+  "safeSearch",
+  "searxngInstances",
+  "searxngBearerToken",
+  "degoogApiKey",
+  "platforms",
+  "anysearchApiKey",
+  "exaApiKey",
+  "tavilyApiKey",
+  "tavilyBaseUrl",
+  "keenableApiKey",
+  "firecrawlApiKey",
+  "parallelApiKey",
+  "braveApiKey",
+  "zhipuApiKey",
+  "zhipuSearchEngine",
+  "perplexityApiKey",
+  "perplexityBaseUrl",
+  "perplexityModel",
+  "serpbaseApiKey",
+  "serperApiKey",
+  "serplyApiKey",
+  "outcrawlApiKey",
+  "specstreamApiKey",
+  "taplineApiKey",
+  "searchapiApiKey",
+  "serpapiApiKey",
+  "openalexApiKey",
+  "semanticScholarApiKey",
+  "context7ApiKey",
+  "deepseekApiKey",
+  "deepseekToolsBaseUrl",
+  "deepseekFetchBaseUrl",
+  "snippetMaxChars",
+  "snippetBudgetChars",
+  "deepseekToolsMinScore",
+  "youcomApiKey",
+  "baiduApiKey",
+  "kimiApiKey",
+  "aliyunApiKey",
+  "doubaoApiKey",
+  "tinyfishApiKey",
+  "jinaApiKey",
+  "openaiApiKey",
+  "geminiApiKey",
+  "claudeApiKey",
+  "openaiModel",
+  "openaiBaseUrl",
+  "geminiModel",
+  "geminiBaseUrl",
+  "claudeModel",
+  "claudeBaseUrl",
+];
 
 
-//#region paid engines (exa / tavily / perplexity / serpbase / deepseek-official)
+
+/** 解析 YAML 标量：引号字符串、布尔、null、数字、内联数组；其余按原样字符串。 */
+function parseLegacyScalar(raw) {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  if (raw === "null" || raw === "~") return null;
+  const quoted = raw.match(/^(['"])([\s\S]*)\1$/);
+  if (quoted) return quoted[2];
+  if (/^-?\d+$/.test(raw)) return Number(raw);
+  if (/^-?\d+\.\d+$/.test(raw)) return Number(raw);
+  if (raw.startsWith("[") && raw.endsWith("]")) {
+    return raw
+      .slice(1, -1)
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => parseLegacyScalar(part))
+      .filter((value) => value !== null);
+  }
+  return raw;
+}
+
+/** 从 settings.yaml 文本里抽出顶层 `free-search:` 段的扁平键值（忽略嵌套块/块状列表）。 */
+function parseLegacyFreeSearchSection(text) {
+  const lines = String(text).split(/\r?\n/);
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^free-search:\s*(#.*)?$/.test(lines[i])) {
+      start = i;
+      break;
+    }
+  }
+  if (start === -1) return null;
+  const section = {};
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
+    if (/^\S/.test(line)) break; // 下一个顶层键
+    const kv = line.match(/^\s+([A-Za-z0-9_-]+):\s*(.*)$/);
+    if (!kv) continue;
+    const value = kv[2].replace(/\s+#.*$/, "").trim();
+    if (value === "") continue; // 嵌套块（map / 块状列表）：跳过，保留人工处理
+    section[kv[1]] = parseLegacyScalar(value);
+  }
+  return section;
+}
+
+/** 依次尝试 settings.yaml.imported（导入后的遗留段）与 settings.yaml。 */
+function readLegacyFreeSearchSection() {
+  const home = dshHomeDir();
+  for (const name of ["settings.yaml.imported", "settings.yaml"]) {
+    try {
+      const text = fs.readFileSync(path.join(home, name), "utf8");
+      const section = parseLegacyFreeSearchSection(text);
+      if (section !== null && Object.keys(section).length > 0) return { file: name, section };
+    } catch {}
+  }
+  return null;
+}
+
+// Unwrap the live `Volatile<T>` references the Loader passes for `.volatile()`
+// fields into a plain object, once per read.
+function resolveConfig(config) {
+  if (config === null || typeof config !== "object") return {};
+  const out = {};
+  for (const [key, value] of Object.entries(config)) {
+    out[key] = value !== null && typeof value === "object" && typeof value.get === "function" ? value.get() : value;
+  }
+  return out;
+}
+
+// #82 诊断：深度比较 web 条目的 config，返回 `a.b: 旧 → 新` 形式的路径（最多 8 条）。
+// 只用于日志，不参与任何逻辑；嵌套对象会展开，数组按整体比较。
+function changedConfigPaths(previous, next, prefix = "", out = []) {
+  const left = previous !== null && typeof previous === "object" ? previous : {};
+  const right = next !== null && typeof next === "object" ? next : {};
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+    if (out.length >= 8) break;
+    const path = prefix ? `${prefix}.${key}` : key;
+    const before = left[key];
+    const after = right[key];
+    const nested =
+      before !== null &&
+      after !== null &&
+      typeof before === "object" &&
+      typeof after === "object" &&
+      !Array.isArray(before) &&
+      !Array.isArray(after);
+    if (nested) {
+      changedConfigPaths(before, after, path, out);
+      continue;
+    }
+    if (JSON.stringify(before ?? null) !== JSON.stringify(after ?? null)) {
+      out.push(`${path}: ${previewConfigValue(before)} → ${previewConfigValue(after)}`);
+    }
+  }
+  return out;
+}
+
+function previewConfigValue(value) {
+  if (value === undefined) return "undefined";
+  let text;
+  try {
+    text = JSON.stringify(value);
+  } catch {
+    text = String(value);
+  }
+  if (text === undefined) text = "undefined";
+  return text.length > 48 ? `${text.slice(0, 45)}...` : text;
+}
+
+// Server module (bridge); edit here and run `npm run build`.
+
 function parseAuthority(authority) {
   try {
     return new URL("http://" + authority);
@@ -948,7 +1232,7 @@ function rememberTrustedHosts(value, trust = bridgeTrust) {
  * `dsh web` and DSH Desktop compositions; `webStartup` is only present in the
  * former, so Desktop needs this fallback to trust its configured public URL.
  */
-export function advertisedHostOf(webApp) {
+function advertisedHostOf(webApp) {
   try {
     const url = webApp?.getAdvertisedUrl?.();
     return typeof url === "string" && url.trim() !== "" ? new URL(url).host : "";
@@ -1037,7 +1321,7 @@ function userFields(user) {
  * before the host's admission check. Ask the connection service for the same
  * decision; if it is unavailable, fail closed instead of exposing the bridge.
  */
-export function bridgeAuthRejection(request, connection) {
+function bridgeAuthRejection(request, connection) {
   if (connection === undefined || connection === null) return 503;
   // Newer DSH exposes admit(); older DSH exposes requestRejection.
   const admit = connection.admit;
@@ -1064,7 +1348,7 @@ export function bridgeAuthRejection(request, connection) {
   }
 }
 
-function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfig = () => ({}), doctor = async () => "", connection = () => undefined, extensions = {}) {
+function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfig = () => ({}), doctor = async () => "", connection = () => undefined, extensions = {}, sessionPolicy = {}, deepResearch = {}, webAccess = {}, quota = {}) {
   const allowlisted = () =>
     settings
       .describe({ redactSecrets: true })
@@ -1213,6 +1497,23 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
         };
       }
 
+      // 核心装好后读取「新包」里的迁移清单：旧进程不知道未来版本会搬走哪些引擎，
+      // 但新包自带清单；对升级跨越版本边界且用户已配 key 的引擎自动装扩展。
+      // 扩展安装失败不影响核心升级成功；旧进程不 rescan（新引擎要重启后才生效）。
+      const manifest = readMigrationManifest(path.join(mode.profileDir, "node_modules", "dsh-free-search"));
+      const migratedExtensions = await autoInstallMigrations({
+        entries: manifest.entries,
+        previousVersion: before,
+        installedVersion: after,
+        isInstalled: (packageName) => isPackageInstalled(mode.profileDir, packageName),
+        hasCredential:
+          typeof extensions?.hasCredential === "function"
+            ? extensions.hasCredential
+            : async () => false,
+        install: (entry) =>
+          startInstall({ profileDir: mode.profileDir, packageName: entry.packageName, dshHome: dshHomeDir() }),
+      });
+
       return {
         ok: true,
         value: {
@@ -1225,6 +1526,7 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
             ? `already on ${after} - restart dsh to apply`
             : `upgraded ${before ?? "?"} → ${after} - restart dsh to apply`,
           output: stdout.trim().slice(0, 200),
+          extensions: migratedExtensions,
         },
       };
     },
@@ -1287,6 +1589,14 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
         return { ok: false, code: "doctor-failed", message: String(error?.message ?? error) };
       }
     },
+    // 导出用诊断文本：与 doctorReport 同源，但隐藏本机路径并再次脱敏。
+    async diagnosticsReport() {
+      try {
+        return { ok: true, value: { text: await doctor({ redact: true }) } };
+      } catch (error) {
+        return { ok: false, code: "diagnostics-failed", message: String(error?.message ?? error) };
+      }
+    },
     async describe() {
       const descriptors = settings.describe({ redactSecrets: true });
       return {
@@ -1308,6 +1618,8 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
           // 现在先回传，让「已安装但未勾选」这件事在数据面就成立。
           externalEngines: externalEngineStatus(),
           externalFailures: externalDiscoveryFailures(),
+          // 本地首次运行标记（{ firstRun, firstRunAt, firstVersion, ... }），不上报任何地方。
+          install: extensions.installState?.() ?? null,
         },
       };
     },
@@ -1363,7 +1675,7 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
       const credentials = getCredentials();
       if (!credentials) return { ok: false, code: "credentials-unavailable", message: "credentials service is not available" };
       const { key, value } = request ?? {};
-      const ref = KEY_REF_MAP[key];
+      const ref = KEY_REF_MAP[key] ?? QUOTA_CREDENTIAL_REFS[key];
       if (!ref) return { ok: false, code: "credentials-rejected", message: `unknown credential key "${key}"` };
       if (typeof value !== "string" || value.trim().length === 0) {
         return { ok: false, code: "credentials-rejected", message: "value is required" };
@@ -1382,7 +1694,7 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
       const credentials = getCredentials();
       if (!credentials) return { ok: false, code: "credentials-unavailable", message: "credentials service is not available" };
       const { key } = request ?? {};
-      const ref = KEY_REF_MAP[key];
+      const ref = KEY_REF_MAP[key] ?? QUOTA_CREDENTIAL_REFS[key];
       if (!ref) return { ok: false, code: "credentials-rejected", message: `unknown credential key "${key}"` };
       try {
         await credentials.unset(ref);
@@ -1393,6 +1705,10 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
     },
     // 设置页「扩展」区：装了哪些、还能装哪些。
     async extensions() {
+      // Wait for startup discovery before reading installed extension state (#261).
+      if (typeof extensions.ready === "function") {
+        try { await extensions.ready(); } catch {}
+      }
       const installed = extensions.installed ? extensions.installed() : [];
       const failures = extensions.failures ? extensions.failures() : [];
       const researchInstalled = extensions.researchInstalled ? extensions.researchInstalled() : [];
@@ -1526,6 +1842,23 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
     return true;
   };
 
+  const postJsonRoute = (subpath, rejectCode, handler) => ({
+    kind: "exact",
+    path: `${BRIDGE_PREFIX}/${subpath}`,
+    handler: async (req, res) => {
+      if (!guard(req, res)) return;
+      const body = await readJsonBody(req);
+      if (body === undefined) {
+        writeJson(res, 400, { ok: false, code: rejectCode, message: "malformed JSON body" });
+        return;
+      }
+      writeJson(res, 200, await handler(body));
+    },
+  });
+
+  const wiredCall = (target, method, code, message) => (body) =>
+    typeof target?.[method] === "function" ? target[method](body) : { ok: false, code, message };
+
   return [
     {
       kind: "exact",
@@ -1535,19 +1868,7 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
         writeJson(res, 200, await handlers.describe());
       },
     },
-    {
-      kind: "exact",
-      path: `${BRIDGE_PREFIX}/mutate`,
-      handler: async (req, res) => {
-        if (!guard(req, res)) return;
-        const body = await readJsonBody(req);
-        if (body === undefined) {
-          writeJson(res, 400, { ok: false, code: "settings-rejected", message: "malformed JSON body" });
-          return;
-        }
-        writeJson(res, 200, await handlers.mutate(body));
-      },
-    },
+    postJsonRoute("mutate", "settings-rejected", (body) => handlers.mutate(body)),
     {
       kind: "exact",
       path: `${BRIDGE_PREFIX}/credentials-status`,
@@ -1556,32 +1877,8 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
         writeJson(res, 200, await handlers.credentialsStatus());
       },
     },
-    {
-      kind: "exact",
-      path: `${BRIDGE_PREFIX}/credentials-set`,
-      handler: async (req, res) => {
-        if (!guard(req, res)) return;
-        const body = await readJsonBody(req);
-        if (body === undefined) {
-          writeJson(res, 400, { ok: false, code: "credentials-rejected", message: "malformed JSON body" });
-          return;
-        }
-        writeJson(res, 200, await handlers.credentialsSet(body));
-      },
-    },
-    {
-      kind: "exact",
-      path: `${BRIDGE_PREFIX}/credentials-unset`,
-      handler: async (req, res) => {
-        if (!guard(req, res)) return;
-        const body = await readJsonBody(req);
-        if (body === undefined) {
-          writeJson(res, 400, { ok: false, code: "credentials-rejected", message: "malformed JSON body" });
-          return;
-        }
-        writeJson(res, 200, await handlers.credentialsUnset(body));
-      },
-    },
+    postJsonRoute("credentials-set", "credentials-rejected", (body) => handlers.credentialsSet(body)),
+    postJsonRoute("credentials-unset", "credentials-rejected", (body) => handlers.credentialsUnset(body)),
     {
       kind: "exact",
       path: `${BRIDGE_PREFIX}/doctor`,
@@ -1592,10 +1889,67 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
     },
     {
       kind: "exact",
+      path: `${BRIDGE_PREFIX}/diagnostics`,
+      handler: async (req, res) => {
+        if (!guard(req, res)) return;
+        writeJson(res, 200, await handlers.diagnosticsReport());
+      },
+    },
+    {
+      kind: "exact",
       path: `${BRIDGE_PREFIX}/restore-provider`,
       handler: async (req, res) => {
         if (!guard(req, res)) return;
-        writeJson(res, 200, await handlers.restoreOfficialProvider());
+        const body = (await readJsonBody(req)) ?? {};
+        const result = await handlers.restoreOfficialProvider();
+        if (!result.ok) {
+          writeJson(res, 200, result);
+          return;
+        }
+        const value = { ...(result.value ?? {}) };
+        if (body?.cleanLocalData === true) {
+          value.localData = removeLocalPluginData();
+        }
+        if (body?.cleanReports === true) {
+          value.reports = removeDeepResearchReports({ reportDir: resolveReportDir(getConfig()) });
+        }
+        if (body?.cleanApiKeys === true) {
+          const removed = [];
+          const failed = [];
+          const credentialsSvc = getCredentials();
+          const refs = [...new Set([...Object.values(KEY_REF_MAP), ...Object.keys(LEGACY_EXTERNAL_KEY_FIELDS ?? {})])];
+          if (credentialsSvc) {
+            for (const ref of refs) {
+              try {
+                const existing = await credentialsSvc.resolve(ref);
+                if (typeof existing === "string" && existing.length > 0) {
+                  await credentialsSvc.unset(ref);
+                  removed.push(ref);
+                }
+              } catch (error) {
+                failed.push({ target: ref, error: String(error?.message ?? error) });
+              }
+            }
+          }
+          try {
+            const cfg = getConfig() ?? {};
+            const keyFields = [...new Set([...Object.keys(KEY_REF_MAP), ...Object.values(LEGACY_EXTERNAL_KEY_FIELDS ?? {})])];
+            const ops = [];
+            for (const field of keyFields) {
+              if (typeof cfg[field] === "string" && cfg[field].length > 0) {
+                ops.push({ op: "set", path: [field], value: "" });
+              }
+            }
+            if (ops.length > 0) {
+              await settings.mutate(FREE_SEARCH_NS, ops);
+              for (const op of ops) removed.push(String(op.path[0]));
+            }
+          } catch (error) {
+            failed.push({ target: "plugin-config", error: String(error?.message ?? error) });
+          }
+          value.apiKeys = { removed, failed };
+        }
+        writeJson(res, 200, { ...result, value });
       },
     },
     {
@@ -1614,19 +1968,7 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
         writeJson(res, 200, await handlers.updatePlugin());
       },
     },
-    {
-      kind: "exact",
-      path: `${BRIDGE_PREFIX}/raw-search`,
-      handler: async (req, res) => {
-        if (!guard(req, res)) return;
-        const body = await readJsonBody(req);
-        if (body === undefined) {
-          writeJson(res, 400, { ok: false, code: "search-rejected", message: "malformed JSON body" });
-          return;
-        }
-        writeJson(res, 200, await handlers.rawSearch(body));
-      },
-    },
+    postJsonRoute("raw-search", "search-rejected", (body) => handlers.rawSearch(body)),
     // #144：右侧栏「搜索动态」面板的数据面。
     {
       kind: "exact",
@@ -1634,7 +1976,7 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
       handler: async (req, res) => {
         if (!guard(req, res)) return;
         const body = await readJsonBody(req);
-        writeJson(res, 200, { ok: true, value: { ...activitySnapshot(body?.sessionId ?? ""), stats: activityStats(body?.sessionId ?? "") } });
+        writeJson(res, 200, { ok: true, value: { ...snapshot(body?.sessionId ?? ""), stats: stats(body?.sessionId ?? "") } });
       },
     },
     {
@@ -1644,7 +1986,7 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
         if (!guard(req, res)) return;
         const body = await readJsonBody(req);
         // 正文按需取：快照里只带摘要，避免每 2 秒拖几 MB。
-        writeJson(res, 200, { ok: true, value: activityPayload(body?.callId ?? "") });
+        writeJson(res, 200, { ok: true, value: payload(body?.callId ?? "") });
       },
     },
     {
@@ -1653,10 +1995,56 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
       handler: async (req, res) => {
         if (!guard(req, res)) return;
         const body = await readJsonBody(req);
-        activityClear(body?.sessionId ?? "");
+        clear(body?.sessionId ?? "");
         writeJson(res, 200, { ok: true, value: { cleared: true } });
       },
     },
+    // #248：右栏「本会话」页查询会话来源/命中规则与读写内存级临时排除。
+    {
+      kind: "exact",
+      path: `${BRIDGE_PREFIX}/session-policy`,
+      handler: async (req, res) => {
+        if (!guard(req, res)) return;
+        const body = (await readJsonBody(req)) ?? {};
+        writeJson(res, 200, wiredCall(sessionPolicy, "query", "session-policy-unavailable", "session policy is not wired")(body));
+      },
+    },
+    postJsonRoute("session-policy-set", "session-policy-rejected", wiredCall(sessionPolicy, "set", "session-policy-unavailable", "session policy is not wired")),
+    // 输入栏联网控制：读取/设置按会话生效的「仅本轮禁搜 / 本会话禁搜 / 恢复」。
+    {
+      kind: "exact",
+      path: `${BRIDGE_PREFIX}/web-access`,
+      handler: async (req, res) => {
+        if (!guard(req, res)) return;
+        const body = (await readJsonBody(req)) ?? {};
+        writeJson(res, 200, wiredCall(webAccess, "query", "web-access-unavailable", "web access guard is not wired")(body));
+      },
+    },
+    postJsonRoute("web-access-set", "web-access-rejected", wiredCall(webAccess, "set", "web-access-unavailable", "web access guard is not wired")),
+    // 右栏「额度」页：只读查询已配置引擎的账户/用量接口，不写入任何状态。
+    {
+      kind: "exact",
+      path: `${BRIDGE_PREFIX}/quota`,
+      handler: async (req, res) => {
+        if (!guard(req, res)) return;
+        const body = (await readJsonBody(req)) ?? {};
+        writeJson(res, 200, await wiredCall(quota, "query", "quota-unavailable", "quota lookup is not wired")(body));
+      },
+    },
+    // 右栏「深度研究」页：状态/报告列表、后台启动、取消、读取、删除、本地打开报告。
+    {
+      kind: "exact",
+      path: `${BRIDGE_PREFIX}/deep-research-status`,
+      handler: async (req, res) => {
+        if (!guard(req, res)) return;
+        writeJson(res, 200, wiredCall(deepResearch, "status", "deep-research-unavailable", "deep research is not wired")());
+      },
+    },
+    postJsonRoute("deep-research-start", "deep-research-rejected", wiredCall(deepResearch, "start", "deep-research-unavailable", "deep research is not wired")),
+    postJsonRoute("deep-research-cancel", "deep-research-rejected", wiredCall(deepResearch, "cancel", "deep-research-unavailable", "deep research is not wired")),
+    postJsonRoute("deep-research-read", "deep-research-rejected", wiredCall(deepResearch, "read", "deep-research-unavailable", "deep research is not wired")),
+    postJsonRoute("deep-research-delete", "deep-research-rejected", wiredCall(deepResearch, "delete", "deep-research-unavailable", "deep research is not wired")),
+    postJsonRoute("deep-research-reveal", "deep-research-rejected", wiredCall(deepResearch, "reveal", "deep-research-unavailable", "deep research is not wired")),
     // 扩展包：列表 / 安装 / 进度。安装会执行 pnpm，所以包名只认服务端白名单。
     {
       kind: "exact",
@@ -1666,32 +2054,8 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
         writeJson(res, 200, await handlers.extensions());
       },
     },
-    {
-      kind: "exact",
-      path: `${BRIDGE_PREFIX}/extensions-install`,
-      handler: async (req, res) => {
-        if (!guard(req, res)) return;
-        const body = await readJsonBody(req);
-        if (body === undefined) {
-          writeJson(res, 400, { ok: false, code: "install-rejected", message: "malformed JSON body" });
-          return;
-        }
-        writeJson(res, 200, await handlers.extensionsInstall(body));
-      },
-    },
-    {
-      kind: "exact",
-      path: `${BRIDGE_PREFIX}/extensions-remove`,
-      handler: async (req, res) => {
-        if (!guard(req, res)) return;
-        const body = await readJsonBody(req);
-        if (body === undefined) {
-          writeJson(res, 400, { ok: false, code: "remove-rejected", message: "malformed JSON body" });
-          return;
-        }
-        writeJson(res, 200, await handlers.extensionsRemove(body));
-      },
-    },
+    postJsonRoute("extensions-install", "install-rejected", (body) => handlers.extensionsInstall(body)),
+    postJsonRoute("extensions-remove", "remove-rejected", (body) => handlers.extensionsRemove(body)),
     {
       kind: "exact",
       path: `${BRIDGE_PREFIX}/extensions-progress`,
@@ -1703,100 +2067,30 @@ function makeBridgeRoutes(settings, search, testEngine, getCredentials, getConfi
     },
   ];
 }
-//#endregion
 
-// #102：内置生成页（页 0）。按当前配置插值，跟插件更新走，不入盘。
-// 工具的固定顺序，提示词与设置页都用它。
-export const TOOL_IDS = ["free_search_test", "platform_search", "video_search", "weather", "advanced_search", "multi_search", "research", "cache_search", "domain_search", "scholar_fulltext", "scholar_citations", "parallel_fetch"];
-
-// #102：三段拼起来就是注入给模型的提示词。空字符串表示整段不注入。
-export function composeInjectedPrompt(cfg) {
-  const blocks = buildBuiltinPromptBlocks(cfg);
-  const toolsLang = toolLanguageOf(cfg);
-  return [
-    effectivePromptText({ builtins: blocks.state, pages: cfg.promptStatePages, index: cfg.promptStateIndex }),
-    blocks.tools[toolsLang],
-    effectivePromptText({ builtins: blocks.constraints, pages: cfg.promptConstraintsPages, index: cfg.promptConstraintsIndex }),
-    effectivePromptText({ builtins: blocks.display, pages: cfg.promptDisplayPages, index: cfg.promptDisplayIndex }),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-// #102：三段内置内容，按当前配置插值。都不入盘，跟插件更新走。
-function buildBlocksForLang(cfg, lang) {
-  const copy = systemCopy(lang);
-  const preferred = cfg.provider || autoDefaultProvider;
-  const disabled = effectiveDisabledEngines(cfg);
-  const disabledSet = new Set(disabled);
-  const enabledAll = enabledEngines(disabled, cfg.fallbackOrder, cfg.allowedEngines, cfg.chainEnabled);
-  const enabled = enabledAll.filter((engine) => !EXPLICIT_ONLY_ENGINES.includes(engine));
-  const explicitOnlyEnabled = enabledAll.filter((engine) => EXPLICIT_ONLY_ENGINES.includes(engine));
-  const customOrder = hasCustomFallbackOrder(cfg.fallbackOrder);
-
-  const state = [copy.mode({ mode: preferred, engines: enabled.join(", ") || "none" })];
-  if (preferred === "multi") {
-    // #152：Auto 档只放行 Auto，Multi 的并发池照旧过滤；multi 档才一起放行。
-    const multiPolicy = normalizePoolPolicy(cfg.poolPolicy) === "multi" ? "multi" : "off";
-    const zhPoolEngines = normalizeLanguagePool(cfg.zhPool, DEFAULT_ZH_POOL, multiPolicy).filter((engine) => !disabledSet.has(engine));
-    const enPoolEngines = normalizeLanguagePool(cfg.enPool, DEFAULT_EN_POOL, multiPolicy).filter((engine) => !disabledSet.has(engine));
-    state.push(
-    copy.multi({
-      zh: zhPoolEngines.join(", ") || "none",
-      en: enPoolEngines.join(", ") || "none",
-      limit: normalizeMultiMaxResults(cfg.multiMaxResults),
-    })
-  );
-  } else if (preferred === "auto") state.push(copy.auto({ custom: customOrder }));
-  else if (disabledSet.has(preferred)) state.push(copy.preferredDisabled({ chain: enabled.join(" -> ") || "none" }));
-  else { const fallback = enabled.filter((engine) => engine !== preferred); state.push(copy.preferredFailed({ chain: fallback.join(" -> ") || "none" })); }
-  // #152：开了放行策略后，这些引擎不再「只在显式选择时」运行，旧句子必须收回。
-  if (explicitOnlyEnabled.length > 0 && normalizePoolPolicy(cfg.poolPolicy) === "off") {
-    state.push(copy.explicitOnly({ engines: explicitOnlyEnabled.join(", ") }));
-  } else if (explicitOnlyEnabled.length > 0) {
-    state.push(copy.explicitOnlyAllowed({ engines: explicitOnlyEnabled.join(", "), scope: normalizePoolPolicy(cfg.poolPolicy) }));
+// 兼容 guard（#55）：Node 会优先解析插件目录下的嵌套依赖，若那里残留旧的
+// @deepseek-ai/schemastery（如 node_modules/dsh-free-search/node_modules/... -> 3.18.1），
+// 它会遮蔽顶层正确的 3.18.4，而旧版没有 .volatile()，导致 import 时报
+// "z.string(...).volatile is not a function" 且完全不知道原因。这里提前检测并给出可操作的修复提示。
+function assertSchemasterySupportsVolatile(schemaLib) {
+  let ok = false;
+  try {
+    ok = typeof schemaLib.string().default("x").volatile === "function";
+  } catch {
+    ok = false;
   }
-  if (enabled.some((engine) => engine === "bing" || engine === "ddg" || engine === "ddg-lite")) state.push(copy.safeSearch({ value: cfg.safeSearch ?? "off" }));
-  if (enabled.includes("bing")) {
-    const market = String(cfg.bingMarket ?? "").trim();
-    state.push(copy.bingMarket({ market }));
+  if (!ok) {
+    throw new Error(
+      "[dsh-free-search] the resolved @deepseek-ai/schemastery has no `.volatile()` (needs >= 3.18.2; this plugin declares ^3.18.4). " +
+        "This usually means a stale nested copy shadows the top-level install - check " +
+        "`node_modules/dsh-free-search/node_modules/@deepseek-ai/schemastery` (often a symlink to an old 3.18.x); " +
+        "delete that stale directory (or reinstall) so the top-level 3.18.4 is used, then fully restart DSH. See issue #55."
+    );
   }
-
-  // 每个工具一句话，只列还开着的。parallel_fetch 仅在 ask 模式且 Parallel 可用时存在。
-  const offTools = normalizeDisabledTools(cfg.disabledTools);
-  const parallelAskAvailable =
-    cfg.parallelFetch === "ask" &&
-    effectiveAllowedEngines(cfg).includes("parallel") &&
-    cfg.engineAccessPolicy?.parallel !== "authOnly";
-  const toolIds = TOOL_IDS.filter((id) => {
-    if (offTools.includes(id)) return false;
-    if (id === "parallel_fetch") return parallelAskAvailable;
-    return true;
-  });
-  const tools = toolIds.map((id) => `- ${id} ${copy.toolLines[id]}`);
-
-  const constraints = [copy.safety, cfg.slashCommands === false ? copy.engineControlSettings : copy.engineControl, copy.searchVsFetch];
-
-  return {
-    state: state.join("\n"),
-    tools: tools.join("\n"),
-    constraints: constraints.join("\n"),
-    display: copy.display,
-  };
 }
+assertSchemasterySupportsVolatile(z);
 
-// 每段一份内置，语言来自 PROMPT_BUILTIN_LANGS。都不入盘，跟插件更新走。
-export function buildBuiltinPromptBlocks(cfg) {
-  const built = {};
-  for (const lang of PROMPT_BUILTIN_LANGS) built[lang] = buildBlocksForLang(cfg, lang);
-  const pick = (segment) => Object.fromEntries(PROMPT_BUILTIN_LANGS.map((lang) => [lang, built[lang][segment]]));
-  return {
-    state: pick("state"),
-    tools: pick("tools"),
-    constraints: pick("constraints"),
-    display: pick("display"),
-  };
-}
+
 
 const name = "web-search-free";
 // settings / tools / systemPrompt are core DSH services and are touched inside
@@ -1804,40 +2098,6 @@ const name = "web-search-free";
 // property access, so declare them here as well (#107).
 const inject = ["web", "settings", "tools", "systemPrompt"];
 
-// 引擎 key 与凭据中心 ref 的映射（白名单：只允许这些 ref 被 UI 读写凭据中心）
-const KEY_REF_MAP = {
-  anysearchApiKey: "ANYSEARCH_API_KEY",
-  exaApiKey: "EXA_API_KEY",
-  tavilyApiKey: "TAVILY_API_KEY",
-  keenableApiKey: "KEENABLE_API_KEY",
-  firecrawlApiKey: "FIRECRAWL_API_KEY",
-  parallelApiKey: "PARALLEL_API_KEY",
-  zhipuApiKey: "ZHIPU_API_KEY",
-  perplexityApiKey: "PERPLEXITY_API_KEY",
-  serpbaseApiKey: "SERPBASE_API_KEY",
-  serperApiKey: "SERPER_API_KEY",
-  serplyApiKey: "SERPLY_API_KEY",
-  googleCseApiKey: "GOOGLE_CSE_API_KEY",
-  metasoApiKey: "METASO_API_KEY",
-  yandexApiKey: "YANDEX_API_KEY",
-  yuanbaoApiKey: "TENCENTCLOUD_WSA_APIKEY",
-  specstreamApiKey: "SPECSTREAM_API_KEY",
-  taplineApiKey: "TAPLINE_API_KEY",
-  searchapiApiKey: "SEARCHAPI_API_KEY",
-  serpapiApiKey: "SERPAPI_API_KEY",
-  openalexApiKey: "OPENALEX_API_KEY",
-  semanticScholarApiKey: "SEMANTIC_SCHOLAR_API_KEY",
-  deepseekApiKey: "DEEPSEEK_API_KEY",
-  deepseekToolsApiKey: "DEEPSEEK_TOOLS_API_KEY",
-  deepseekFetchApiKey: "DEEPSEEK_FETCH_API_KEY",
-  // 设置页写入的凭据槽位保持旧名，已保存的 key 不受影响；读取时 YDC_API_KEY 优先（见 resolveYoucomApiKey）
-  youcomApiKey: "YOUCOM_API_KEY",
-  doubaoApiKey: "DOUBAO_SEARCH_API_KEY",
-  zhihuApiKey: "ZHIHU_API_KEY",
-  openaiApiKey: "OPENAI_API_KEY",
-  geminiApiKey: "GEMINI_API_KEY",
-  claudeApiKey: "ANTHROPIC_API_KEY",
-};
 
 // rc.1 declares editable fields `.volatile()`: the Loader hands `apply` live
 // references and commits profile edits in place without remounting. `resolveConfig`
@@ -1850,6 +2110,8 @@ const Config = z.object({
   sidebarEntry: z.boolean().default(true).volatile(),
   // 关闭后不注册 /free-search-engine 与 /free-search；设置仍在插件页。
   slashCommands: z.boolean().default(true).volatile(),
+  // 默认打开：在输入栏模型切换器左侧显示搜索引擎热切换下拉按钮；关闭后持久化。
+  composerSwitcher: z.boolean().default(true).volatile(),
   // 默认 false：配了 key 的引擎一律用 key。开启后先走免 key 档，免 key 档限流/额度/鉴权/网络失败时才改用 key，省 key 的额度。
   // 默认 true：配了 key 的引擎先走免 key 档，限流/额度/鉴权失败时才改用 key。
   // 默认方案既然叫「免 key」，就不该让用户一补 key 就静默改走账号档扣费。
@@ -1857,6 +2119,9 @@ const Config = z.object({
   // #210: per-engine override for the dual-tier engines. Absent = inherit the
   // global keylessFirst. Modes: keylessOnly / keylessFirst / authFirst / authOnly.
   engineAccessPolicy: z.dict(z.string()).default({}).volatile(),
+  // 智能 Key 池（PR #224 的开关）：配额耗尽（含 Tavily HTTP 432）时冷却这把 key，
+  // 并在同一请求内换同一引擎的下一把 key；关掉后配额失败直接冷却引擎并交给回退链。
+  quotaKeyFailover: z.boolean().default(true).volatile(),
   // #144：右侧栏「搜索动态」面板。默认开启；关掉后侧栏「更多工具」里的入口消失。
   activityPanel: z.boolean().default(true).volatile(),
   // #200: 把搜索记录写到 ~/.dsh/free-search-activity.json。默认开；面板关掉时
@@ -1873,15 +2138,29 @@ const Config = z.object({
   blockedDomains: z.array(z.string()).default([]).volatile(),
   cache: z.boolean().default(true).volatile(), // 单 query 结果缓存开关（防限流/省额度）
   cacheTtl: z.number().default(5).volatile(), // 缓存时长（分钟），0-5 可配置（使用处再 clamp）
+  // web_fetch 短 TTL 读缓存（分钟）：默认 0 关闭；1-5 开启，只对无查询串的普通 http(s) 页面生效。
+  fetchCacheTtl: z.number().default(0).volatile(),
   // #69 §1：multi 并发引擎上限。0 = 不限制（默认，保持现况：跑整个语言池）。
   // 这是「天花板」不是配额——候选不够就少跑，不会凑数。
   // #69：搜索强度档位。off = 跟随 provider 设置（默认，升级行为不变）；
   // fast / balanced = 单引擎；deep = 多引擎。只在 provider 是 auto/multi/空时生效。
   searchProfile: z.string().default("off").volatile(),
+  // 搜索总预算（毫秒）：0 = 跟随 searchProfile（fast 8s / balanced 15s / deep 30s / off 30s），
+  // 显式正数夹在 1000..120000。串行回退链与 multi 并发共用同一个总预算。
+  searchBudgetMs: z.number().default(0).volatile(),
+  // 单引擎单次尝试超时（毫秒）：0 = 自动（总预算一半、上限 10 秒），正数夹在 1000..60000。
+  // 预算内单源超时会换下一个候选并短冷却，不再把剩余总预算一次吃光。
+  engineTimeoutMs: z.number().default(0).volatile(),
+  // #69 Phase 2.2: per-turn cumulative hard-stop budgets (0 = unlimited; resets on turn/end).
+  maxSearchesPerTurn: z.number().default(0).volatile(),
+  maxFetchesPerTurn: z.number().default(0).volatile(),
+  maxCharsPerTurn: z.number().default(0).volatile(),
+  // #69：是否启用同优先级引擎轮换（默认关闭，保持用户配置的池内固定顺序）。
+  engineRotation: z.boolean().default(false).volatile(),
   multiMaxEngines: z.number().default(0).volatile(),
-  // #69 §3：multi 目标成功源数，默认 1。未达标时用链路里未试过的引擎补跑；
-  // 补跑也达不到时只附提示——不丢弃结果、不让搜索失败（目标 ≠ 硬下限）。
-  multiMinSources: z.number().default(1).volatile(),
+  // #69 §3：multi 目标成功源数。0 = 跟随搜索档位（deep 为 2，其余为 1）；
+  // 未达标时用链路里未试过的引擎补跑，补跑也达不到时只附提示——不丢弃结果、不让搜索失败（目标 ≠ 硬下限）。
+  multiMinSources: z.number().default(0).volatile(),
   // #109: ceiling for the number of unique results a multi_search call returns.
   multiMaxResults: z.number().default(20).volatile(),
   keyStorage: z.string().default("credentials").volatile(), // key 存储位置：credentials（凭据中心）| settings（设置页）
@@ -1889,7 +2168,7 @@ const Config = z.object({
   // UI 语言（zh/en）；为空或 auto 时跟随 DSH 界面语言，与搜索 lang 和提示词语言独立。
   uiLang: z.string().default("").volatile(),
   // 注入给模型的提示词/工具描述语言（en/zh）。默认 en；与 uiLang、搜索结果语言互相独立。
-  promptLanguage: z.string().default("en").volatile(),
+  promptLanguage: z.string().default("zh").volatile(),
   // #102：提示词分三段（状态 / 工具 / 约束），每段第 1 页是内置页、第 2 页起是用户页；当前页即注入内容。
   promptStatePages: z.array(z.string()).default([]).volatile(),
   promptStateIndex: z.number().default(0).volatile(),
@@ -1902,10 +2181,32 @@ const Config = z.object({
   promptDisplayIndex: z.number().default(0).volatile(),
   // #102：按工具开关，关掉就不注册（工具 schema 一并从上下文消失）。
   disabledTools: z.array(z.string()).default([]).volatile(),
+  // Hide the long-tail tools behind one extra_search tool. Volatile: the
+  // toolbox flag is part of each localizedEffect key, so saving it re-registers
+  // the long-tail tools and extra_search without restarting the plugin.
+  toolbox: z.boolean().default(false).volatile(),
+  // #248：按定时/自动来源或 sessionId / cwd / agentPreset 硬排除引擎。
+  // 整个字段 .volatile() 使改动即时生效；内层字段不可再标 volatile（Schemastery 禁止嵌套 volatile）。
+  sessionEnginePolicy: z.object({
+    scheduled: z.object({
+      disabledEngines: z.array(z.string()).default([]),
+    }).default({}),
+    rules: z.array(z.object({
+      enabled: z.boolean().default(true),
+      sessionId: z.string().default(""),
+      cwd: z.string().default(""),
+      agentPreset: z.string().default(""),
+      disabledEngines: z.array(z.string()).default([]),
+    })).default([]),
+  }).default({}).volatile(),
   // Optional deep research extension (installed from the Extensions area).
   // 3600s is the ceiling for one `deep_research` call; 0 = no timeout.
   deepResearchTimeoutSec: z.number().default(3600).volatile(),
   deepResearchSubagents: z.number().default(4).volatile(),
+  // Paged `deep-research` preset prompt (same contract as promptState/Constraints/Display):
+  // pages 1–3 are built-in read-only en/zh/ru; page 4+ are editable user pages.
+  deepResearchPromptPages: z.array(z.string()).default([]).volatile(),
+  deepResearchPromptIndex: z.number().default(0).volatile(),
   // Empty = ~/.dsh/free-search-reports.
   deepResearchReportDir: z.string().default("").volatile(),
   region: z.string().volatile(),
@@ -1930,24 +2231,40 @@ const Config = z.object({
   // Opt-in inheritance. Deliberately off: someone may keep the search proxy for
   // scraping-heavy engines while fetching everything else direct.
   fetchUsesSearchProxy: z.boolean().default(false).volatile(),
+  // #249: optional URL-prefix proxy for GitHub hosts only (api.github.com,
+  // raw.githubusercontent.com, github.com). Default empty = off. Must be https;
+  // only the web_fetch T1 direct tier uses it (the browser tier does not).
+  githubPrefix: z.string().default("").volatile(),
   // #160: custom browser executable. Empty = probe the built-in candidate list;
   // set = use exactly this path, and skip T1.5 entirely when it is missing
   // (falling back to another browser would hide a bad path).
   browserPath: z.string().default("").volatile(),
+  // Discussion #226：T1.5 浏览器后端 ""（自动，默认）/ chromium / moli。自动模式在 browserPath
+  // 文件名为 moli / moli.exe 时用 Moli 参数；显式 moli 时必须有 browserPath（不拿系统 Edge 套 Moli 参数）。
+  browserBackend: z.string().default("").volatile(),
   // #201：无头浏览器从哪找代理。system = 不传参数，交给 Chromium 读桌面 / 系统代理
   // （默认，保持原行为）；direct = 强制直连；follow = 跟随抓取代理，没有就直连。
   browserProxy: z.string().default("system").volatile(),
-  // #204：抓取到的 HTML 是否先抽正文再交给宿主。默认 off，行为与之前完全一致；
-  // simple = 零依赖启发式，抽不出来就回退原 HTML。
+  // #204 / #250：抓取到的 HTML 是否先抽正文再交给宿主。默认 off，行为与之前完全一致；
+  // simple = 零依赖启发式，抽不出来就回退原 HTML；cli = 外部命令（stdin HTML -> stdout 文本），
+  // 失败回退 simple。
   extract: z.string().default("off").volatile(),
+  // #250: external extractor (extract: "cli"). Empty command = not enabled.
+  // extractArgs is passed to execFile verbatim (no shell).
+  extractCommand: z.string().default("").volatile(),
+  extractArgs: z.array(z.string()).default([]).volatile(),
   // Opt-in reserved ranges for transparent-proxy fake-ip DNS (Clash/mihomo
   // commonly use 198.18.0.0/15). Loopback / RFC1918 / link-local stay blocked.
   allowFakeIpCidrs: z.array(z.string()).default([]).volatile(),
   // Which keyed tier runs first after direct/browser: "exa" (default) or "firecrawl".
   fetchPrefer: z.string().default("exa").volatile(),
-  // Parallel fallback: off by default; "ask" prompts per failed URL, while
-  // "keyless"/"keyed" auto-fallback only after the earlier fetch tiers fail.
-  parallelFetch: z.string().default("off").volatile(),
+  // Optional Tencent Yuanbao FetchPro tier in web_fetch quality chain (reuses TENCENTCLOUD_WSA_APIKEY):
+  // "off" (default) | "afterBrowser" | "beforeExa".
+  fetchProTier: z.string().default("off").volatile(),
+  // Parallel fallback: "ask" by default (prompts per failed URL via ask_user_question,
+  // never auto-sends); "off" disables it; "keyless"/"keyed" auto-fallback only after
+  // earlier fetch tiers fail. (MCP/stdio still defaults to "off".)
+  parallelFetch: z.string().default("ask").volatile(),
   safeSearch: z.string().default("off").volatile(),
   searxngInstances: z.array(z.string()).volatile(),
   // degoog（自建搜索聚合器，见 https://github.com/degoog-org/degoog）：需要自己的实例，默认不启用。
@@ -1989,9 +2306,12 @@ const Config = z.object({
   serpapiApiKey: z.string().role("secret").volatile(),
   openalexApiKey: z.string().role("secret").volatile(),
   semanticScholarApiKey: z.string().role("secret").volatile(),
+  context7ApiKey: z.string().role("secret").volatile(),
   googleCseApiKey: z.string().role("secret").volatile(),
   deepseekApiKey: z.string().role("secret").volatile(),
   deepseekToolsApiKey: z.string().role("secret").volatile(),
+  saucenaoApiKey: z.string().role("secret").volatile(),
+  googleVisionApiKey: z.string().role("secret").volatile(),
   deepseekToolsBaseUrl: z.string().default("").volatile(),
   // #124：自定义 DeepSeek 兼容抓取端点（可选）。留空 = 不启用该层。
   deepseekFetchApiKey: z.string().role("secret").volatile(),
@@ -2031,195 +2351,12 @@ const Config = z.object({
   legacyYamlMigrated: z.boolean().default(false).volatile(),
 });
 
-// ── 旧版 settings.yaml `free-search:` 段的迁移 ─────────────────────────────────
-// DSH 核心的 importLegacyDocument 只为 ui-developer-tools / ui-onboarding / shell
-// 三个段提供了映射；`free-search:` 段无法自动导入，值只会留在启动时被改名的
-// settings.yaml.imported 里。这里解析该段，并在首次启动时补种进本条目 config，
-// 用 Config.legacyYamlMigrated 去重（只写一次）。
-const LEGACY_MIGRATABLE_KEYS = [
-  "provider",
-  "sidebarEntry",
-  "slashCommands",
-  "disabledEngines",
-  "fallbackOrder",
-  "fallbackOn",
-  "cache",
-  "cacheTtl",
-  "keyStorage",
-  "lang",
-  "region",
-  "bingMarket",
-  "safeSearch",
-  "searxngInstances",
-  "searxngBearerToken",
-  "degoogApiKey",
-  "platforms",
-  "anysearchApiKey",
-  "exaApiKey",
-  "tavilyApiKey",
-  "tavilyBaseUrl",
-  "keenableApiKey",
-  "firecrawlApiKey",
-  "parallelApiKey",
-  "braveApiKey",
-  "zhipuApiKey",
-  "zhipuSearchEngine",
-  "perplexityApiKey",
-  "perplexityBaseUrl",
-  "perplexityModel",
-  "serpbaseApiKey",
-  "serperApiKey",
-  "serplyApiKey",
-  "outcrawlApiKey",
-  "specstreamApiKey",
-  "taplineApiKey",
-  "searchapiApiKey",
-  "serpapiApiKey",
-  "openalexApiKey",
-  "semanticScholarApiKey",
-  "deepseekApiKey",
-  "deepseekToolsBaseUrl",
-  "deepseekFetchBaseUrl",
-  "snippetMaxChars",
-  "snippetBudgetChars",
-  "deepseekToolsMinScore",
-  "youcomApiKey",
-  "baiduApiKey",
-  "kimiApiKey",
-  "aliyunApiKey",
-  "doubaoApiKey",
-  "tinyfishApiKey",
-  "jinaApiKey",
-  "openaiApiKey",
-  "geminiApiKey",
-  "claudeApiKey",
-  "openaiModel",
-  "openaiBaseUrl",
-  "geminiModel",
-  "geminiBaseUrl",
-  "claudeModel",
-  "claudeBaseUrl",
-];
-
-function dshHomeDir() {
-  return process.env.DSH_HOME ?? path.join(os.homedir(), ".dsh");
-}
-
-/** 解析 YAML 标量：引号字符串、布尔、null、数字、内联数组；其余按原样字符串。 */
-function parseLegacyScalar(raw) {
-  if (raw === "true") return true;
-  if (raw === "false") return false;
-  if (raw === "null" || raw === "~") return null;
-  const quoted = raw.match(/^(['"])([\s\S]*)\1$/);
-  if (quoted) return quoted[2];
-  if (/^-?\d+$/.test(raw)) return Number(raw);
-  if (/^-?\d+\.\d+$/.test(raw)) return Number(raw);
-  if (raw.startsWith("[") && raw.endsWith("]")) {
-    return raw
-      .slice(1, -1)
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part) => parseLegacyScalar(part))
-      .filter((value) => value !== null);
-  }
-  return raw;
-}
-
-/** 从 settings.yaml 文本里抽出顶层 `free-search:` 段的扁平键值（忽略嵌套块/块状列表）。 */
-function parseLegacyFreeSearchSection(text) {
-  const lines = String(text).split(/\r?\n/);
-  let start = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (/^free-search:\s*(#.*)?$/.test(lines[i])) {
-      start = i;
-      break;
-    }
-  }
-  if (start === -1) return null;
-  const section = {};
-  for (let i = start + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
-    if (/^\S/.test(line)) break; // 下一个顶层键
-    const kv = line.match(/^\s+([A-Za-z0-9_-]+):\s*(.*)$/);
-    if (!kv) continue;
-    const value = kv[2].replace(/\s+#.*$/, "").trim();
-    if (value === "") continue; // 嵌套块（map / 块状列表）：跳过，保留人工处理
-    section[kv[1]] = parseLegacyScalar(value);
-  }
-  return section;
-}
-
-/** 依次尝试 settings.yaml.imported（导入后的遗留段）与 settings.yaml。 */
-function readLegacyFreeSearchSection() {
-  const home = dshHomeDir();
-  for (const name of ["settings.yaml.imported", "settings.yaml"]) {
-    try {
-      const text = fs.readFileSync(path.join(home, name), "utf8");
-      const section = parseLegacyFreeSearchSection(text);
-      if (section !== null && Object.keys(section).length > 0) return { file: name, section };
-    } catch {}
-  }
-  return null;
-}
-
-// Unwrap the live `Volatile<T>` references the Loader passes for `.volatile()`
-// fields into a plain object, once per read.
-function resolveConfig(config) {
-  if (config === null || typeof config !== "object") return {};
-  const out = {};
-  for (const [key, value] of Object.entries(config)) {
-    out[key] = value !== null && typeof value === "object" && typeof value.get === "function" ? value.get() : value;
-  }
-  return out;
-}
-
-// #82 诊断：深度比较 web 条目的 config，返回 `a.b: 旧 → 新` 形式的路径（最多 8 条）。
-// 只用于日志，不参与任何逻辑；嵌套对象会展开，数组按整体比较。
-function changedConfigPaths(previous, next, prefix = "", out = []) {
-  const left = previous !== null && typeof previous === "object" ? previous : {};
-  const right = next !== null && typeof next === "object" ? next : {};
-  for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
-    if (out.length >= 8) break;
-    const path = prefix ? `${prefix}.${key}` : key;
-    const before = left[key];
-    const after = right[key];
-    const nested =
-      before !== null &&
-      after !== null &&
-      typeof before === "object" &&
-      typeof after === "object" &&
-      !Array.isArray(before) &&
-      !Array.isArray(after);
-    if (nested) {
-      changedConfigPaths(before, after, path, out);
-      continue;
-    }
-    if (JSON.stringify(before ?? null) !== JSON.stringify(after ?? null)) {
-      out.push(`${path}: ${previewConfigValue(before)} → ${previewConfigValue(after)}`);
-    }
-  }
-  return out;
-}
-
-function previewConfigValue(value) {
-  if (value === undefined) return "undefined";
-  let text;
-  try {
-    text = JSON.stringify(value);
-  } catch {
-    text = String(value);
-  }
-  if (text === undefined) text = "undefined";
-  return text.length > 48 ? `${text.slice(0, 45)}...` : text;
-}
 
 function apply(ctx, config) {
   // 重入保护：同一个 ctx 上 apply 只跑一次。rc.2 的 boot 里出现过未 dispose 的重入，
   // 会撞上下面的重复注册（provider / route），导致 entry 反复失败把 boot 拖死。
   if (appliedContexts.has(ctx)) {
-    ctx.logger?.warn?.("free-search: apply() already ran on this context — skipping the re-entry");
+    ctx.logger?.warn?.(`free-search: v${PACKAGE_VERSION} apply() already ran on this context — skipping the re-entry`);
     return;
   }
   appliedContexts.add(ctx);
@@ -2232,9 +2369,19 @@ function apply(ctx, config) {
   if (typeof ctx.effect === "function") {
     ctx.effect(() => () => appliedContexts.delete(ctx), "free-search: apply re-entry guard");
   }
+  // 版本可观测性：激活时打一行，内存里跑的到底是哪个版本一眼可见。
+  // 走 logOnce：同一进程里重复 apply（含 Cordis 撤销后的正常重跑）只打一次，
+  // 与下面的接管日志同一套去重，别把日志刷成噪音。
+  logOnce(ctx.logger, "info", `free-search: v${PACKAGE_VERSION} activated`);
   // #202：开关要在加载配置时就生效。只在搜索入口里设的话，启动后第一次是
   // domain_search / platform_search 时，落盘标志还停在默认的 true。
-  activitySetPersistEnabled(effectiveActivityPersist(config));
+  setPersistEnabled(effectiveActivityPersist(config));
+  // 活动记录有 250ms 的合批写窗口。插件卸载（reload）时进程还在，定时器会被
+  // 撤销但内存里攒着的行不会自己落地，所以 dispose 时同步写一次（t-231）。
+  // 进程退出由 activity.js 的 exit 钩子负责，那里不能 await，同样走同步写。
+  if (typeof ctx.effect === "function") {
+    ctx.effect(() => () => flushSync(), "free-search: flush activity writes on dispose");
+  }
   // 注册类调用统一做幂等：已存在 / 重复就跳过并记日志，而不是抛错中断 apply。
   //
   // #194：这条「复用」只对 bridge 路由有用，而 bridge 现在走逐条 effect 了。
@@ -2259,19 +2406,276 @@ function apply(ctx, config) {
     }
   };
   const current = () => resolveConfig(config);
+  // #248：当前工具调用所在会话被策略/手动覆盖额外排除的引擎。
+  // 不在会话上下文里（如设置页「测试引擎」按钮、doctor）时为空集合，不影响全局诊断与显式测试。
+  const sessionSearchDisabledSet = (cfg = current()) => {
+    const scope = getSessionPolicyContext();
+    if (scope === null) return new Set();
+    const manual = typeof scope.sessionId === "string" && scope.sessionId !== ""
+      ? getSessionManualDisabled(scope.sessionId)
+      : [];
+    const evaluated = evaluateSessionPolicy(
+      { policy: cfg.sessionEnginePolicy, context: scope, manualDisabled: manual },
+      { isKnown: isKnownEngine },
+    );
+    return new Set(evaluated.disabledEngines);
+  };
+  const effectiveSessionAwareDisabled = (cfg = current()) => {
+    const merged = new Set(effectiveDisabledEngines(cfg));
+    for (const id of sessionSearchDisabledSet(cfg)) merged.add(id);
+    return [...merged];
+  };
+  const querySessionPolicy = (body = {}) => {
+    const sid = String(body?.sessionId ?? "").trim();
+    let context = sid ? getRememberedSessionContext(sid) : { sessionId: "", sourceKind: "", cwd: "", agentPreset: "", origin: "" };
+    // 右栏查询时直接读活会话的 header 与当前轮来源：不用等本会话先跑过一次搜索工具才显示 cwd/preset/source。
+    let title = "";
+    if (sid !== "") {
+      try {
+        const agentsSvc = typeof ctx.get === "function" ? ctx.get("agents") : null;
+        const sessionsSvc = typeof ctx.get === "function" ? ctx.get("sessions") : null;
+        const agent = agentsSvc && typeof agentsSvc.get === "function" ? agentsSvc.get(sid) : null;
+        let session = agent?.session;
+        if (!session && sessionsSvc && typeof sessionsSvc.get === "function") {
+          try { session = sessionsSvc.get(sid); } catch {}
+        }
+        if (session) {
+          let boundary = null;
+          try {
+            boundary = agentsSvc && typeof agentsSvc.turnBoundaryOf === "function" ? agentsSvc.turnBoundaryOf(session) : null;
+          } catch {}
+          const header = session.header ?? {};
+          const detected = detectTurnSourceKind(session, boundary);
+          context = {
+            sessionId: sid,
+            sourceKind: detected || context.sourceKind || "",
+            cwd: typeof header.cwd === "string" && header.cwd !== "" ? header.cwd : (context.cwd ?? ""),
+            agentPreset: typeof header.agentPreset === "string" && header.agentPreset !== "" ? header.agentPreset : (context.agentPreset ?? ""),
+            origin: typeof header.origin === "string" && header.origin !== "" ? header.origin : (context.origin ?? ""),
+          };
+          rememberSessionContext(context);
+          try {
+            const titleSvc = typeof ctx.get === "function" ? ctx.get("sessionTitle") : null;
+            const snap = titleSvc && typeof titleSvc.get === "function" ? titleSvc.get(session) : null;
+            if (typeof snap?.title === "string") title = snap.title;
+          } catch {}
+          if (!title && typeof header.title === "string") title = header.title;
+        }
+      } catch {}
+    }
+    const manual = getSessionManualDisabled(sid);
+    const cfg = current();
+    const evaluated = evaluateSessionPolicy(
+      { policy: cfg.sessionEnginePolicy, context, manualDisabled: manual },
+      { isKnown: isKnownEngine },
+    );
+    // 逐规则/定时/手动归属（原始 engine id 与规则 index，文案由客户端按语言拼接，避免多规则重叠时只有并集看不出归属）。
+    const normPolicy = normalizeSessionEnginePolicy(cfg.sessionEnginePolicy, isKnownEngine);
+    const provenanceRules = [];
+    normPolicy.rules.forEach((rule, index) => {
+      if (matchSessionRule(rule, context) && rule.disabledEngines.length > 0) {
+        provenanceRules.push({ index, engines: rule.disabledEngines.slice() });
+      }
+    });
+    const provenance = {
+      scheduled: context.sourceKind === "schedule" ? normPolicy.scheduledDisabled.slice() : [],
+      rules: provenanceRules,
+      manual: manual.filter((id) => isKnownEngine(id)),
+    };
+    return {
+      ok: true,
+      value: {
+        ...evaluated,
+        provenance,
+        title,
+        origin: context.origin ?? "",
+        candidateEngines: effectiveAllowedEngines(cfg).filter((id) => isKnownEngine(id)),
+      },
+    };
+  };
+  const setSessionPolicyOverride = (body = {}) => {
+    const sid = typeof body?.sessionId === "string" ? body.sessionId.trim() : "";
+    if (sid === "" || !Array.isArray(body?.disabledEngines)) {
+      return { ok: false, code: "session-policy-rejected", message: "sessionId and disabledEngines array are required" };
+    }
+    setSessionManualDisabled(sid, body.disabledEngines, isKnownEngine);
+    return querySessionPolicy({ sessionId: sid });
+  };
+
+  // 右栏「深度研究」页桥接：后台执行、实时进度、取消与历史报告浏览。
+  const deepResearchJobs = new Map();
+  let deepResearchJobSeq = 0;
+  const trimDeepResearchJobs = () => {
+    const finished = [...deepResearchJobs.values()].filter((job) => job.status !== "running");
+    if (finished.length <= 10) return;
+    finished.sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
+    for (const old of finished.slice(0, finished.length - 10)) deepResearchJobs.delete(old.id);
+  };
+  const publicJobView = (job) => ({
+    id: job.id,
+    query: job.query,
+    rounds: job.rounds,
+    provider: job.provider,
+    status: job.status,
+    stage: job.stage,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt,
+    error: job.error,
+    reportPath: job.reportPath,
+    runDir: job.runDir,
+    citationPassRate: job.citationPassRate,
+  });
+  const deepResearchBridge = {
+    status() {
+      const cfg = current();
+      const providers = (researchState.providers ?? []).map((p) => ({
+        id: String(p.id),
+        label: p.label ?? { en: String(p.id), zh: String(p.id) },
+      }));
+      const jobs = [...deepResearchJobs.values()]
+        .sort((a, b) => b.startedAt - a.startedAt)
+        .map(publicJobView);
+      return {
+        ok: true,
+        value: {
+          installed: providers.length > 0,
+          providers,
+          reportDir: resolveReportDir(cfg),
+          jobs,
+          reports: listReports(resolveReportDir(cfg), 20),
+        },
+      };
+    },
+    start(body = {}) {
+      const query = String(body?.query ?? "").trim();
+      if (!query) return { ok: false, code: "invalid-query", message: "query is required" };
+      const providers = researchState.providers ?? [];
+      if (providers.length === 0) {
+        return { ok: false, code: "not-installed", message: "deep research extension is not installed" };
+      }
+      const roundsRaw = Number(body?.rounds);
+      const rounds = Number.isFinite(roundsRaw) ? Math.min(10, Math.max(1, Math.round(roundsRaw))) : 2;
+      const providerId = typeof body?.provider === "string" ? body.provider.trim() : "";
+      const controller = new AbortController();
+      deepResearchJobSeq += 1;
+      const jobId = `dr-${Date.now().toString(36)}-${deepResearchJobSeq}`;
+      const job = {
+        id: jobId,
+        query,
+        rounds,
+        provider: providerId || String(providers[0]?.id ?? ""),
+        status: "running",
+        stage: "starting",
+        startedAt: Date.now(),
+        finishedAt: 0,
+        error: "",
+        reportPath: "",
+        runDir: "",
+        citationPassRate: null,
+        controller,
+      };
+      deepResearchJobs.set(jobId, job);
+      trimDeepResearchJobs();
+      const cfg = current();
+      const timeoutSec = clampTimeoutSec(cfg.deepResearchTimeoutSec);
+      const timeoutMs = timeoutSec === 0 ? 0 : timeoutSec * 1000;
+      void runDeepResearch({
+        providers,
+        providerId,
+        query,
+        rounds,
+        config: cfg,
+        signal: controller.signal,
+        logger,
+        onProgress: (ev) => {
+          if (ev?.stage) job.stage = String(ev.stage);
+          if (ev?.runDir) job.runDir = String(ev.runDir);
+        },
+        hostFactory: ({ config: liveConfig, onProgress }) =>
+          createResearchHost({
+            ctx,
+            logger,
+            config: liveConfig,
+            signal: controller.signal,
+            subagents: clampSubagents(liveConfig.deepResearchSubagents),
+            timeoutMs,
+            onProgress,
+          }),
+      })
+        .then((res) => {
+          job.status = res.timedOut ? "timed-out" : "done";
+          job.stage = "done";
+          job.finishedAt = Date.now();
+          job.reportPath = String(res.reportPath ?? "");
+        })
+        .catch((err) => {
+          job.status = controller.signal.aborted ? "cancelled" : "failed";
+          job.finishedAt = Date.now();
+          job.error = String(err?.message ?? err);
+        });
+      return { ok: true, value: { jobId, job: publicJobView(job) } };
+    },
+    cancel(body = {}) {
+      const jobId = String(body?.jobId ?? "").trim();
+      const job = deepResearchJobs.get(jobId);
+      if (!job) return { ok: false, code: "not-found", message: "job not found" };
+      if (job.status === "running") {
+        job.controller.abort();
+        job.status = "cancelled";
+        job.finishedAt = Date.now();
+      }
+      return { ok: true, value: { job: publicJobView(job) } };
+    },
+    read(body = {}) {
+      const name = String(body?.name ?? "").trim();
+      try {
+        const value = readReportFile(resolveReportDir(current()), name);
+        return { ok: true, value };
+      } catch (err) {
+        return { ok: false, code: "read-failed", message: String(err?.message ?? err) };
+      }
+    },
+    delete(body = {}) {
+      const name = String(body?.name ?? "").trim();
+      try {
+        const value = deleteReportFile(resolveReportDir(current()), name);
+        return { ok: true, value };
+      } catch (err) {
+        return { ok: false, code: "delete-failed", message: String(err?.message ?? err) };
+      }
+    },
+    reveal(body = {}) {
+      const name = String(body?.name ?? "").trim();
+      try {
+        const value = revealReportFile(resolveReportDir(current()), name);
+        return { ok: true, value };
+      } catch (err) {
+        return { ok: false, code: "reveal-failed", message: String(err?.message ?? err) };
+      }
+    },
+  };
   // #155：给统一出口挂一个「现读配置」的兜底解析器。模块级活动值仍由各入口写入，
   // 但只要有任何一个入口漏写（runEngineTest 就漏过），这里也不会退回直连。
   setSearchProxyResolver(() => current().searchProxy);
   // 测试替身里的 ctx 可能没有 effect；宿主一定有。
   if (typeof ctx.effect === "function") ctx.effect(() => () => setSearchProxyResolver(null));
   const engineRuntime = createEngineRuntime();
+  const quotaKeyFailoverEnabled = () => current().quotaKeyFailover !== false;
   const engineConcurrency = (engine) =>
     SERP_FAMILY.has(engine) ? SERP_CONCURRENCY_LIMIT : ENGINE_CONCURRENCY_LIMIT;
   // #102：工具开关查询（每次调用都读最新配置，保存后即时生效）。
   const toolEnabled = (id) => !normalizeDisabledTools(current().disabledTools).includes(id);
+  const toolbox = createToolbox({ isOn: () => current().toolbox === true });
+  const toolboxKey = () => (current().toolbox === true ? "tb:1" : "tb:0");
   const logger = ctx.logger;
+  // 本地首次安装/首次运行标记（只写 DSH_HOME，不上报任何地方）。
+  // 老版本升级上来的用户没有这个标记，用已有状态/迁移标记兜底判为老用户。
+  const installState = recordInstallState({
+    version: PACKAGE_VERSION,
+    legacyEvidence: () => Boolean(current().legacyYamlMigrated),
+  });
   // 诊断：每个引擎为什么不可用、冷却还剩多久。全部是本地事实，不发网络请求。
-  const doctorReport = async () => {
+  const doctorReport = async ({ redact = false } = {}) => {
     const cfg = current();
     const disabled = new Set(effectiveDisabledEngines(cfg));
     const cooling = new Map(cooldowns.snapshot().map((entry) => [entry.id, entry]));
@@ -2312,10 +2716,16 @@ function apply(ctx, config) {
         cooling:
           entry === undefined
             ? null
-            : { remainingMs: entry.remainingMs, cls: entry.cls, reason: entry.reason },
+            : {
+                remainingMs: entry.remainingMs,
+                cls: entry.cls,
+                reason: entry.reason ? redactSecrets(String(entry.reason)) : entry.reason,
+              },
       });
     }
     const injected = composeInjectedPrompt(cfg);
+    const migrationManifest = readMigrationManifest(fileURLToPath(new URL("..", import.meta.url)));
+    const migrations = migrationManifest.entries.map((entry) => entry.engine);
     const webProvider = (key) => {
       try {
         return String(providerSelection(ctx.web, key).current ?? "");
@@ -2323,10 +2733,22 @@ function apply(ctx, config) {
         return "";
       }
     };
+    const rawGrok = probeGrokStatus();
+    const grokStatus = redact
+      ? {
+          status: rawGrok.status,
+          note: rawGrok.status === "ready"
+            ? "cli + auth ok"
+            : String(rawGrok.note ?? "").replaceAll(os.homedir(), "~"),
+        }
+      : rawGrok;
     return buildDoctorReport({
       version: PACKAGE_VERSION,
+      dshVersion: detectDshVersion(),
       nodeVersion: process.versions.node,
       dshHome: dshHomeDir(),
+      redactPaths: redact,
+      migrations,
       provider: cfg.provider,
       effectiveProvider: cfg.provider || autoDefaultProvider,
       searchProvider: webProvider("searchProvider"),
@@ -2339,6 +2761,7 @@ function apply(ctx, config) {
         (Array.isArray(cfg.enPool) && cfg.enPool.length > 0),
       tools: { enabled: [], disabled: normalizeDisabledTools(cfg.disabledTools) },
       toolsKnown: TOOL_IDS,
+      grokStatus,
       engines,
     });
   };
@@ -2396,6 +2819,13 @@ function apply(ctx, config) {
 
   // 单 query 结果缓存（provider.search 内闭包持有）：LRU 50 条 / TTL 可配置
   const searchCache = new Map(); // key -> { value, expiresAt }
+  // #69：等价能力层内引擎轮换游标（仅在 engineRotation 开启且未命中缓存时递增）。
+  let engineRotationCursor = 0;
+  const nextEngineRotationOffset = () => {
+    const offset = engineRotationCursor;
+    engineRotationCursor = (engineRotationCursor + 1) % 1_000_000;
+    return offset;
+  };
 
   // 旧版 settings.yaml `free-search:` 段的一次性补种：核心不会导入它（只映射 3 个特例），
   // 这里在首次启动时把可识别的字段写进本条目 config，之后靠 legacyYamlMigrated 去重。
@@ -2431,9 +2861,28 @@ function apply(ctx, config) {
     }
     return keyRings.get(envName);
   };
-  const maxKeyRingLength = () => {
+  // Optional-key engines (Tavily/Exa/...) are deliberately absent from
+  // REQUIRED_CREDENTIALS because they also work without a key. Once a key is
+  // configured they still need per-key cooling, so list their env names here.
+  const OPTIONAL_ENGINE_KEY_ENVS = {
+    anysearch: "ANYSEARCH_API_KEY",
+    exa: "EXA_API_KEY",
+    tavily: "TAVILY_API_KEY",
+    keenable: "KEENABLE_API_KEY",
+    firecrawl: "FIRECRAWL_API_KEY",
+    parallel: "PARALLEL_API_KEY",
+  };
+  const keyRingEnvsForEngine = (engine) => {
+    const envs = new Set((credentialRequirement(engine) ?? []).map((desc) => desc.env));
+    if (OPTIONAL_ENGINE_KEY_ENVS[engine]) envs.add(OPTIONAL_ENGINE_KEY_ENVS[engine]);
+    return [...envs];
+  };
+  const keyRingLengthFor = (engine) => {
     let max = 1;
-    for (const ring of keyRings.values()) max = Math.max(max, ring.keys.length);
+    for (const envName of keyRingEnvsForEngine(engine)) {
+      const ring = keyRings.get(envName);
+      if (ring) max = Math.max(max, ring.keys.length);
+    }
     return max;
   };
   // keylessFirst: while an engine runs its keyless tier, key lookups come back empty so
@@ -2472,16 +2921,16 @@ function apply(ctx, config) {
   const coolKeysForEngine = (engine, cls, message, rateLimited = false) => {
     const delay = cooldownDelayFor(cls, message) ?? (rateLimited ? SHORT_COOLDOWN_MS : null);
     if (delay === null) return false;
-    const descs = credentialRequirement(engine) ?? [];
-    if (descs.length === 0) return false;
+    const envNames = keyRingEnvsForEngine(engine);
+    if (envNames.length === 0) return false;
     let cooled = 0;
     let usable = 0;
-    for (const desc of descs) {
-      const ring = keyRings.get(desc.env);
+    for (const envName of envNames) {
+      const ring = keyRings.get(envName);
       if (!ring || !ring.lastUsed) continue;
-      cooldowns.set(keyCooldownId(desc.env, ring.lastUsed.key), delay, { reason: message, cls });
+      cooldowns.set(keyCooldownId(envName, ring.lastUsed.key), delay, { reason: message, cls });
       cooled += 1;
-      usable += ring.keys.filter((key) => !cooldowns.isCooling(keyCooldownId(desc.env, key))).length;
+      usable += ring.keys.filter((key) => !cooldowns.isCooling(keyCooldownId(envName, key))).length;
     }
     if (cooled === 0) return false;
     if (usable > 0) {
@@ -2508,14 +2957,6 @@ function apply(ctx, config) {
   };
   // 知乎：凭据中心 ZHIHU_API_KEY → 本条目 config zhihuApiKey → 环境变量（三级解析；无 key 时引擎跳过）
   const resolveZhihuKey = (peek = false) => resolveApiKey("ZHIHU_API_KEY", "zhihuApiKey", peek);
-  // 模型内置搜索：主 key 名 + 常见别名回退
-  const resolveOpenaiKey = () => resolveApiKey("OPENAI_API_KEY", "openaiApiKey");
-  const resolveGeminiKey = async () => {
-    const primary = await resolveApiKey("GEMINI_API_KEY", "geminiApiKey");
-    if (primary) return primary;
-    return resolveApiKey("GOOGLE_API_KEY", undefined);
-  };
-  const resolveClaudeKey = () => resolveApiKey("ANTHROPIC_API_KEY", "claudeApiKey");
   // You.com：标准名 YDC_API_KEY，旧名 YOUCOM_API_KEY 作为别名继续生效（不配 key 走免 key 档）
   const resolveYoucomKey = async () =>
     keylessTier.getStore() === true ? "" : resolveYoucomApiKey({
@@ -2675,10 +3116,6 @@ function apply(ctx, config) {
         site: cfg.yuanbaoSite,
       }, timeRange, signal);
     },
-    specstream: async ({ query, maxResults, signal }) =>
-      searchSpecStream(query, maxResults, await requireEngineKey("SPECSTREAM_API_KEY", "specstreamApiKey", "SpecStream", " (get one at https://specstream.ai/signup?src=dsh-free-search)"), signal),
-    tapline: async ({ query, maxResults, timeRange, signal }) =>
-      searchTapline(query, maxResults, await requireEngineKey("TAPLINE_API_KEY", "taplineApiKey", "Tapline", " (get one at https://tapline.sh)"), timeRange, signal),
     searchapi: async ({ query, maxResults, cfg, timeRange, signal }) =>
       searchSearchApi(query, maxResults, await requireEngineKey("SEARCHAPI_API_KEY", "searchapiApiKey", "SearchApi", " (get one at https://www.searchapi.io)"), cfg, timeRange, signal),
     serpapi: async ({ query, maxResults, cfg, timeRange, signal }) =>
@@ -2699,21 +3136,6 @@ function apply(ctx, config) {
       const key = await resolveZhihuKey();
       if (!key) throw new EngineSkip("Zhihu requires ZHIHU_API_KEY", "ZHIHU_API_KEY is not configured");
       return searchZhihuSite(query, maxResults, key, signal);
-    },
-    openai: async ({ query, maxResults, cfg, signal }) => {
-      const key = await resolveOpenaiKey();
-      if (!key) throw new EngineSkip("OpenAI requires OPENAI_API_KEY", "OPENAI_API_KEY is not configured");
-      return searchOpenai(query, maxResults, key, cfg, signal);
-    },
-    gemini: async ({ query, maxResults, cfg, signal }) => {
-      const key = await resolveGeminiKey();
-      if (!key) throw new EngineSkip("Gemini requires GEMINI_API_KEY", "GEMINI_API_KEY is not configured");
-      return searchGemini(query, maxResults, key, cfg, signal);
-    },
-    claude: async ({ query, maxResults, cfg, signal }) => {
-      const key = await resolveClaudeKey();
-      if (!key) throw new EngineSkip("Claude requires ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY is not configured");
-      return searchClaude(query, maxResults, key, cfg, signal);
     },
     agy: async ({ query, maxResults, signal }) => {
       if (!agyAvailable()) {
@@ -2791,7 +3213,7 @@ function apply(ctx, config) {
   // Run the keyless tier first when a key is configured and keylessFirst is on; if that
   // tier is out of quota, rate limited, needs auth or is unreachable, run again with the key.
   // A failed keyless tier rests for a while so the next searches go straight to the key.
-  const withKeylessFirst = async (engine, run) => {
+  const withKeylessFirst = async (engine, run, signal) => {
     const probe = keyedTierProbes[engine];
     if (!probe) return run();
     const mode = accessPolicyFor(engine);
@@ -2815,6 +3237,7 @@ function apply(ctx, config) {
       try {
         return await runTagged(run, "authenticated");
       } catch (error) {
+        if (signal?.aborted) throw error;
         const failure = classifyFailure(error);
         if (failure.rateLimited || !KEYED_RETRY_WITH_KEYLESS.has(failure.class)) throw error;
         logger.warn(`free-search: ${engine} keyed tier failed [${failure.class}] (${redactSecrets(failure.message, environmentSecrets())}), retrying with the keyless tier`);
@@ -2828,8 +3251,16 @@ function apply(ctx, config) {
     if (!hasKey) return keylessRun();
     if ((keylessRestUntil.get(engine) ?? 0) > Date.now()) return runTagged(run, "authenticated");
     try {
-      return await keylessRun();
+      const result = await keylessRun();
+      // #229：keyless 档正常返回但 0 条结果（解析格式变化、结果被相关性过滤掉等）时，
+      // 若用户配置了 key，再试一次 keyed 档，避免静默返回 OK (0 results)。
+      if (hasKey && Array.isArray(result?.sources) && result.sources.length === 0) {
+        logger.warn(`free-search: ${engine} keyless tier returned 0 results, retrying with the configured key`);
+        return runTagged(run, "authenticated");
+      }
+      return result;
     } catch (error) {
+      if (signal?.aborted) throw error;
       const failure = classifyFailure(error);
       const keylessBlocked = engine === "firecrawl" && isFirecrawlKeylessBlocked();
       if (!keylessBlocked && !KEYLESS_RETRY_WITH_KEY.has(failure.class)) throw error;
@@ -2841,7 +3272,7 @@ function apply(ctx, config) {
   };
   for (const id of Object.keys(keyedTierProbes)) {
     const keyFirstRunner = engineRunners[id];
-    engineRunners[id] = (args) => withKeylessFirst(id, () => keyFirstRunner(args));
+    engineRunners[id] = (args) => withKeylessFirst(id, () => keyFirstRunner(args), args?.signal);
   }
 
   // -------------------------------------------------------------------------
@@ -2856,14 +3287,25 @@ function apply(ctx, config) {
     engineRunners[engine.id] = async ({ query, maxResults, timeRange, signal }) => {
       const keys = {};
       for (const name of names) {
-        const value = await resolveApiKey(name, LEGACY_EXTERNAL_KEY_FIELDS[name] ?? null);
+        let value = await resolveApiKey(name, LEGACY_EXTERNAL_KEY_FIELDS[name] ?? null);
+        if (!value) {
+          for (const alias of engine.keyFallbacks?.[name] ?? []) {
+            value = await resolveApiKey(alias, LEGACY_EXTERNAL_KEY_FIELDS[alias] ?? null);
+            if (value) break;
+          }
+        }
         if (value) keys[name] = value;
       }
       for (const name of names) {
         if (!keys[name]) throw new EngineSkip(`${engine.id} requires ${name}`, `${name} is not configured`);
       }
+      const options = {};
+      for (const [optionName, descriptor] of Object.entries(engine.options ?? {})) {
+        const value = current()?.[descriptor.config];
+        if (value !== undefined && value !== null && String(value).trim() !== "") options[optionName] = String(value).trim();
+      }
       const result = await engine.search(
-        searchContext({ query, maxResults, timeRange, keys, fetch: proxyFetch, signal }),
+        searchContext({ query, maxResults, timeRange, keys, fetch: proxyFetch, signal, options }),
       );
       const normalized = normalizeEngineResult(result, Math.max(1, Number(maxResults) || 20));
       // 坏形状当引擎失败处理：进冷却、回退链继续，绝不把垃圾往下游传。
@@ -2874,9 +3316,9 @@ function apply(ctx, config) {
 
   // 卸载后的清理钩子：setExternalEngines 在模块顶层，看不到这里的 engineRunners，
   // 所以由 apply() 把「删 runner」注册进去。
-  pruneExternalRunners = (ids) => {
+  setPruneExternalRunners((ids) => {
     for (const id of ids) delete engineRunners[id];
-  };
+  });
 
   const discover = async () => {
     // 与装扩展同一条判断：activeProfileDir() 优先，取不到才用 detectInstallMode()。
@@ -2895,13 +3337,13 @@ function apply(ctx, config) {
       logger?.warn?.(`free-search: external engine discovery failed — ${String(error?.message ?? error)}`);
     }
   };
-  void discover();
+  const initialDiscover = discover();
   if (typeof ctx.effect === "function") ctx.effect(() => () => setExternalEngines([]));
 
   // Optional research extensions are discovered separately: they are packages
   // in the same profile, but they register a tool, not an engine.
   const researchState = { providers: [], failures: [] };
-  let refreshDeepResearch = () => {};
+  let refreshDeepResearchPreset = () => {};
   const discoverResearchExtensions = async () => {
     const profileDir = activeProfileDir() ?? detectInstallMode()?.profileDir ?? null;
     if (profileDir === null) return;
@@ -2909,7 +3351,7 @@ function apply(ctx, config) {
       const { providers, failures } = await discoverResearchProviders({ profileDir, logger });
       researchState.providers = providers;
       researchState.failures = failures;
-      refreshDeepResearch();
+      refreshDeepResearchPreset();
       if (providers.length > 0) {
         logger?.info?.(`free-search: research extension(s) registered: ${providers.map((provider) => provider.id).join(", ")}`);
       }
@@ -2917,7 +3359,7 @@ function apply(ctx, config) {
       logger?.warn?.(`free-search: research extension discovery failed — ${String(error?.message ?? error)}`);
     }
   };
-  void discoverResearchExtensions();
+  const initialResearchDiscover = discoverResearchExtensions();
 
   const provider = {
     id: "ddg",
@@ -2931,43 +3373,30 @@ function apply(ctx, config) {
       //
       // 已经被外层包住时（platform_search 的 vimeo 回退会走进来）复用那条记录，
       // 不再开第二条 —— 一次工具调用只该在面板里出现一次。
-      const outerRun = activityCurrentRun();
-      const activity = outerRun ?? activityBegin({
+      const outerRun = currentRun();
+      const activity = outerRun ?? begin({
         query: request?.query,
         engine: request?.engine,
         timeRange: request?.timeRange,
         sessionId: undefined,
       });
       try {
-        // 轮换时机：首次失败后 keyRings 已经填充，此时再判断有几把 key。
-        const result = await activityRunWith(activity, async () => {
-          for (let attempt = 0; attempt < 10; attempt++) {
-            try {
-              const safe = sanitizeSearchResult(await provider.searchOnce(request, signal));
-              if (Array.isArray(safe.sources)) safe.sources = dedupeNearDuplicates(safe.sources);
-              // 宿主把 provider 结果原样搬进工具输出（`truncated: result.truncated`），
-              // 而 lossless JSON 不许有 undefined 值。任何一个引擎忘了写 truncated，
-              // 整个 web_search 就会以 INVALID_TOOL_OUTPUT 失败（#169）。出口统一补齐。
-              return { ...safe, truncated: safe?.truncated === true };
-            } catch (error) {
-              const keys = maxKeyRingLength();
-              if (keys <= 1 || attempt >= keys - 1 || !isKeyRotationCandidate(error)) throw error;
-              // 上游错误正文可能回显 API key（401/402 的响应体、带 key 的 URL）。
-              // 同一文件其它日志点都走 redactSecrets，这里以前漏了。
-              logger.warn(
-                `free-search: retrying with the next API key (${redactSecrets(
-                  String(error?.message ?? error),
-                  environmentSecrets(),
-                )})`,
-              );
-            }
-          }
-          throw new Error("all search engines failed");
+        // Key rotation happens per engine inside searchOnce, before the fallback
+        // chain moves on to another engine. Do not retry the whole chain here: the
+        // old attempt count came from the globally longest key ring, which made
+        // unrelated engines retry when one engine had several keys.
+        const result = await runWith(activity, async () => {
+          const safe = sanitizeSearchResult(await provider.searchOnce(request, signal));
+          if (Array.isArray(safe.sources)) safe.sources = dedupeNearDuplicates(safe.sources);
+          // 宿主把 provider 结果原样搬进工具输出（`truncated: result.truncated`），
+          // 而 lossless JSON 不许有 undefined 值。任何一个引擎忘了写 truncated，
+          // 整个 web_search 就会以 INVALID_TOOL_OUTPUT 失败（#169）。出口统一补齐。
+          return { ...safe, truncated: safe?.truncated === true };
         });
-        if (outerRun === undefined) activityFinish(activity, { result });
+        if (outerRun === undefined) finish(activity, { result });
         return result;
       } catch (error) {
-        if (outerRun === undefined) activityFinish(activity, { error });
+        if (outerRun === undefined) finish(activity, { error });
         throw sanitizeError(error);
       }
     },
@@ -2977,6 +3406,8 @@ function apply(ctx, config) {
         throw new Error("query is required");
       }
       const cfg = current();
+      const searchStartedAt = Date.now();
+      const budgetMs = effectiveSearchBudgetMs({ searchBudgetMs: cfg.searchBudgetMs, searchProfile: cfg.searchProfile });
       // #72：本次请求生效的域名黑名单（模块级活动值；各结果咽喉点过滤读取它）
       setActiveBlockedDomains(cfg.blockedDomains);
       // #155：本次搜索生效的代理（空 = 交给平台 fetch，它跟随代理环境变量）。
@@ -2984,11 +3415,13 @@ function apply(ctx, config) {
       setActiveSearchProxy(cfg.searchProxy);
       // #197：抓取层看不到上面那个（它走 node:http(s)，不经过 undici dispatcher）。
       setConfiguredFetchProxy(effectiveFetchProxy(cfg));
-      activitySetPersistEnabled(effectiveActivityPersist(cfg));
+      setPersistEnabled(effectiveActivityPersist(cfg));
       // #92：Accept-Language 跟随 lang（显式 bingMarket 优先），不再固定中文
       setActiveAcceptLanguage(acceptLanguageFor(cfg));
       setActiveOutputLanguage(outputLanguage(configLanguage(cfg)));
-      const disabledEngines = effectiveDisabledEngines(cfg);
+      // #248：会话级排除在这里并入 disabledEngines，后续链构建、白名单/黑名单过滤、
+      // 回退与缓存 key（disabledEngines 参与 buildCacheKey）自动隔离，不改全局配置。
+      const disabledEngines = effectiveSessionAwareDisabled(cfg);
       const fallbackOnSet = new Set(normalizeFallbackOn(cfg.fallbackOn));
       const disabledSet = new Set(disabledEngines);
       const configuredFallbackOrder = Array.isArray(cfg.fallbackOrder) ? cfg.fallbackOrder : [];
@@ -3001,23 +3434,73 @@ function apply(ctx, config) {
           ? request.engine
           : "";
       const searchProfile = normalizeSearchProfile(cfg.searchProfile);
-      const profileDrives = explicitEngine === "" && profileAppliesTo(searchProfile, cfg.provider);
+      const activeSid = String(getSessionPolicyContext()?.sessionId ?? "").trim();
+      const rawSessionEngine = activeSid ? sessionSwitch.getEngineOverride(activeSid) : "";
+      const sessionEngine =
+        rawSessionEngine && (isKnownEngine(rawSessionEngine) || rawSessionEngine === "auto" || rawSessionEngine === "multi")
+          ? rawSessionEngine
+          : "";
+      const profileDrives = sessionEngine === "" && explicitEngine === "" && profileAppliesTo(searchProfile, cfg.provider);
       const preferred =
-        explicitEngine !== ""
-          ? explicitEngine
-          : profileDrives
-            ? (profileWantsMulti(searchProfile) ? "multi" : "auto")
-            : cfg.provider || autoDefaultProvider;
+        sessionEngine !== ""
+          ? sessionEngine
+          : explicitEngine !== ""
+            ? explicitEngine
+            : profileDrives
+              ? (profileWantsMulti(searchProfile) ? "multi" : "auto")
+              : cfg.provider || autoDefaultProvider;
       // time_range 过滤（仅 advanced_search 工具透传；标准 web_search 无此参数）
       // 保留原始字符串用于 Note 展示；raw-search 桥可能已把 timeRange 解析成对象
       const timeRange = parseTimeRange(request.timeRange);
       const timeRangeLabel = typeof request.timeRange === "string" ? request.timeRange : String(timeRange?.days ?? timeRange?.after ?? "");
 
       // 缓存 TTL（分钟，0-5 可配置）；cache=false 或 ttl<=0 时完全禁用
-      const cacheTtlMs = (Math.min(Math.max(Number(cfg.cacheTtl) ?? 5, 0), 5)) * 60 * 1000;
+      const cacheTtlMs = (Math.min(Math.max(Number(cfg.cacheTtl ?? 5), 0), 5)) * 60 * 1000;
       const cacheEnabled = cfg.cache !== false && cacheTtlMs > 0;
       const cacheKey = cacheEnabled
-        ? buildCacheKey(request.query, request.maxResults, timeRangeLabel, preferred, disabledEngines, fallbackOrder, cfg.blockedDomains, effectiveMaxEngines(cfg.multiMaxEngines, searchProfile), cfg.multiMinSources, cfg.zhPool, cfg.enPool, cfg.poolPolicy)
+        ? buildCacheKey(
+            request.query,
+            request.maxResults,
+            timeRangeLabel,
+            preferred,
+            disabledEngines,
+            fallbackOrder,
+            cfg.blockedDomains,
+            effectiveMaxEngines(cfg.multiMaxEngines, searchProfile),
+            effectiveMinSources(cfg.multiMinSources, searchProfile),
+            cfg.zhPool,
+            cfg.enPool,
+            cfg.poolPolicy,
+            {
+              searchProfile,
+              searchBudgetMs: budgetMs,
+              multiMaxResults: normalizeMultiMaxResults(cfg.multiMaxResults),
+              fallbackOn: normalizeFallbackOn(cfg.fallbackOn),
+              chainEnabled: Array.isArray(cfg.chainEnabled) ? cfg.chainEnabled.slice() : [],
+              engineRotation: cfg.engineRotation === true,
+              keylessFirst: cfg.keylessFirst === true,
+              engineAccessPolicy: cfg.engineAccessPolicy ?? {},
+              quotaKeyFailover: cfg.quotaKeyFailover !== false,
+              lang: String(cfg.lang ?? "zh").trim().toLowerCase() || "zh",
+              bingMarket: cfg.bingMarket ?? "",
+              safeSearch: cfg.safeSearch ?? "off",
+              snippetMaxChars: cfg.snippetMaxChars ?? 600,
+              snippetBudgetChars: cfg.snippetBudgetChars ?? 0,
+              deepseekToolsMinScore: cfg.deepseekToolsMinScore ?? 0,
+              zhipuSearchEngine: cfg.zhipuSearchEngine ?? "",
+              metasoScope: cfg.metasoScope ?? "",
+              yandexSearchType: cfg.yandexSearchType ?? "",
+              yuanbaoMode: cfg.yuanbaoMode ?? 0,
+              yuanbaoSite: cfg.yuanbaoSite ?? "",
+              googleCseId: cfg.googleCseId ?? "",
+              perplexityModel: cfg.perplexityModel ?? "",
+              perplexityBaseUrl: cfg.perplexityBaseUrl ?? "",
+              deepseekToolsBaseUrl: cfg.deepseekToolsBaseUrl ?? "",
+              tavilyBaseUrl: cfg.tavilyBaseUrl ?? "",
+              searxngInstances: Array.isArray(cfg.searxngInstances) ? cfg.searxngInstances.slice() : [],
+              degoogInstances: Array.isArray(cfg.degoogInstances) ? cfg.degoogInstances.slice() : [],
+            },
+          )
         : null;
       if (cacheKey !== null) {
         const hit = searchCache.get(cacheKey);
@@ -3029,25 +3512,51 @@ function apply(ctx, config) {
           // 否则面板只能显示「引擎 暂无」。
           // #199：这里必须取当前的 run，不能引用 search() 里的局部变量 ——
           // searchOnce() 看不到它，缓存命中时会直接 ReferenceError。
-          activityNoteCacheHit(activityCurrentRun(), hit.value?.provider ?? hit.value?.engine, hit.value?.sources?.length ?? 0);
+          noteCacheHit(currentRun(), hit.value?.provider ?? hit.value?.engine, hit.value?.sources?.length ?? 0);
           // #72：缓存命中同样过一遍黑名单——首版修复前写入的缓存里可能残留屏蔽域名
-          return { ...applyBlockedFilterToResult({ ...hit.value, sources: hit.value.sources?.slice() }), _cache: "hit" };
+          const cachedResult = applyBlockedFilterToResult({ ...hit.value, sources: hit.value.sources?.slice() });
+          const cachedQuality = assessResultQuality({ query: request.query, sources: cachedResult.sources ?? [] });
+          const cachedEvidence = formatEvidenceSummary(
+            summarizeEvidence({ query: request.query, sources: cachedResult.sources ?? [], quality: cachedQuality })
+          );
+          if (cachedEvidence) cachedResult.content = appendEvidenceSummary(cachedResult.content, cachedEvidence);
+          attachSearchTrace(cachedResult, {
+            engineUsed: hit.value?.provider ?? hit.value?.engine ?? "",
+            latencyMs: 0,
+            degraded: false,
+            fallbackChain: [hit.value?.provider ?? hit.value?.engine].filter(Boolean).map(String),
+            failureReason: "",
+            resultCount: cachedResult.sources?.length ?? 0,
+            quality: { level: cachedQuality.level, reasons: cachedQuality.reasons },
+          });
+          return { ...cachedResult, _cache: "hit" };
         }
         if (hit) searchCache.delete(cacheKey);
       }
 
+      const currentRotationOffset = cfg.engineRotation === true && (preferred === "auto" || preferred === "multi")
+        ? nextEngineRotationOffset()
+        : 0;
       let multiFailure = null;
       if (preferred === "multi") {
         if (typeof runMultiSearch !== "function") throw new Error("multi search is not initialized");
         try {
-          const multi = await runMultiSearch({ query: request.query, maxResults: request.maxResults, timeRange: request.timeRange });
+          const multi = await runMultiSearch({ query: request.query, maxResults: request.maxResults, timeRange: request.timeRange, signal, rotationOffset: currentRotationOffset });
           // seenIn 是 multi 的内部溯源信息，不该原样写进对话历史；但面板要用它
           // 标出「这条来源是哪个引擎找到的」。改名成 engines 再交给下游。
           const providerSources = (multi.sources ?? []).map(({ seenIn, ...source }) =>
             Array.isArray(seenIn) && seenIn.length > 0 ? { ...source, engines: seenIn } : source,
           );
           const cached = { ...multi, sources: providerSources, provider: "multi_search", engine: "multi" };
-          if (cacheKey !== null) {
+          const multiTrace = getSearchTrace(multi);
+          const multiQuality = multiTrace?.quality ?? assessResultQuality({ query: request.query, sources: providerSources });
+          attachSearchTrace(cached, {
+            ...(multiTrace ?? {}),
+            engineUsed: multiTrace?.engineUsed ?? "multi_search",
+            resultCount: providerSources.length,
+            quality: { level: multiQuality.level, reasons: multiQuality.reasons },
+          });
+          if (cacheKey !== null && multiQuality.level !== "low") {
             searchCache.set(cacheKey, { value: cached, expiresAt: Date.now() + cacheTtlMs });
             if (searchCache.size > CACHE_MAX_ENTRIES) {
               const oldest = searchCache.keys().next().value;
@@ -3056,6 +3565,8 @@ function apply(ctx, config) {
           }
           return { ...cached, _cache: "miss" };
         } catch (error) {
+          // 调用方主动取消时不得把取消伪装成 multi 失败再回退到单引擎链。
+          if (signal?.aborted) throw error;
           // Multi 失败不直接让搜索失败：记录原因后回退到普通单引擎链（Note 里会说明）。
           multiFailure = error instanceof Error ? error.message : String(error);
           logger.warn(`free-search: multi search failed (${multiFailure}), falling back to the single-engine chain`);
@@ -3075,6 +3586,9 @@ function apply(ctx, config) {
           zhPool: Array.isArray(cfg.zhPool) ? cfg.zhPool : undefined,
           poolPolicy: cfg.poolPolicy,
           enPool: Array.isArray(cfg.enPool) ? cfg.enPool : undefined,
+          engineRotation: cfg.engineRotation === true,
+          rotationOffset: currentRotationOffset,
+          keylessFirst: cfg.keylessFirst === true,
         });
       } else {
         const enabledOrder = enabledEngines(disabledEngines, fallbackOrder, cfg.allowedEngines, cfg.chainEnabled);
@@ -3089,7 +3603,7 @@ function apply(ctx, config) {
         } else {
           const preferredFirst = disabledSet.has(preferred) ? [] : [preferred];
           const others = enabledOrder.filter(
-            (engine) => engine !== preferred && (customFallbackOrder || !EXPLICIT_ONLY_ENGINES.includes(engine))
+            (engine) => engine !== preferred && (customFallbackOrder || !isExplicitOnlyEngine(engine))
           );
           chain = [...preferredFirst, ...others];
         }
@@ -3118,51 +3632,99 @@ function apply(ctx, config) {
         }
       }
       if (chain.length === 0) throw new Error("all search engines are unavailable (disabled or cooling down)");
-      // 总超时预算：串行回退时限制整条引擎链的总时长，防止各引擎超时累加达分钟级
-      const BUDGET_MS = SEARCH_BUDGET_MS;
-      const deadline = Date.now() + BUDGET_MS;
+      // 总超时预算：从请求开始计时，multi 失败回退到单引擎链时也只使用剩余预算，
+      // 防止「multi 用完预算 + 回退链再来一份」让一次搜索拖到双倍时长。
+      const BUDGET_MS = budgetMs;
+      const deadline = searchStartedAt + BUDGET_MS;
+      const attempts = [];
+      const failureDetails = [];
+      let lowQualityFallback = null;
+      const noteAttempt = (engine, ok, detail = "") => {
+        attempts.push({ engine, ok });
+        if (!ok && detail) failureDetails.push(detail);
+      };
+      const appendContentNote = (result, note) => {
+        const existing = typeof result.content === "string" ? result.content.trim() : "";
+        result.content = existing ? `${existing} ${note}` : note;
+      };
+      const buildTrace = (engineUsed, result, quality) => ({
+        engineUsed,
+        latencyMs: Date.now() - searchStartedAt,
+        degraded: Boolean(
+          quality?.lowConfidence ||
+            failureDetails.length > 0 ||
+            (engineUsed && preferred !== "auto" && engineUsed !== preferred)
+        ),
+        fallbackChain: [...new Set(attempts.map((entry) => entry.engine))],
+        failureReason: failureDetails.slice(0, 3).join("; ").slice(0, 260),
+        resultCount: Array.isArray(result?.sources) ? result.sources.length : 0,
+        quality: quality ? { level: quality.level, reasons: quality.reasons } : undefined,
+      });
+      const finishLowQuality = ({ engine, result, quality }) => {
+        clearCooldown(engine);
+        result.sources = result.sources.map((s) =>
+          s.snippet ? { ...s, snippet: cleanSnippet(s.snippet, snippetCap(engine)) } : s
+        );
+        appendContentNote(result, "Note: low-confidence results (" + quality.reasons.join(", ") + ").");
+        const evidenceLine = formatEvidenceSummary(
+          summarizeEvidence({ query: request.query, sources: result.sources, quality })
+        );
+        if (evidenceLine) result.content = appendEvidenceSummary(result.content, evidenceLine);
+        const cached = { ...result, provider: engine, engine };
+        attachSearchTrace(cached, buildTrace(engine, cached, quality));
+        return { ...cached, _cache: "miss" };
+      };
       // 可变队列：transient 失败时把同一引擎插回一次再前进（#36）
       const retriedEngines = new Set();
       for (let qi = 0; qi < chain.length; qi++) {
         const engine = chain[qi];
         const remaining = deadline - Date.now();
         if (remaining <= 0) {
+          if (lowQualityFallback) return finishLowQuality(lowQualityFallback);
           throw new Error(`search timed out after ${BUDGET_MS / 1000}s`);
         }
-        // 组合外部取消 signal + 剩余预算超时：官方 web_search 取消、引擎超时、总预算都能触发
-        const effSignal = AbortSignal.any([...(signal !== undefined ? [signal] : []), AbortSignal.timeout(remaining)]);
-        const act = activityCurrentRun();
-        if (act) activityEngineStart(act, engine);
+        // 拆成三个信号：用户外部取消 signal、总预算 budgetSignal、单源尝试 attemptSignal。
+        // 只有总预算耗尽或用户取消才算整次搜索超时；单源超时要走正常回退链换下一个引擎。
+        const attemptBudgetMs = Math.min(remaining, effectiveAttemptTimeoutMs({ engineTimeoutMs: cfg.engineTimeoutMs, budgetMs: BUDGET_MS }));
+        const budgetSignal = AbortSignal.timeout(remaining);
+        const attemptSignal = AbortSignal.timeout(attemptBudgetMs);
+        const effSignal = AbortSignal.any([...(signal !== undefined ? [signal] : []), budgetSignal, attemptSignal]);
+        const act = currentRun();
+        if (act) engineStart(act, engine);
         try {
           let result;
           const runner = engineRunners[engine];
           if (runner === undefined) continue;
           const startedAt = Date.now();
           try {
-            result = await engineRuntime.run(
-              engine,
-              engineConcurrency(engine),
-              () => runner({
-                query: request.query,
-                maxResults: request.maxResults,
-                cfg,
-                timeRange,
-                rawTimeRange: request.timeRange,
-                signal: effSignal,
-              }),
-              { signal: effSignal }
+            result = await runWithSignalAbort(
+              () => engineRuntime.run(
+                engine,
+                engineConcurrency(engine),
+                () => runner({
+                  query: request.query,
+                  maxResults: request.maxResults,
+                  cfg,
+                  timeRange,
+                  rawTimeRange: request.timeRange,
+                  signal: effSignal,
+                }),
+                { signal: effSignal }
+              ),
+              effSignal,
             );
             engineRuntime.record(engine, { ms: Date.now() - startedAt, sources: result.sources?.length ?? 0 });
           } catch (error) {
             if (error instanceof EngineSkip) {
               lastError = error;
               if (engine === preferred) preferredFailure = error.preferredMessage;
-              if (act) activityEngineEnd(act, engine, { skipped: true, error });
+              noteAttempt(engine, false, `${engine} skipped (${error.message})`);
+              if (act) engineEnd(act, engine, { skipped: true, error });
               logger.warn(`free-search: engine "${engine}" skipped (${error.message}), trying next engine`);
               continue;
             }
             engineRuntime.record(engine, { ms: Date.now() - startedAt, error: classifyFailure(error) });
-            if (act) activityEngineEnd(act, engine, { error });
+            if (act) engineEnd(act, engine, { error });
             throw error;
           }
 
@@ -3173,9 +3735,29 @@ function apply(ctx, config) {
           }
 
           if (result.sources.length > 0) {
+            const quality = assessResultQuality({ query: request.query, sources: result.sources });
+            const canRetryQuality =
+              quality.lowConfidence && qi + 1 < chain.length && fallbackOnSet.has("invalid-response");
+            if (canRetryQuality) {
+              noteAttempt(engine, false, `${engine} [low-confidence] (${quality.reasons.join(", ")})`);
+              lastError = new Error(`engine "${engine}" returned low-confidence results (${quality.reasons.join(", ")})`);
+              if (!lowQualityFallback || quality.score > lowQualityFallback.quality.score) {
+                lowQualityFallback = { engine, result, quality };
+              }
+              if (act) engineEnd(act, engine, { count: 0, accessMode: accessModeOf(result), lowConfidence: true });
+              logger.warn(`free-search: engine "${engine}" returned low-confidence results (${quality.reasons.join(", ")}), trying next engine`);
+              continue;
+            }
+            noteAttempt(engine, true);
             usedEngine = engine;
             clearCooldown(engine);
-            if (act) activityEngineEnd(act, engine, { count: result.sources.length, accessMode: accessModeOf(result) });
+            if (act) {
+              engineEnd(act, engine, {
+                count: result.sources.length,
+                accessMode: accessModeOf(result),
+                ...(quality.lowConfidence ? { lowConfidence: true } : {}),
+              });
+            }
             // 统一清洗 snippet：去登录/付费墙/订阅噪音，折叠空白（有值的才处理，保持 lossless JSON）
             result.sources = result.sources.map((s) =>
               s.snippet ? { ...s, snippet: cleanSnippet(s.snippet, snippetCap(engine)) } : s
@@ -3195,9 +3777,17 @@ function apply(ctx, config) {
                 result.content = `Note: ${preferred} unavailable or failed, using ${engine}.`;
               }
             }
-            // 写入缓存（只缓存成功结果，失败走 throw 天然不缓存）
+            if (quality.lowConfidence) {
+              appendContentNote(result, "Note: low-confidence results (" + quality.reasons.join(", ") + ").");
+            }
+            const evidenceLine = formatEvidenceSummary(
+              summarizeEvidence({ query: request.query, sources: result.sources, quality })
+            );
+            if (evidenceLine) result.content = appendEvidenceSummary(result.content, evidenceLine);
+            // 写入缓存（只缓存成功且非低置信结果，失败走 throw 天然不缓存）
             const cached = { ...result, provider: engine, engine: engine };
-            if (cacheKey !== null) {
+            attachSearchTrace(cached, buildTrace(engine, cached, quality));
+            if (cacheKey !== null && !quality.lowConfidence) {
               // fallback 条目（实际引擎≠首选）用配置 TTL 的 1/5，首选成功保持完整 TTL
               const entryTtlMs = engine !== preferred ? Math.max(cacheTtlMs / 5, 1000) : cacheTtlMs;
               searchCache.set(cacheKey, {
@@ -3212,7 +3802,8 @@ function apply(ctx, config) {
             return { ...cached, _cache: "miss" };
           }
           lastError = new Error(`engine "${engine}" returned 0 results`);
-          if (act) activityEngineEnd(act, engine, { count: 0, accessMode: accessModeOf(result) });
+          noteAttempt(engine, false, `${engine} [invalid-response] (returned 0 results)`);
+          if (act) engineEnd(act, engine, { count: 0, accessMode: accessModeOf(result) });
           if (engine === preferred) { preferredFailure = "returned 0 results"; preferredFailureClass = "invalid-response"; }
           if (!fallbackOnSet.has("invalid-response")) {
             blockedFailure = { engine, failure: { class: "invalid-response", message: "returned 0 results" } };
@@ -3221,12 +3812,53 @@ function apply(ctx, config) {
           }
           logger.warn(`free-search: ${engine} returned 0 results, trying next engine`);
         } catch (error) {
+          if (signal?.aborted) throw new Error("search aborted");
           lastError = error;
+          // 只有总预算信号到点（或时间已过 deadline）才是整次搜索预算超时：不写引擎冷却表。
+          if (budgetSignal.aborted || Date.now() >= deadline) {
+            if (lowQualityFallback) return finishLowQuality(lowQualityFallback);
+            throw new Error(`search timed out after ${BUDGET_MS / 1000}s`);
+          }
+          // 单引擎在预算内超时：按 transient 超时回退给下一个引擎（预算还剩着），
+          // 不做同引擎立刻重试以免再次吃掉预算，并记 60s 短冷却避免下一查询又第一个派它。
+          if (attemptSignal.aborted) {
+            const capSec = Math.round(attemptBudgetMs / 100) / 10;
+            const message = `${engine} timed out after ${capSec}s`;
+            noteAttempt(engine, false, `${engine} [transient] (${message})`);
+            if (engine === preferred) { preferredFailure = message; preferredFailureClass = "transient"; }
+            setCooldown(engine, ATTEMPT_TIMEOUT_COOLDOWN_MS, message, "transient");
+            lastError = new Error(message);
+            if (act) engineEnd(act, engine, { count: 0, error: lastError });
+            if (!fallbackOnSet.has("transient")) {
+              blockedFailure = { engine, failure: { class: "transient", message } };
+              logger.warn(`free-search: ${message} and "transient" is not in fallbackOn, stopping`);
+              break;
+            }
+            logger.warn(`free-search: ${message}, trying next engine within remaining budget`);
+            continue;
+          }
           const failure = classifyFailure(error);
           const message = redactSecrets(failure.message, environmentSecrets());
+          noteAttempt(engine, false, `${engine} [${failure.class}] (${message})`);
           if (engine === preferred) { preferredFailure = message; preferredFailureClass = failure.class; }
-          const keyStillUsable = coolKeysForEngine(engine, failure.class, failure.message, failure.rateLimited);
+          const keyFailoverAllowed = failure.class !== "quota" || quotaKeyFailoverEnabled();
+          const keyStillUsable = keyFailoverAllowed
+            ? coolKeysForEngine(engine, failure.class, failure.message, failure.rateLimited)
+            : false;
           if (!keyStillUsable) applyFailureCooldown(engine, failure.class, failure.rateLimited, failure.message);
+          // A key-level failure (quota/auth/rate limit) must not cost us the engine
+          // while another key is still usable: retry the same engine with the next
+          // key in its ring before the chain falls through to another engine.
+          if (keyStillUsable && isKeyRotationCandidate(error)) {
+            logger.warn(
+              `free-search: ${engine} retrying with the next API key (${redactSecrets(
+                failure.message,
+                environmentSecrets(),
+              )})`,
+            );
+            chain.splice(qi + 1, 0, engine);
+            continue;
+          }
           // transient（超时/5xx/网络）：同引擎重试一次再回退，避免一次抖动丢掉好引擎；
           // 限流（rateLimited）不重试——短窗内再发必再撞，已设 60s 冷却
           if (failure.class === "transient" && !failure.rateLimited && !retriedEngines.has(engine)) {
@@ -3249,6 +3881,7 @@ function apply(ctx, config) {
             ' — the failure class "' + blockedFailure.failure.class + '" is not enabled in fallbackOn, so no other engine was tried'
         );
       }
+      if (lowQualityFallback) return finishLowQuality(lowQualityFallback);
       throw lastError ?? new Error("all search engines failed");
     },
   };
@@ -3297,12 +3930,7 @@ function apply(ctx, config) {
       }
       // #142：force 时连 deepseek-fetch-api（DSH 搜索开关写进来的值）也抢回来；
       // 已经是我们自己的 provider 时不再写，避免 mutate → web 重建 → 再 mutate 的循环。
-      if (
-        config.fetchProvider !== fetchProvider.id &&
-        (current().fetchProviderForce === true ||
-          ((config.fetchProvider === "http" || config.fetchProvider === undefined) &&
-            current().fetchProviderTakeover !== false))
-      ) {
+      if (shouldTakeOverFetch(config.searchProvider, config.fetchProvider)) {
         takeOverOps(ctx.web, "fetchProvider", fetchProvider.id, ops);
       }
       if (ops.length === 0) return;
@@ -3372,17 +4000,317 @@ function apply(ctx, config) {
       }
       if (String(ns) === FREE_SEARCH_NS) {
         if (typeof refreshPrompt === "function") refreshPrompt();
+        // searchCache 的 key 已包含 provider/disabled/fallback/pool/blocked 等语义字段，
+        // 这里不再整库清空，避免切引擎时清掉其他会话的搜索缓存。
         try {
           retakeFetchIfForced();
         } catch {}
         // 面板 / 落盘开关改了，立刻同步，不等下一次搜索。
         try {
-          activitySetPersistEnabled(effectiveActivityPersist(current()));
+          setPersistEnabled(effectiveActivityPersist(current()));
         } catch {}
       }
     });
   });
 
+  const sessionSwitch = createSessionSwitchController({
+    filePath: path.join(dshHomeDir(), "free-search-web-mute.json"),
+  });
+  const turnBudgetGuard = createTurnBudgetGuard();
+  let globalToolsSvc = null;
+  const toolRestrictions = new Map(); // sid -> { agent, denyKey, dispose }
+  const mutedPromptShadows = new Map(); // sid -> { agent, dispose }
+  const hostWebShadows = new Map(); // sid -> { agent, disposers }
+  const switchContexts = new Map(); // sid -> { agent, text, dispose }
+  const disposeToolRestriction = (sid) => {
+    const entry = toolRestrictions.get(sid);
+    if (!entry) return;
+    toolRestrictions.delete(sid);
+    try { entry.dispose(); } catch {}
+  };
+  const disposePromptShadow = (sid) => {
+    const entry = mutedPromptShadows.get(sid);
+    if (!entry) return;
+    mutedPromptShadows.delete(sid);
+    try { entry.dispose(); } catch {}
+  };
+  const disposeHostWebShadow = (sid) => {
+    const entry = hostWebShadows.get(sid);
+    if (!entry) return;
+    hostWebShadows.delete(sid);
+    for (const dispose of entry.disposers) {
+      try { dispose(); } catch {}
+    }
+  };
+  const disposeSwitchContext = (sid) => {
+    const entry = switchContexts.get(sid);
+    if (!entry) return;
+    switchContexts.delete(sid);
+    try { entry.dispose(); } catch {}
+  };
+  const sessionTurnNumber = (sid) => {
+    try {
+      const agentsSvc = typeof ctx.get === "function" ? ctx.get("agents") : null;
+      const sessionsSvc = typeof ctx.get === "function" ? ctx.get("sessions") : null;
+      const agent = agentsSvc && typeof agentsSvc.get === "function" ? agentsSvc.get(sid) : null;
+      let session = agent?.session;
+      if (!session && sessionsSvc && typeof sessionsSvc.get === "function") {
+        try { session = sessionsSvc.get(sid); } catch {}
+      }
+      if (!session) return 1;
+      let boundary = null;
+      try {
+        if (agentsSvc && typeof agentsSvc.turnBoundaryOf === "function") {
+          boundary = agentsSvc.turnBoundaryOf(session);
+        } else if (projectionsFace && typeof projectionsFace.stateOf === "function") {
+          boundary = projectionsFace.stateOf(session, "turnBoundary");
+        }
+      } catch {}
+      const lastTurn = Number(boundary?.lastTurn) || 0;
+      const inTurn = boundary?.openTurnStartSeq !== null && boundary?.openTurnStartSeq !== undefined;
+      return inTurn ? Math.max(1, lastTurn || 1) : lastTurn + 1;
+    } catch {
+      return 1;
+    }
+  };
+  const hasSessionStarted = (sid) => {
+    if (sid === "") return true;
+    if (getRememberedSessionContext(sid).sourceKind !== "") return true;
+    try {
+      const agentsSvc = typeof ctx.get === "function" ? ctx.get("agents") : null;
+      const sessionsSvc = typeof ctx.get === "function" ? ctx.get("sessions") : null;
+      if (!agentsSvc && !sessionsSvc) return true;
+      const agent = agentsSvc && typeof agentsSvc.get === "function" ? agentsSvc.get(sid) : null;
+      let session = agent?.session;
+      if (!session && sessionsSvc && typeof sessionsSvc.get === "function") {
+        try { session = sessionsSvc.get(sid); } catch {}
+      }
+      if (!session) return false;
+      let boundary = null;
+      try {
+        if (agentsSvc && typeof agentsSvc.turnBoundaryOf === "function") {
+          boundary = agentsSvc.turnBoundaryOf(session);
+        } else if (projectionsFace && typeof projectionsFace.stateOf === "function") {
+          boundary = projectionsFace.stateOf(session, "turnBoundary");
+        }
+      } catch {}
+      if ((Number(boundary?.lastTurn) || 0) > 0) return true;
+      if (boundary?.openTurnStartSeq !== null && boundary?.openTurnStartSeq !== undefined) return true;
+      const currentEnd = Number(session?.seq);
+      if (Number.isInteger(currentEnd) && currentEnd > 400) return true;
+      const scanEnd = Number.isInteger(currentEnd) && currentEnd > 0 ? currentEnd : 0;
+      let events = [];
+      if (scanEnd > 0 && typeof session.snapshotEvents === "function") {
+        try {
+          const list = session.snapshotEvents(0, scanEnd);
+          if (Array.isArray(list) || (list !== null && typeof list === "object" && typeof list[Symbol.iterator] === "function")) {
+            events = [...list];
+          }
+        } catch {}
+      } else if (scanEnd > 0 && typeof session.eventAt === "function") {
+        for (let seq = 0; seq < scanEnd; seq += 1) {
+          const ev = session.eventAt(seq);
+          if (ev !== undefined && ev !== null) events.push(ev);
+        }
+      }
+      for (const ev of events) {
+        if (ev?.type === "turn/start") return true;
+        if (ev?.type === "user/message" && isPromptSourceKind(ev?.data?.source?.kind)) return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const syncSessionToolRestriction = (sid, agentHint = null) => {
+    if (sid === "") return;
+    if (!sessionSwitch.shouldOmit(sid)) {
+      disposeToolRestriction(sid);
+      return;
+    }
+    if (!globalToolsSvc || typeof globalToolsSvc.get !== "function") return;
+    const agentsSvc = typeof ctx.get === "function" ? ctx.get("agents") : null;
+    const agent = agentHint ?? (agentsSvc && typeof agentsSvc.get === "function" ? agentsSvc.get(sid) : null);
+    const agentTools = agent?.ctx?.tools;
+    if (!agentTools || typeof agentTools.restrict !== "function") return;
+    const deny = OMIT_TOOL_NAMES.filter((name) => globalToolsSvc.get(name) !== undefined);
+    if (deny.length === 0) {
+      disposeToolRestriction(sid);
+      return;
+    }
+    const denyKey = deny.join(",");
+    const existing = toolRestrictions.get(sid);
+    if (existing && existing.agent === agent && existing.denyKey === denyKey) return;
+    disposeToolRestriction(sid);
+    try {
+      const dispose = agentTools.restrict({ deny });
+      if (typeof dispose === "function") {
+        toolRestrictions.set(sid, { agent, denyKey, dispose });
+      }
+    } catch (error) {
+      logger.warn(`free-search: could not restrict tools for muted session (${error instanceof Error ? error.message : String(error)})`);
+    }
+  };
+  // Shadow `@deepseek-ai/dsh-tool-web`'s built-in `tool:web_search` and
+  // `tool:web_fetch` prompt sections in every mode while this plugin is active:
+  // `free-search` already supplies its own safety / search-vs-fetch / display
+  // guidance (and omits everything on first-turn persistent mute).
+  const HOST_WEB_SHADOW_SECTIONS = [
+    ["tool:web_search", "TOOL_WEB_SEARCH"],
+    ["tool:web_fetch", "TOOL_WEB_FETCH"],
+  ];
+  const syncSessionHostWebShadows = (sid, agentHint = null) => {
+    if (sid === "") return;
+    const agentsSvc = typeof ctx.get === "function" ? ctx.get("agents") : null;
+    const agent = agentHint ?? (agentsSvc && typeof agentsSvc.get === "function" ? agentsSvc.get(sid) : null);
+    const sp = agent?.ctx?.systemPrompt;
+    if (!sp || typeof sp.section !== "function") return;
+    const existing = hostWebShadows.get(sid);
+    if (existing && existing.agent === agent) return;
+    disposeHostWebShadow(sid);
+    const disposers = [];
+    for (const [name, orderKey] of HOST_WEB_SHADOW_SECTIONS) {
+      try {
+        const order = typeof sp.getSectionOrder === "function" ? (sp.getSectionOrder(orderKey) ?? 0) : 0;
+        const dispose = sp.section({ name, order, interpolate: false, text: "" });
+        if (typeof dispose === "function") disposers.push(dispose);
+      } catch (error) {
+        logger.warn(`free-search: could not shadow host section "${name}" (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
+    if (disposers.length > 0) hostWebShadows.set(sid, { agent, disposers });
+  };
+  // First-turn persistent mute omits both online tool schemas and the plugin's
+  // global `free-search:engines` prompt section via an agent-scoped empty shadow.
+  const syncSessionPromptShadow = (sid, agentHint = null) => {
+    if (sid === "") return;
+    if (!sessionSwitch.shouldOmit(sid)) {
+      disposePromptShadow(sid);
+      return;
+    }
+    const agentsSvc = typeof ctx.get === "function" ? ctx.get("agents") : null;
+    const agent = agentHint ?? (agentsSvc && typeof agentsSvc.get === "function" ? agentsSvc.get(sid) : null);
+    const sp = agent?.ctx?.systemPrompt;
+    if (!sp || typeof sp.section !== "function") return;
+    const existing = mutedPromptShadows.get(sid);
+    if (existing && existing.agent === agent) return;
+    disposePromptShadow(sid);
+    try {
+      const dispose = sp.section({
+        name: "free-search:engines",
+        order: 500,
+        interpolate: false,
+        text: "",
+      });
+      if (typeof dispose === "function") {
+        mutedPromptShadows.set(sid, { agent, dispose });
+      }
+    } catch (error) {
+      logger.warn(`free-search: could not shadow prompt section for muted session (${error instanceof Error ? error.message : String(error)})`);
+    }
+  };
+  // One-shot switch reminder injected via DSH's runtime-context slot (tail <system-reminder>),
+  // emitted only when the switch state actually changes — never touching systemPrompt.section.
+  const syncSessionSwitchContext = (sid, agentHint = null) => {
+    if (sid === "") return;
+    // Skip the reminder when first-turn persistent mute omits tools and shadows
+    // the prompt section, leaving zero injected characters from free-search.
+    if (sessionSwitch.shouldOmit(sid)) {
+      disposeSwitchContext(sid);
+      return;
+    }
+    const notice = sessionSwitch.getNotice(sid);
+    if (!notice) {
+      disposeSwitchContext(sid);
+      return;
+    }
+    const cfg = current();
+    const lang = promptLanguageOf(cfg);
+    const fallbackEngine = cfg.provider || autoDefaultProvider;
+    const text = formatSwitchNotice(notice, lang, { fallbackEngine });
+    if (!text) {
+      disposeSwitchContext(sid);
+      return;
+    }
+    const agentsSvc = typeof ctx.get === "function" ? ctx.get("agents") : null;
+    const agent = agentHint ?? (agentsSvc && typeof agentsSvc.get === "function" ? agentsSvc.get(sid) : null);
+    const sp = agent?.ctx?.systemPrompt;
+    if (!sp || typeof sp.context !== "function") return;
+    const existing = switchContexts.get(sid);
+    if (existing && existing.agent === agent && existing.text === text) return;
+    disposeSwitchContext(sid);
+    try {
+      const dispose = sp.context({
+        name: "free-search:switch",
+        order: 500,
+        interpolate: false,
+        text,
+      });
+      if (typeof dispose === "function") {
+        switchContexts.set(sid, { agent, text, dispose });
+      }
+    } catch (error) {
+      logger.warn(`free-search: could not register switch context (${error instanceof Error ? error.message : String(error)})`);
+    }
+  };
+  const webAccessBridge = {
+    query: (body) => {
+      const sid = typeof body?.sessionId === "string" ? body.sessionId.trim() : "";
+      if (sid === "") {
+        return {
+          ok: true,
+          value: { sessionId: "", kind: "default", scope: "default", mode: "off", prevMode: "off", omitTools: false, engine: "", engineScope: "off", prevEngine: "", hasStarted: true },
+        };
+      }
+      syncSessionHostWebShadows(sid);
+      syncSessionToolRestriction(sid);
+      syncSessionPromptShadow(sid);
+      syncSessionSwitchContext(sid);
+      return { ok: true, value: { ...sessionSwitch.get(sid), hasStarted: hasSessionStarted(sid) } };
+    },
+    set: (body) => {
+      const sid = typeof body?.sessionId === "string" ? body.sessionId.trim() : "";
+      const prev = sid ? sessionSwitch.get(sid) : null;
+      const started = sid ? hasSessionStarted(sid) : true;
+      const turn = sid ? sessionTurnNumber(sid) : 1;
+      const fallbackEngine = current().provider || autoDefaultProvider;
+      const reqKind = String(body?.kind ?? "").trim().toLowerCase();
+      let next = null;
+      if (reqKind === "engine") {
+        const engineId = String(body?.engine ?? "").trim().toLowerCase();
+        const scope = String(body?.scope ?? "").trim().toLowerCase();
+        if (!(isKnownEngine(engineId) || engineId === "auto" || engineId === "multi") || (scope !== "turn" && scope !== "session")) {
+          return { ok: false, code: "web-access-rejected", message: "sessionId, valid engine, and scope (turn|session) are required" };
+        }
+        next = sessionSwitch.setEngine(sid, engineId, scope, { turn, fallbackEngine });
+      } else if (reqKind === "default") {
+        next = sessionSwitch.clear(sid, { turn, fallbackEngine });
+      } else {
+        const mode = reqKind === "mute" ? normalizeWebAccessMode(body?.scope) : normalizeWebAccessMode(body?.mode);
+        if (mode === "session") {
+          const keepOmit = prev?.mode === "session" || (prev?.mode === "turn" && prev?.prevMode === "session")
+            ? prev.omitTools === true
+            : false;
+          const requestedOmit = typeof body?.omitTools === "boolean" ? body.omitTools : keepOmit;
+          // Server-side guard: only pre-first-turn sessions may newly enable tool omission so mid-session prefix caches stay intact.
+          const allowOmit = requestedOmit === true && (keepOmit || !started);
+          next = sessionSwitch.setMute(sid, "session", { omitTools: allowOmit, turn, fallbackEngine });
+        } else if (mode === "turn") {
+          next = sessionSwitch.setMute(sid, "turn", { turn, fallbackEngine });
+        } else if (mode === "off") {
+          next = sessionSwitch.clear(sid, { turn, fallbackEngine });
+        }
+      }
+      if (next === null) {
+        return { ok: false, code: "web-access-rejected", message: "sessionId and valid mode (off|turn|session) or engine switch are required" };
+      }
+      syncSessionHostWebShadows(sid);
+      syncSessionToolRestriction(sid);
+      syncSessionPromptShadow(sid);
+      syncSessionSwitchContext(sid);
+      return { ok: true, value: { ...next, hasStarted: started } };
+    },
+  };
   ctx.inject(["webServer", "settings"], (sctx) => {
     // DSH >= #8266 calls connection.authentication inside admit(); the bridge
     // handler must run in a context that injected that service, while older
@@ -3394,11 +4322,19 @@ function apply(ctx, config) {
     // 有些测试桩（以及很旧的宿主）的 sctx 上只有 get/effect，没有 inject。
     // 没有就退回 sctx —— 那一层本来就要兜住「宿主没提供 authentication」。
     if (typeof sctx.inject === "function") {
-      sctx.inject(["connection.authentication"], (actx) => {
+      const bindAuthContext = (actx) => {
         connectionContext = actx;
         actx.effect(() => () => {
           if (connectionContext === actx) connectionContext = sctx;
         }, "free-search: bridge auth context");
+      };
+      // DSH 0.4 renamed the associated service key to `connection:authentication`;
+      // 0.3 hosts only know the dot form, and 0.4 still normalises it (a later
+      // release drops the alias). Inject the 0.4 key first and keep the dot key
+      // as the fallback so one bundle serves both lines.
+      sctx.inject(["connection:authentication"], bindAuthContext);
+      sctx.inject(["connection.authentication"], (actx) => {
+        if (connectionContext === sctx) bindAuthContext(actx);
       });
     }
     sctx.effect(() => {
@@ -3424,18 +4360,46 @@ function apply(ctx, config) {
         {
           installed: externalEngineStatus,
           failures: externalDiscoveryFailures,
+          installState: () => installState,
           researchInstalled: () => researchState.providers,
           researchFailures: () => researchState.failures,
+          // Wait for startup discovery so a cold-start settings request never observes an empty list (#261).
+          ready: () => Promise.all([initialDiscover, initialResearchDiscover]),
           // 装进「这一份插件所在的那个 profile」——多 profile 时别的都不算数。
           profileDir: () => activeProfileDir() ?? detectInstallMode()?.profileDir ?? null,
           isLink: () => detectInstallMode()?.isLink === true,
+          // 升级自动迁移用：只探测凭据是否存在（peek，不消耗多 key 环位置）。
+          hasCredential: async (envName, legacyField) => Boolean(await resolveApiKey(envName, legacyField, true)),
           // 装完立刻重扫：新引擎进 runner 与 describe，research 扩展注册
           // deep_research，不重启 dsh。
           rescan: async () => {
             await discover();
             await discoverResearchExtensions();
           },
-        }
+        },
+        { query: querySessionPolicy, set: setSessionPolicyOverride },
+        deepResearchBridge,
+        webAccessBridge,
+        {
+          query: async (body = {}) => {
+            try {
+              const value = await queryQuotaStatus({
+                force: body?.force === true,
+                fetchImpl: proxyFetch,
+                resolveKey: async (provider) => {
+                  if (provider.id === "you") return await resolveYoucomKey();
+                  if (provider.id === "linkup") {
+                    return await resolveApiKey(provider.env, LEGACY_EXTERNAL_KEY_FIELDS[provider.env] ?? null, true);
+                  }
+                  return await resolveApiKey(provider.env, provider.settings ?? null, true);
+                },
+              });
+              return { ok: true, value };
+            } catch (error) {
+              return { ok: false, code: "quota-failed", message: error instanceof Error ? error.message : String(error) };
+            }
+          },
+        },
       );
       // 逐条交给 fiber，而不是先 .map 成数组再返回清理函数。
       //
@@ -3465,8 +4429,23 @@ function apply(ctx, config) {
   // DSH's DeepSeek switch sets BOTH official providers. The fetch side is still
   // the factory choice, so it must be eligible for takeover even though the
   // search side stays explicit.
+  // #225：DSH 搜索开关写进来的 deepseek-fetch-api 不只出现在「官方搜索 +
+  // deepseek-fetch-api」这一种组合：插件先接管过搜索（searchProvider=ddg）、
+  // 或开关只写了 fetch 一侧时，搜索侧不再是官方 id，但 fetch 仍是开关的副作用，
+  // 不是用户显式挑的抓取后端。搜索侧是官方 / 未设置 / 本插件自己时都按出厂处理。
   const isFactoryFetchDefault = (searchId, fetchId) =>
-    fetchId === OFFICIAL_FETCH_PROVIDER_ID && OFFICIAL_SEARCH_PROVIDER_IDS.has(searchId);
+    fetchId === OFFICIAL_FETCH_PROVIDER_ID &&
+    (OFFICIAL_SEARCH_PROVIDER_IDS.has(searchId) ||
+      searchId === undefined || searchId === null || searchId === "" ||
+      searchId === provider.id);
+  // 初始接管和 web 配置变化后的重新接管共用同一套判据，避免两处口径漂移。
+  const shouldTakeOverFetch = (searchId, fetchId) => {
+    if (fetchId === fetchProvider.id) return false;
+    if (current().fetchProviderForce === true) return true;
+    if (!fetchId) return true;
+    if (fetchId !== "http" && !isFactoryFetchDefault(searchId, fetchId)) return false;
+    return current().fetchProviderTakeover !== false;
+  };
 
   // provider 选择的读取与接管。DSH 0.2.1-rc.2 起，web 的 provider 选择收进了
   // config 的 volatile ref（config.searchProvider / config.fetchProvider），
@@ -3506,12 +4485,20 @@ function apply(ctx, config) {
     browserEnabled: () => current().browserFetch !== false,
     // #160：自定义浏览器路径（空 = 自动探测候选表）。
     browserPath: () => current().browserPath ?? "",
+    browserBackend: () => current().browserBackend ?? "",
     browserProxy: () => current().browserProxy ?? "system",
     extract: () => current().extract ?? "off",
+    extractCommand: () => current().extractCommand ?? "",
+    extractArgs: () => current().extractArgs ?? [],
+    githubPrefix: () => current().githubPrefix ?? "",
     prefer: () => (current().fetchPrefer === "firecrawl" ? "firecrawl" : "exa"),
+    fetchProTier: () => {
+      const mode = String(current().fetchProTier ?? "off").trim();
+      return mode === "afterBrowser" || mode === "beforeExa" ? mode : "off";
+    },
     parallelFetch: (url) => {
       const cfg = current();
-      const mode = cfg.parallelFetch ?? "off";
+      const mode = cfg.parallelFetch ?? "ask";
       // "ask" never auto-sends inside the fetch chain; the model must get
       // per-URL approval and call parallel_fetch instead.
       if (mode !== "keyless" && mode !== "keyed") return "off";
@@ -3523,6 +4510,13 @@ function apply(ctx, config) {
       return mode;
     },
     allowedCidrs: () => current().allowFakeIpCidrs ?? [],
+    // web_fetch 正文写入 research / cache_search 共用缓存（lib/cache.js；best effort）。
+    cachePut: put,
+    cacheGet: getFresh,
+    cacheReadMaxAgeMs: () => {
+      const minutes = Number(current().fetchCacheTtl ?? 0);
+      return Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 5) * 60 * 1000 : 0;
+    },
     // #124：自定义 DeepSeek 兼容抓取端点；key 留空时依次复用工具 key、搜索 key。
     deepseekFetch: async () => ({
       baseUrl: current().deepseekFetchBaseUrl ?? "",
@@ -3542,13 +4536,7 @@ function apply(ctx, config) {
 
     const fetchSelection = providerSelection(ctx.web, "fetchProvider");
     const forceFetch = current().fetchProviderForce === true;
-    if (
-      fetchSelection.current !== fetchProvider.id &&
-      (forceFetch ||
-        !fetchSelection.current ||
-        ((fetchSelection.current === "http" || isFactoryFetchDefault(providerSelection(ctx.web, "searchProvider").current, fetchSelection.current)) &&
-          current().fetchProviderTakeover !== false))
-    ) {
+    if (shouldTakeOverFetch(providerSelection(ctx.web, "searchProvider").current, fetchSelection.current)) {
       takeOverOps(ctx.web, "fetchProvider", fetchProvider.id, ops);
       logOnce(
         logger,
@@ -3619,7 +4607,12 @@ function apply(ctx, config) {
   });
 
   // 测试工具：让 agent 逐个测试所有搜索引擎，报告可用性
-  const runEngineTest = async (engine, query, timeRange, maxResults = 2) => {
+  const runEngineTest = async (engine, query, timeRange, maxResults = 2, signal) => {
+    // #248 兜底：即使某个未来入口绕过 searchOnce / runMultiSearchOnce，也不会发出请求。
+    // 设置页「测试引擎」不在会话 ALS 上下文里，不受这条拦截。
+    if (sessionSearchDisabledSet().has(engine)) {
+      return { ok: false, error: `engine "${engine}" is disabled by session policy`, failureClass: "disabled" };
+    }
     const cfg = current();
     // #72：runEngineTest 也被 multi_search 工具 / 设置页 bridge 直接调用，
     // 不经过 provider.search，所以这里必须自行设置活动黑名单
@@ -3630,93 +4623,112 @@ function apply(ctx, config) {
     // 假阳性——测试给了绿灯，但实际根本没走代理。
     setActiveSearchProxy(cfg.searchProxy);
     setConfiguredFetchProxy(effectiveFetchProxy(cfg));
-      activitySetPersistEnabled(effectiveActivityPersist(cfg));
+      setPersistEnabled(effectiveActivityPersist(cfg));
     const q = query || "DeepSeek Harness";
     const n = Math.min(Math.max(Number(maxResults) || 2, 1), 20);
     const tr = parseTimeRange(timeRange);
+    const abortError = () => (signal?.reason instanceof Error ? signal.reason : new Error("search aborted"));
+    const throwIfAborted = () => {
+      if (signal?.aborted) throw abortError();
+    };
+    const abortableDelay = (ms) =>
+      new Promise((resolve) => {
+        if (signal?.aborted) return resolve();
+        const onAbort = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, ms);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
+    throwIfAborted();
     const attempt = async () => {
+      throwIfAborted();
       switch (engine) {
         case "ddg":
-          return await searchDdgHtml(q, n, { ...cfg, timeRange: tr });
+          return await searchDdgHtml(q, n, { ...cfg, timeRange: tr }, signal);
         case "ddg-lite":
-          return await searchDdgLite(q, n, { ...cfg, timeRange: tr });
+          return await searchDdgLite(q, n, { ...cfg, timeRange: tr }, signal);
         case "bing":
-          return await searchBing(q, n, cfg);
+          return await searchBing(q, n, cfg, signal);
         case "searxng":
-          return await searchSearxng(q, n, { ...cfg, timeRange: tr, searxngBearerToken: await resolveApiKey("SEARXNG_BEARER_TOKEN", "searxngBearerToken") });
+          return await searchSearxng(q, n, { ...cfg, timeRange: tr, searxngBearerToken: await resolveApiKey("SEARXNG_BEARER_TOKEN", "searxngBearerToken") }, signal);
         case "degoog":
           return await searchDegoog(q, n, {
             ...cfg,
             timeRange: tr,
             lang: searchLanguage(configLanguage(cfg)),
             degoogApiKey: await resolveApiKey("DEGOOG_API_KEY", "degoogApiKey"),
-          });
+          }, signal);
         case "anysearch": {
           const key = await resolveApiKey("ANYSEARCH_API_KEY", "anysearchApiKey");
-          return await searchAnysearch(q, n, undefined, key);
+          return await searchAnysearch(q, n, signal, key);
         }
         case "exa": {
           const key = await resolveApiKey("EXA_API_KEY", "exaApiKey");
-          if (key) return await searchExa(q, n, key, tr);
-          return await searchExaMCP(q, 2, tr);
+          if (key) return await searchExa(q, n, key, tr, signal);
+          return await searchExaMCP(q, 2, tr, signal);
         }
         case "tavily": {
           const key = await resolveApiKey("TAVILY_API_KEY", "tavilyApiKey");
-          return await searchTavily(q, n, key, tr, undefined, cfg.tavilyBaseUrl);
+          return await searchTavily(q, n, key, tr, signal, cfg.tavilyBaseUrl);
         }
         case "keenable": {
           const key = await resolveApiKey("KEENABLE_API_KEY", "keenableApiKey");
-          return await searchKeenable(q, n, key, tr);
+          return await searchKeenable(q, n, key, tr, signal);
         }
         case "firecrawl": {
           const key = await resolveApiKey("FIRECRAWL_API_KEY", "firecrawlApiKey");
           if (!key && isFirecrawlKeylessBlocked()) {
             throw new Error("Firecrawl keyless tier is blocked from this network (VPN/proxy egress, remembered for 6h) — configure FIRECRAWL_API_KEY or use another engine");
           }
-          return await searchFirecrawl(q, n, key, tr);
+          return await searchFirecrawl(q, n, key, tr, signal);
         }
         case "parallel": {
           const key = await resolveApiKey("PARALLEL_API_KEY", "parallelApiKey");
-          if (key) return await searchParallel(q, n, key, tr);
-          return await searchParallelMCP(q, n, tr);
+          if (key) return await searchParallel(q, n, key, tr, signal);
+          return await searchParallelMCP(q, n, tr, signal);
         }
         case "zhipu": {
           const key = await resolveApiKey("ZHIPU_API_KEY", "zhipuApiKey");
           if (!key) return { ok: false, error: "ZHIPU_API_KEY not configured" };
-          return await searchZhipu(q, n, key, tr, undefined, cfg.zhipuSearchEngine);
+          return await searchZhipu(q, n, key, tr, signal, cfg.zhipuSearchEngine);
         }
         case "perplexity": {
           const key = await resolveApiKey("PERPLEXITY_API_KEY", "perplexityApiKey");
           const baseUrl = String(cfg.perplexityBaseUrl ?? "").trim();
           if (!key && !baseUrl) return { ok: false, error: "PERPLEXITY_API_KEY not configured" };
-          return await searchPerplexity(q, n, key, { baseUrl, model: cfg.perplexityModel });
+          return await searchPerplexity(q, n, key, { baseUrl, model: cfg.perplexityModel }, signal);
         }
         case "deepseek-official": {
           const key = await resolveApiKey("DEEPSEEK_API_KEY", "deepseekApiKey");
           if (!key) return { ok: false, error: "DEEPSEEK_API_KEY not configured" };
-          return await searchDeepSeekOfficial(q, n, key);
+          return await searchDeepSeekOfficial(q, n, key, signal);
         }
         case "deepseek-tools": {
           const key =
             (await resolveApiKey("DEEPSEEK_TOOLS_API_KEY", "deepseekToolsApiKey")) ||
             (await resolveApiKey("DEEPSEEK_API_KEY", "deepseekApiKey"));
           if (!key) return { ok: false, error: "DEEPSEEK_TOOLS_API_KEY / DEEPSEEK_API_KEY not configured" };
-          return await searchDeepSeekTools(q, n, key, tr, undefined, cfg.deepseekToolsBaseUrl, cfg.snippetMaxChars, cfg.snippetBudgetChars, cfg.deepseekToolsMinScore);
+          return await searchDeepSeekTools(q, n, key, tr, signal, cfg.deepseekToolsBaseUrl, cfg.snippetMaxChars, cfg.snippetBudgetChars, cfg.deepseekToolsMinScore);
         }
         case "serper": {
           const key = await resolveApiKey("SERPER_API_KEY", "serperApiKey");
           if (!key) return { ok: false, error: "SERPER_API_KEY not configured" };
-          return await searchSerper(q, n, key, { lang: cfg.lang, timeRange: tr }, undefined);
+          return await searchSerper(q, n, key, { lang: cfg.lang, timeRange: tr }, signal);
         }
         case "serpbase": {
           const key = await resolveApiKey("SERPBASE_API_KEY", "serpbaseApiKey");
           if (!key) return { ok: false, error: "SERPBASE_API_KEY not configured" };
-          return await searchSerpbase(q, n, key, cfg);
+          return await searchSerpbase(q, n, key, cfg, signal);
         }
         case "serply": {
           const key = await resolveApiKey("SERPLY_API_KEY", "serplyApiKey");
           if (!key) return { ok: false, error: "SERPLY_API_KEY not configured" };
-          return await searchSerply(q, n, key, cfg);
+          return await searchSerply(q, n, key, cfg, signal);
         }
         case "google": {
           const key = await resolveApiKey("GOOGLE_CSE_API_KEY", "googleCseApiKey");
@@ -3725,12 +4737,12 @@ function apply(ctx, config) {
           return await searchGoogle(q, n, key, cfg.googleCseId, tr, {
             lang: searchLanguage(configLanguage(cfg)),
             safeSearch: cfg.safeSearch,
-          });
+          }, signal);
         }
         case "metaso": {
           const key = await resolveApiKey("METASO_API_KEY", "metasoApiKey");
           if (!key) return { ok: false, error: "METASO_API_KEY not configured" };
-          return await searchMetaso(q, n, key, cfg.metasoScope, tr);
+          return await searchMetaso(q, n, key, cfg.metasoScope, tr, signal);
         }
         case "yandex": {
           const key = await resolveApiKey("YANDEX_API_KEY", "yandexApiKey");
@@ -3740,76 +4752,60 @@ function apply(ctx, config) {
             searchType: cfg.yandexSearchType,
             lang: searchLanguage(configLanguage(cfg)),
             safeSearch: cfg.safeSearch,
-          }, tr);
+          }, tr, signal);
         }
         case "yuanbao": {
           const key = await resolveApiKey("TENCENTCLOUD_WSA_APIKEY", "yuanbaoApiKey");
           if (!key) return { ok: false, error: "TENCENTCLOUD_WSA_APIKEY not configured" };
-          return await searchYuanbao(q, n, key, { mode: cfg.yuanbaoMode, site: cfg.yuanbaoSite }, tr);
-        }
-        case "specstream": {
-          const key = await resolveApiKey("SPECSTREAM_API_KEY", "specstreamApiKey");
-          if (!key) return { ok: false, error: "SPECSTREAM_API_KEY not configured" };
-          return await searchSpecStream(q, n, key);
-        }
-        case "tapline": {
-          const key = await resolveApiKey("TAPLINE_API_KEY", "taplineApiKey");
-          if (!key) return { ok: false, error: "TAPLINE_API_KEY not configured" };
-          return await searchTapline(q, n, key, tr);
+          return await searchYuanbao(q, n, key, { mode: cfg.yuanbaoMode, site: cfg.yuanbaoSite }, tr, signal);
         }
         case "searchapi": {
           const key = await resolveApiKey("SEARCHAPI_API_KEY", "searchapiApiKey");
           if (!key) return { ok: false, error: "SEARCHAPI_API_KEY not configured" };
-          return await searchSearchApi(q, n, key, cfg, tr);
+          return await searchSearchApi(q, n, key, cfg, tr, signal);
         }
         case "serpapi": {
           const key = await resolveApiKey("SERPAPI_API_KEY", "serpapiApiKey");
           if (!key) return { ok: false, error: "SERPAPI_API_KEY not configured" };
-          return await searchSerpApi(q, n, key, cfg, tr);
+          return await searchSerpApi(q, n, key, cfg, tr, signal);
         }
         case "agy": {
           if (!agyAvailable()) return { ok: false, error: "Antigravity CLI not installed (install Antigravity or set AGY_BIN)" };
-          return await searchAgy(q, n, {});
+          return await searchAgy(q, n, { signal });
         }
         case "doubao": {
           const key = await resolveDoubaoKey();
           if (!key) return { ok: false, error: "DOUBAO_SEARCH_API_KEY not configured" };
-          return await searchDoubao(q, n, key, tr);
+          return await searchDoubao(q, n, key, tr, signal);
         }
         case "zhihu_global": {
           const key = await resolveZhihuKey();
           if (!key) return { ok: false, error: "ZHIHU_API_KEY not configured" };
-          return await searchZhihuGlobal(q, n, key, tr);
+          return await searchZhihuGlobal(q, n, key, tr, signal);
         }
         case "zhihu_site": {
           const key = await resolveZhihuKey();
           if (!key) return { ok: false, error: "ZHIHU_API_KEY not configured" };
-          return await searchZhihuSite(q, n, key);
-        }
-        case "openai": {
-          const key = await resolveOpenaiKey();
-          if (!key) return { ok: false, error: "OPENAI_API_KEY not configured" };
-          return await searchOpenai(q, n, key, current());
-        }
-        case "gemini": {
-          const key = await resolveGeminiKey();
-          if (!key) return { ok: false, error: "GEMINI_API_KEY not configured" };
-          return await searchGemini(q, n, key, current());
-        }
-        case "claude": {
-          const key = await resolveClaudeKey();
-          if (!key) return { ok: false, error: "ANTHROPIC_API_KEY not configured" };
-          return await searchClaude(q, n, key, current());
+          return await searchZhihuSite(q, n, key, signal);
         }
         case "you": {
           const key = await resolveYoucomKey();
-          return await searchYoucom(q, n, key);
+          return await searchYoucom(q, n, key, signal);
         }
-        default:
+        default: {
           if (SERP_FAMILY.has(engine)) {
-            return await searchSerpEngine(engine, q, { maxResults: n, timeRange: tr });
+            return await searchSerpEngine(engine, q, { maxResults: n, timeRange: tr, signal });
+          }
+          // #222：外部引擎（扩展包）没有 case 分支，runner 由 registerExternalEngine
+          // 写进 engineRunners。multi_search / free_search_test / 设置页「测试引擎」
+          // 都走 runEngineTest，这里必须复用同一个 runner，否则已安装扩展会被报成
+          // unknown engine。只认已登记的外部 id，内置引擎仍只走上面的显式分支。
+          const runner = externalEngineIds.has(engine) ? engineRunners[engine] : undefined;
+          if (typeof runner === "function") {
+            return await runner({ query: q, maxResults: n, timeRange: tr, signal });
           }
           return { ok: false, error: `unknown engine: ${engine}` };
+        }
       }
     };
     // 收尾统一走这里：过滤黑名单 + 清洗 snippet + 补齐 ok/truncated/content。
@@ -3821,18 +4817,28 @@ function apply(ctx, config) {
     // 这里自行按 key 环长度重试，否则第 2、3 把 key 永远不会被调用。
     const attemptWithKeyRotation = async () => {
       for (let i = 0; ; i += 1) {
+        throwIfAborted();
         const startedAt = Date.now();
         try {
-          const result = await engineRuntime.run(engine, engineConcurrency(engine), () => withKeylessFirst(engine, attempt));
+          const result = await engineRuntime.run(engine, engineConcurrency(engine), () => withKeylessFirst(engine, attempt, signal), { signal });
+          if (signal?.aborted) throw abortError();
           engineRuntime.record(engine, { ms: Date.now() - startedAt, sources: result.sources?.length ?? 0 });
           return result;
         } catch (error) {
-          engineRuntime.record(engine, { ms: Date.now() - startedAt, error: classifyFailure(error) });
-          const keys = maxKeyRingLength();
-          if (keys <= 1 || i >= keys - 1 || !isKeyRotationCandidate(error)) throw error;
+          // 取消/超时中止不是引擎故障：不要冷却 key 或引擎，也不要触发 key 轮换重试。
+          if (signal?.aborted) throw error;
+          const failure = classifyFailure(error);
+          engineRuntime.record(engine, { ms: Date.now() - startedAt, error: failure });
+          const keys = keyRingLengthFor(engine);
+          const keyFailoverAllowed = failure.class !== "quota" || quotaKeyFailoverEnabled();
+          const keyStillUsable = keyFailoverAllowed
+            ? coolKeysForEngine(engine, failure.class, failure.message, failure.rateLimited)
+            : false;
+          if (!keyStillUsable) applyFailureCooldown(engine, failure.class, failure.rateLimited, failure.message);
+          if (keys <= 1 || i >= keys - 1 || !isKeyRotationCandidate(error) || !keyFailoverAllowed) throw error;
           logger.warn(
             `free-search: ${engine} retrying with the next API key (${redactSecrets(
-              String(error?.message ?? error),
+              failure.message,
               environmentSecrets(),
             )})`,
           );
@@ -3853,15 +4859,26 @@ function apply(ctx, config) {
       const result = await attemptWithKeyRotation();
       // 付费引擎无 key：直接透传失败结果
       if (result.ok === false) return result;
-      // 免费引擎偶发反爬/空结果时重试一次
+      // 免费引擎偶发反爬/空结果时重试一次；已取消/到预算时不得再等 1.5s 重试。
       if (result.sources && result.sources.length === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        throwIfAborted();
+        await abortableDelay(1500);
+        throwIfAborted();
         const retried = await attemptWithKeyRotation();
         if (retried.ok === false) return retried;
         return finalize(retried);
       }
       return finalize(result);
     } catch (error) {
+      if (signal?.aborted) {
+        const aborted = abortError();
+        return {
+          ok: false,
+          error: redactSecrets(aborted.message, environmentSecrets()),
+          failureClass: "transient",
+          ...(accessModeOf(aborted) ? { accessMode: accessModeOf(aborted) } : {}),
+        };
+      }
       const failure = classifyFailure(error);
       return {
         ok: false,
@@ -3872,19 +4889,56 @@ function apply(ctx, config) {
     }
   };
 
+  // 插件自有工具（advanced_search / multi_search）的统一 meta：
+  // 现有 uncertainty + 结果质量 + 引擎/耗时/降级/回退链/失败原因/结果数。
+  const buildToolSearchMeta = (result, { query = "", startedAt = Date.now(), timeRange = false, promptLanguage = current().promptLanguage } = {}) => {
+    const trace = getSearchTrace(result) ?? {};
+    const sources = Array.isArray(result?.sources) ? result.sources : [];
+    const quality = trace.quality ?? assessResultQuality({ query, sources });
+    const engineUsed = trace.engineUsed ?? result?.provider ?? result?.engine ?? autoDefaultProvider;
+    const meta = {
+      uncertainty: assessUncertainty({
+        promptLanguage,
+        promptToolsLang: current().promptToolsLang,
+        sources,
+        timeRange: Boolean(timeRange),
+        note: typeof result?.content === "string" ? result.content : "",
+        lang: configLanguage(current()),
+      }),
+      ...observabilityMeta({
+        ...trace,
+        engineUsed,
+        latencyMs: typeof trace.latencyMs === "number" ? trace.latencyMs : Date.now() - startedAt,
+        fallbackChain: Array.isArray(trace.fallbackChain) && trace.fallbackChain.length > 0
+          ? trace.fallbackChain
+          : [engineUsed].filter(Boolean),
+        resultCount: typeof trace.resultCount === "number" ? trace.resultCount : sources.length,
+        quality: { level: quality.level, reasons: Array.isArray(quality.reasons) ? quality.reasons : [] },
+      }),
+    };
+    if (meta.quality === undefined) {
+      meta.quality = { level: quality.level, reasons: Array.isArray(quality.reasons) ? quality.reasons : [] };
+    }
+    return meta;
+  };
+
   // #144：multi_search 工具直连本函数，不经过 provider.search，所以面板记录不到。
   // 这里补一层活动记录；从 provider.search（multi 模式）进来时已经有 run，不能重复记。
-  const runMultiSearchOnce = async ({ query, maxResults, engines, timeRange } = {}) => {
+  const runMultiSearchOnce = async ({ query, maxResults, engines, timeRange, signal, rotationOffset } = {}) => {
     if (!query || !String(query).trim()) throw new Error("query is required");
+    const abortError = () => (signal?.reason instanceof Error ? signal.reason : new Error("search aborted"));
+    if (signal?.aborted) throw abortError();
+    const multiStartedAt = Date.now();
     // #72：multi_search 工具直连本函数、不经过 provider.search，自行设置活动黑名单
     setActiveBlockedDomains(current().blockedDomains);
     // #155（回归）：同理，代理也不能只指望 searchOnce 写。
     setActiveSearchProxy(current().searchProxy);
     setConfiguredFetchProxy(effectiveFetchProxy(current()));
-    activitySetPersistEnabled(effectiveActivityPersist(current()));
+    setPersistEnabled(effectiveActivityPersist(current()));
     const q = String(query).trim();
     const limit = multiResultLimit(maxResults, current().multiMaxResults);
-    const disabled = new Set(effectiveDisabledEngines(current()));
+    // #248：显式 engines、语言池与池外兜底链都在下面复用这个 disabled 集合（闭包变量，不受排队切换影响）。
+    const disabled = new Set(effectiveSessionAwareDisabled(current()));
     const parsedTimeRange = parseTimeRange(timeRange);
     const targetEngines = Array.isArray(engines) && engines.length > 0
       ? [...new Set(engines.filter((engine) => isKnownEngine(engine) && !disabled.has(engine)))]
@@ -3913,7 +4967,7 @@ function apply(ctx, config) {
           const poolSet = new Set(pool);
           return routeEngines(q, {
             timeRange: Boolean(parsedTimeRange),
-            disabledEngines: effectiveDisabledEngines(cfgNow),
+            disabledEngines: [...disabled],
             allowedEngines: cfgNow.allowedEngines,
             fallbackOrder: cfgNow.fallbackOrder,
             zhPool: Array.isArray(cfgNow.zhPool) ? cfgNow.zhPool : undefined,
@@ -3921,6 +4975,7 @@ function apply(ctx, config) {
           }).filter((engine) => !poolSet.has(engine) && !isCoolingDown(engine));
         })();
 
+    if (signal?.aborted) throw abortError();
     if (targetEngines.length === 0) throw new Error("No enabled engines selected");
 
     // 调用方显式点名引擎时，资格过滤与并发上限都不再二次干预——尊重原意
@@ -3944,6 +4999,7 @@ function apply(ctx, config) {
       }
       availability.set(engine, ok);
     }
+    if (signal?.aborted) throw abortError();
     const { eligible, missing: missingKeys } = explicitEngines
       ? { eligible: targetEngines, missing: [] }
       : partitionByCredentials(targetEngines, (engine) => availability.get(engine) !== false);
@@ -3951,10 +5007,23 @@ function apply(ctx, config) {
     // #69 §1：并发上限（天花板，不是配额）。仅在未显式指定 engines 时对语言池生效——
     // 调用方点名要哪几个引擎时尊重原意，不再用配置上限二次裁剪。
     const cfgMulti = current();
+    const effectiveRotationOffset = typeof rotationOffset === "number"
+      ? rotationOffset
+      : (cfgMulti.engineRotation === true ? nextEngineRotationOffset() : 0);
     const selectedEngines = explicitEngines
       ? targetEngines
-      : selectEngines(eligible, effectiveMaxEngines(cfgMulti.multiMaxEngines, cfgMulti.searchProfile));
-    const minSources = explicitEngines ? 1 : resolveMinSources(cfgMulti.multiMinSources, selectedEngines.length);
+      : planCandidates(eligible, {
+          timeRange: Boolean(parsedTimeRange),
+          isTimeCapable: isTimeEngine,
+          keylessFirst: cfgMulti.keylessFirst === true,
+          isKeyless: (engine) => !credentialRequirement(engine),
+          rotate: cfgMulti.engineRotation === true,
+          rotationOffset: effectiveRotationOffset,
+          maxEngines: effectiveMaxEngines(cfgMulti.multiMaxEngines, cfgMulti.searchProfile),
+        }).selected;
+    const minSources = explicitEngines
+      ? 1
+      : resolveMinSources(effectiveMinSources(cfgMulti.multiMinSources, cfgMulti.searchProfile), selectedEngines.length);
 
     const enginesUsed = [];
     const enginesEmpty = []; // 没报错但一条结果都没返回（与 failed 区分：它是"成功地什么都没给"）
@@ -3964,32 +5033,77 @@ function apply(ctx, config) {
     const attemptedEngines = [];
     // #69 §3：整次 multi 也有总预算——并发扇出与后面的串行补跑都不允许无限拖长。
     // 到点时**已返回的引擎照常入账**（部分结果优先），未返回的记为 timeout。
-    const multiDeadlineAt = Date.now() + SEARCH_BUDGET_MS;
+    const multiBudgetMs = effectiveSearchBudgetMs({
+      searchBudgetMs: cfgMulti.searchBudgetMs,
+      searchProfile: cfgMulti.searchProfile,
+    });
+    const multiDeadlineAt = Date.now() + multiBudgetMs;
+    const budgetTimeoutError = () => new Error(`search budget ${multiBudgetMs / 1000}s exceeded (timed out)`);
     const outcomes = [];
+    if (signal?.aborted) throw abortError();
+    // 并发轮次的取消控制：到总预算时 abort 所有在飞引擎；调用方取消则直接合入每个
+    // 引擎的信号并在 race 里立刻结束，不等任何适配器自己慢慢返回。
+    const roundAbort = new AbortController();
+    let budgetTimedOut = false;
+    const roundSignal = signal ? AbortSignal.any([signal, roundAbort.signal]) : roundAbort.signal;
     // #144：面板要看到每个引擎的起止，否则 multi 那条记录只剩「引擎 暂无」。
     const runEngine = async (engine) => {
       attemptedEngines.push(engine);
-      const act = activityCurrentRun();
-      if (act) activityEngineStart(act, engine);
+      const act = currentRun();
+      if (act) engineStart(act, engine);
       try {
-        const res = await runEngineTest(engine, q, timeRange, limit);
+        const res = await runEngineTest(engine, q, timeRange, limit, roundSignal);
+        // 到点/取消后返回的迟到结果不再入账；超时引擎由下面的 race 收口并写活动记录。
+        if (budgetTimedOut || signal?.aborted) return;
         outcomes.push({ engine, res });
         if (act) {
-          if (res?.ok === false) activityEngineEnd(act, engine, { error: res.error, accessMode: accessModeOf(res) });
-          else activityEngineEnd(act, engine, { count: res?.sources?.length ?? 0, accessMode: accessModeOf(res) });
+          if (res?.ok === false) engineEnd(act, engine, { error: res.error, accessMode: accessModeOf(res) });
+          else engineEnd(act, engine, { count: res?.sources?.length ?? 0, accessMode: accessModeOf(res) });
         }
       } catch (error) {
+        if (budgetTimedOut || signal?.aborted) return;
         outcomes.push({ engine, res: { ok: false, error: error instanceof Error ? error.message : String(error) } });
-        if (act) activityEngineEnd(act, engine, { error });
+        if (act) engineEnd(act, engine, { error });
       }
     };
-    await Promise.race([
-      Promise.all(selectedEngines.map(runEngine)),
-      new Promise((resolve) => setTimeout(resolve, Math.max(0, multiDeadlineAt - Date.now()))),
-    ]);
+    let roundTimer = null;
+    let onCallerAbort = null;
+    const timeoutRace = new Promise((resolve) => {
+      roundTimer = setTimeout(() => {
+        budgetTimedOut = true;
+        roundAbort.abort(budgetTimeoutError());
+        resolve("timeout");
+      }, Math.max(0, multiDeadlineAt - Date.now()));
+    });
+    const callerRace = signal
+      ? new Promise((resolve) => {
+          onCallerAbort = () => {
+            roundAbort.abort(abortError());
+            resolve("aborted");
+          };
+          if (signal.aborted) onCallerAbort();
+          else signal.addEventListener("abort", onCallerAbort, { once: true });
+        })
+      : null;
+    let roundWinner;
+    try {
+      roundWinner = await Promise.race([
+        Promise.all(selectedEngines.map(runEngine)),
+        timeoutRace,
+        ...(callerRace ? [callerRace] : []),
+      ]);
+    } finally {
+      if (roundTimer !== null) clearTimeout(roundTimer);
+      if (onCallerAbort && signal) signal.removeEventListener("abort", onCallerAbort);
+    }
+    if (signal?.aborted || roundWinner === "aborted") throw abortError();
     const settledEngines = new Set(outcomes.map((o) => o.engine));
     for (const engine of selectedEngines) {
-      if (!settledEngines.has(engine)) failedEngines.push(`${engine} [timeout] (search budget exceeded)`);
+      if (!settledEngines.has(engine)) {
+        failedEngines.push(`${engine} [timeout] (search budget exceeded)`);
+        const actTimeout = currentRun();
+        if (actTimeout) engineEnd(actTimeout, engine, { error: budgetTimeoutError() });
+      }
     }
     const rawResults = [];
 
@@ -4031,20 +5145,31 @@ function apply(ctx, config) {
         minSources,
         chain: topUpChain,
       })) {
+        if (signal?.aborted) throw abortError();
         if (enginesUsed.length >= minSources) break; // 边跑边查，达标即止
-        if (Date.now() >= multiDeadlineAt) {
+        const remainingTopUpMs = multiDeadlineAt - Date.now();
+        if (remainingTopUpMs <= 0) {
           // 补跑是串行的（每个引擎都有自己的超时），不设总预算时可能累加到分钟级
-          failedEngines.push(`top-up [timeout] (search budget ${SEARCH_BUDGET_MS / 1000}s exceeded)`);
+          failedEngines.push(`top-up [timeout] (search budget ${multiBudgetMs / 1000}s exceeded)`);
           break;
         }
+        const topUpTimeout = AbortSignal.timeout(remainingTopUpMs);
+        const topUpSignal = signal ? AbortSignal.any([signal, topUpTimeout]) : topUpTimeout;
         try {
-          const actTopUp = activityCurrentRun();
-          if (actTopUp) activityEngineStart(actTopUp, engine);
-          const res = await runEngineTest(engine, q, timeRange, limit);
+          const actTopUp = currentRun();
+          if (actTopUp) engineStart(actTopUp, engine);
+          const res = await runEngineTest(engine, q, timeRange, limit, topUpSignal);
           attemptedEngines.push(engine);
+          if (signal?.aborted) throw abortError();
+          if (topUpTimeout.aborted) {
+            const timeoutError = budgetTimeoutError();
+            if (actTopUp) engineEnd(actTopUp, engine, { error: timeoutError });
+            failedEngines.push(`${engine} [timeout] (search budget ${multiBudgetMs / 1000}s exceeded)`);
+            break;
+          }
           if (actTopUp) {
-            if (res?.ok === false) activityEngineEnd(actTopUp, engine, { error: res.error, accessMode: accessModeOf(res) });
-            else activityEngineEnd(actTopUp, engine, { count: res?.sources?.length ?? 0, accessMode: accessModeOf(res) });
+            if (res?.ok === false) engineEnd(actTopUp, engine, { error: res.error, accessMode: accessModeOf(res) });
+            else engineEnd(actTopUp, engine, { count: res?.sources?.length ?? 0, accessMode: accessModeOf(res) });
           }
           if (res.ok && (res.sources ?? []).length > 0) {
             enginesUsed.push(engine);
@@ -4057,10 +5182,15 @@ function apply(ctx, config) {
             failedEngines.push(`${engine} [${res.failureClass ?? classifyFailure(res.error).class}] (${res.error ?? "unknown error"})`);
           }
         } catch (error) {
+          if (signal?.aborted) {
+            const actCatchAbort = currentRun();
+            if (actCatchAbort) engineEnd(actCatchAbort, engine, { error });
+            throw abortError();
+          }
           const failure = classifyFailure(error);
           failedEngines.push(`${engine} [${failure.class}] (${failure.message})`);
-          const actCatch = activityCurrentRun();
-          if (actCatch) activityEngineEnd(actCatch, engine, { error });
+          const actCatch = currentRun();
+          if (actCatch) engineEnd(actCatch, engine, { error });
         }
       }
     }
@@ -4146,13 +5276,29 @@ function apply(ctx, config) {
     const targetNote = describeTarget({ minSources, achieved: enginesUsed.length });
     if (targetNote) notes.push(targetNote);
 
-    return {
+    const finalSourceList = dedupeNearDuplicates(sanitizeSources(finalSources));
+    const quality = assessResultQuality({ query: q, sources: finalSourceList });
+    if (quality.lowConfidence) notes.push(`lowConfidence: [${quality.reasons.join(", ")}]`);
+    const multiEvidence = formatEvidenceSummary(
+      summarizeEvidence({ query: q, sources: finalSourceList, quality })
+    );
+    const result = {
       provider: "multi_search",
       // #108: the multi tool bypasses provider.search, so sanitize here as well
-      content: stripLoneSurrogates(`Note: ${notes.join("; ")}`),
+      content: stripLoneSurrogates(appendEvidenceSummary(`Note: ${notes.join("; ")}`, multiEvidence) ?? ""),
       sources: dedupeNearDuplicates(sanitizeSources(finalSources)),
       truncated: false,
     };
+    attachSearchTrace(result, {
+      engineUsed: "multi_search",
+      latencyMs: Date.now() - multiStartedAt,
+      degraded: Boolean(quality.lowConfidence || failedEngines.length > 0 || enginesEmpty.length > 0 || skipped.length > 0),
+      fallbackChain: enginesUsed.slice(),
+      failureReason: failedEngines.join("; ").slice(0, 260),
+      resultCount: finalSourceList.length,
+      quality: { level: quality.level, reasons: quality.reasons },
+    });
+    return result;
   };
 
   /**
@@ -4162,24 +5308,24 @@ function apply(ctx, config) {
    * run 记录引擎，不再开第二条；从 multi_search 工具直接进来时没有 run，在这里补。
    */
   runMultiSearch = async (args = {}) => {
-    const existing = activityCurrentRun();
+    const existing = currentRun();
     // 注意是 != null（宽松比较）：无 run 时 ActivityLocalStorage.getStore() 返回
     // undefined，不是 null。写成 `!== null` 会让「没有 run」也走复用分支，
     // 下面的 begin 永远不执行——multi_search 工具因此完全没有活动记录。
     if (existing != null) return runMultiSearchOnce(args);
-    const run = activityBegin({
+    const run = begin({
       query: args?.query,
       mode: "multi",
       timeRange: args?.timeRange,
       sessionId: undefined,
     });
-    const scoped = () => activityRunWith(run, () => runMultiSearchOnce(args));
+    const scoped = () => runWith(run, () => runMultiSearchOnce(args));
     try {
       const result = await scoped();
-      activityFinish(run, { result });
+      finish(run, { result });
       return result;
     } catch (error) {
-      activityFinish(run, { error });
+      finish(run, { error });
       throw error;
     }
   };
@@ -4242,14 +5388,105 @@ function apply(ctx, config) {
     }
   };
 
+  // #248：给会话算来源时跳过 runtime-context / agent-instructions 等内部通知，
+  // 只认 user / schedule / retry。观测到的上下文同时缓存给右栏「本会话」页查询。
+  const captureToolSessionPolicy = (agent, sessionId, boundary) => {
+    const session = agent?.session;
+    const header = session?.header;
+    const detected = session ? detectTurnSourceKind(session, boundary) : "";
+    const remembered = sessionId ? getRememberedSessionContext(sessionId) : null;
+    const ctx = {
+      sessionId: String(sessionId ?? ""),
+      sourceKind: detected || remembered?.sourceKind || "",
+      cwd: typeof header?.cwd === "string" ? header.cwd : (remembered?.cwd ?? ""),
+      agentPreset: typeof header?.agentPreset === "string" ? header.agentPreset : (remembered?.agentPreset ?? ""),
+      origin: typeof header?.origin === "string" ? header.origin : (remembered?.origin ?? ""),
+    };
+    if (ctx.sessionId !== "") rememberSessionContext(ctx);
+    return ctx;
+  };
+  // 插件中途加载/热重载时，轮次之间新到的发起消息也能更新右栏显示的来源。
+  // 部分测试桩只提供 on/inject 没有根 effect：没有根 effect 时跳过，tools/execute 仍会记录来源。
+  if (typeof ctx.effect === "function") ctx.effect(() => {
+    try {
+      const dispose = ctx.on("session/event", (session, event) => {
+        try {
+          const sid = String(session?.id ?? session?.header?.id ?? "");
+          if (sid !== "" && event?.type === "turn/end") {
+            const endedTurn = Number(event?.data?.turn) || sessionTurnNumber(sid);
+            sessionSwitch.onTurnEnd(sid, { nextTurn: endedTurn + 1, fallbackEngine: current().provider || autoDefaultProvider });
+            turnBudgetGuard.onTurnEnd(sid);
+            syncSessionHostWebShadows(sid);
+            syncSessionToolRestriction(sid);
+            syncSessionPromptShadow(sid);
+            syncSessionSwitchContext(sid);
+            return;
+          }
+          if (sid !== "" && event?.type === "turn/start") {
+            syncSessionHostWebShadows(sid);
+            syncSessionToolRestriction(sid);
+            syncSessionPromptShadow(sid);
+            syncSessionSwitchContext(sid);
+            return;
+          }
+          const kind = event?.type === "user/message" ? String(event?.data?.source?.kind ?? "") : "";
+          if (!isPromptSourceKind(kind)) return;
+          if (sid === "") return;
+          syncSessionHostWebShadows(sid);
+          syncSessionToolRestriction(sid);
+          syncSessionPromptShadow(sid);
+          syncSessionSwitchContext(sid);
+          rememberSessionContext({
+            sessionId: sid,
+            sourceKind: kind,
+            cwd: typeof session?.header?.cwd === "string" ? session.header.cwd : "",
+            agentPreset: typeof session?.header?.agentPreset === "string" ? session.header.agentPreset : "",
+            origin: typeof session?.header?.origin === "string" ? session.header.origin : "",
+          });
+        } catch {}
+      });
+      return typeof dispose === "function" ? dispose : () => {};
+    } catch {
+      return () => {};
+    }
+  }, "free-search: session source tracking");
+
   ctx.inject(["tools"], (sctx) => {
+    // 持有全局 tools 视图以在首轮禁搜（omitTools）时安全过滤 global deny 列表，并在卸载时解除所有会话级限制。
+    sctx.effect(() => {
+      globalToolsSvc = sctx.tools;
+      return () => {
+        if (globalToolsSvc === sctx.tools) globalToolsSvc = null;
+        for (const sid of [...toolRestrictions.keys()]) disposeToolRestriction(sid);
+        for (const sid of [...mutedPromptShadows.keys()]) disposePromptShadow(sid);
+        for (const sid of [...hostWebShadows.keys()]) disposeHostWebShadow(sid);
+        for (const sid of [...switchContexts.keys()]) disposeSwitchContext(sid);
+      };
+    }, "free-search: web access tool restrictions");
+    // 输入栏「仅本轮禁搜 / 本会话禁搜」与每轮硬停预算守卫：
+    // 在工具分发前拦截超限或禁搜调用，纯本地 cache_search / file_search 放行。
+    sctx.effect(
+      () =>
+        sctx.on("tools/pre-execute", (exec, next) => {
+          const sid = pickExecSessionId(exec);
+          if (sid !== "") {
+            const lang = promptLanguageOf(current());
+            const denial = sessionSwitch.checkTool(sid, exec?.name, exec?.arguments, lang);
+            if (denial !== null) return denial;
+            const budgetDenial = turnBudgetGuard.check(sid, exec?.name, exec?.arguments, current(), lang);
+            if (budgetDenial !== null) return budgetDenial;
+          }
+          return next();
+        }),
+      "free-search: web access guard"
+    );
     // #144：给每次工具分发套一层会话归属，搜索链内部任何 await 之后都还知道
     // 「这次是哪个会话触发的搜索」。宿主的 web_search 也走 ctx.web.search，
     // 一样会落进这个上下文，所以面板能按会话取到自己的记录。
     sctx.effect(
       () =>
         sctx.on("tools/execute", (exec, next) => {
-          activityNoteHook();
+          noteHook();
           // 宿主的 Agent 只公开 `id`（就是 SessionId），没有 `sessionId` 字段。
           // 这里两个都认，避免某一版宿主改了字段名之后记录全部变成无归属。
           const agent = exec?.agent;
@@ -4275,28 +5512,48 @@ function apply(ctx, config) {
           })();
           if (sessionId === "") {
             // 只在第一次取不到时记一条，避免每个工具调用都刷日志。
-            activityNoteMiss(exec);
+            noteMiss(exec);
+          } else {
+            turnBudgetGuard.recordStart(sessionId, exec?.name, exec?.arguments);
           }
           // 即使取不到会话，也要把 callId 带下去：面板靠它把记录和
           // 「这次调用交给模型的文本」对上（#197 后续）。
-          return activityWithToolScope({ sessionId, turn, callId: exec?.callId }, () => next());
+          // #248：会话来源/规则上下文走独立 ALS，外层不被 activityRunWith 顶掉。
+          return runWithSessionPolicy(captureToolSessionPolicy(agent, sessionId, activityTurnBoundary(agent)), () =>
+            withToolScope({ sessionId, turn, callId: exec?.callId }, () => next())
+          );
         }),
       "free-search: activity session scope"
     );
 
-    // 工具执行完之后，宿主会带着最终 content 再派发一次。这里存下正文：
-    // 面板的「模型收到的」一页就是它。宿主的 web_search 也在内 —— 它的文本
-    // 由宿主编排，插件只有这个口子能看见。
+    // 工具执行完之后，宿主会带着最终 content 再派发一次。这里存下模型能看到的
+    // 全部内容：content 里的文本块，加上 additionalContexts（随结果一并注入上下文
+    // 的 user 消息，模型同样会读到）。面板的「模型收到的」一页就是它。
+    // 宿主的 web_search 也在内 —— 它的文本由宿主编排，插件只有这个口子能看见。
     sctx.effect(
       () =>
         sctx.on("tools/result", (exec, result) => {
           try {
-            const blocks = Array.isArray(result?.content) ? result.content : [];
-            const text = blocks
-              .filter((block) => block?.type === "text" && typeof block.text === "string")
-              .map((block) => block.text)
-              .join("\n");
-            if (text.trim() !== "") activityAttachResult(exec?.callId, text);
+            const textOf = (content) => {
+              if (typeof content === "string") return content;
+              const blocks = Array.isArray(content) ? content : [];
+              return blocks
+                .filter((block) => block?.type === "text" && typeof block.text === "string")
+                .map((block) => block.text)
+                .join("\n");
+            };
+            const text = textOf(result?.content);
+            const contexts = (Array.isArray(result?.additionalContexts) ? result.additionalContexts : [])
+              .map((message) => ({ text: textOf(message?.content), source: String(message?.source?.kind ?? "") }))
+              .filter((item) => item.text.trim() !== "");
+            if (text.trim() !== "" || contexts.length > 0) {
+              attachResult(exec?.callId, text, contexts.length > 0 ? { contexts } : undefined);
+            }
+            const sid = pickExecSessionId(exec);
+            if (sid !== "") {
+              const totalChars = text.length + contexts.reduce((sum, item) => sum + item.text.length, 0);
+              turnBudgetGuard.recordResultChars(sid, exec?.name, exec?.arguments, totalChars);
+            }
           } catch {
             // 观测面：拿不到正文不影响工具本身。
           }
@@ -4311,8 +5568,9 @@ function apply(ctx, config) {
       // The id list is part of the schema, so a change to the allowlist must
       // re-register the tool or the description goes stale.
       getKey: () => engineIdsPrompt(current()),
+      getStateKey: toolboxKey,
       register: (lang) => {
-      const dispose = sctx.tools.register(
+      const dispose = toolbox.register(sctx,
         defineTool({
           name: "free_search_test",
           description: toolDescription(lang, "free_search_test"),
@@ -4368,13 +5626,13 @@ function apply(ctx, config) {
               return [{ type: "text", text: `Search engine test:\n${wrapUntrustedBlock(lines.join("\n"))}` }];
             },
           },
-          async execute(args) {
-            const disabled = new Set(effectiveDisabledEngines(current()));
+          async execute(args, exec) {
+            const disabled = new Set(effectiveSessionAwareDisabled(current()));
             const explicit = Array.isArray(args.engines) && args.engines.length > 0;
             const engines = explicit
               ? args.engines.filter((engine) => isKnownEngine(engine) || SEARCH_MODES.includes(engine))
-: enabledEngines(effectiveDisabledEngines(current()), current().fallbackOrder, current().allowedEngines, current().chainEnabled).filter(
-                  (engine) => hasCustomFallbackOrder(current().fallbackOrder) || !EXPLICIT_ONLY_ENGINES.includes(engine)
+: enabledEngines([...disabled], current().fallbackOrder, current().allowedEngines, current().chainEnabled).filter(
+                  (engine) => hasCustomFallbackOrder(current().fallbackOrder) || !isExplicitOnlyEngine(engine)
                 );
             const results = [];
             for (const engine of engines) {
@@ -4385,7 +5643,7 @@ function apply(ctx, config) {
               // 虚拟模式（auto/multi）：走 provider.search 真实路由/并发，报告实际生效的引擎
               if (SEARCH_MODES.includes(engine)) {
                 try {
-                  const r = await provider.search({ query: args.query, maxResults: 2, engine });
+                  const r = await provider.search({ query: args.query, maxResults: 2, engine }, exec?.signal);
                   const sources = r.sources ?? [];
                   if (sources.length === 0) {
                     results.push({ engine, status: "fail", error: "0 results" });
@@ -4401,7 +5659,7 @@ function apply(ctx, config) {
                 }
                 continue;
               }
-              const r = await runEngineTest(engine, args.query);
+              const r = await runEngineTest(engine, args.query, undefined, 2, exec?.signal);
               if (r.ok) {
                 const item = {
                   engine,
@@ -4440,8 +5698,9 @@ function apply(ctx, config) {
       ns: FREE_SEARCH_NS,
       getLang: () => toolLanguageOf(current()),
       getEnabled: () => toolEnabled("platform_search"),
+      getStateKey: toolboxKey,
       register: (lang) => {
-      const dispose = sctx.tools.register(
+      const dispose = toolbox.register(sctx,
         defineTool({
           name: "platform_search",
           description: toolDescription(lang, "platform_search"),
@@ -4465,6 +5724,12 @@ function apply(ctx, config) {
               additionalProperties: false,
               properties: {
                 platform: { type: "string" },
+                summary: { type: "string" },
+                uncertainty: { type: "array", items: { type: "string" } },
+                degraded: { type: "boolean" },
+                requestedSource: { type: "string" },
+                actualSource: { type: "string" },
+                warning: { type: "string" },
                 sources: {
                   type: "array",
                   items: {
@@ -4480,12 +5745,21 @@ function apply(ctx, config) {
               },
             },
             render(args, value) {
-              const lines = value.sources.map((s, i) => `- [${s.title ?? s.url}](${s.url})${s.snippet ? ` - ${s.snippet}` : ""}`);
-              return [{ type: "text", text: `Platform search (${value.platform}):\n${wrapUntrustedBlock(lines.join("\n") || "No results found.")}` }];
+              const parts = [];
+              if (value.summary) parts.push(`Summary: ${value.summary}`);
+              const lines = value.sources.map((s) => `- [${s.title ?? s.url}](${s.url})${s.snippet ? ` - ${s.snippet}` : ""}`);
+              parts.push(lines.join("\n") || "No results found.");
+              if (Array.isArray(value.uncertainty) && value.uncertainty.length > 0) {
+                parts.push(`Uncertainty:\n${value.uncertainty.map((entry) => `- ${entry}`).join("\n")}`);
+              }
+              const warning = value.degraded && value.warning
+                ? `Warning (degraded to ${value.actualSource ?? "web"}): ${value.warning}\n`
+                : "";
+              return [{ type: "text", text: `Platform search (${value.platform}):\n${warning}${wrapUntrustedBlock(parts.join("\n\n"))}` }];
             },
           },
           async execute(args) {
-            return activityScoped({ query: args?.query, engine: args?.platform, mode: "platform" }, async () => {
+            return scoped({ query: args?.query, engine: args?.platform, mode: "platform" }, async () => {
               const platform = args.platform;
               if (!PLATFORMS[platform]) {
                 throw new Error(`unknown platform "${platform}" - use one of: ${Object.keys(PLATFORMS).join(", ")}`);
@@ -4498,7 +5772,13 @@ function apply(ctx, config) {
                 );
               }
               const limit = Math.min(args.maxResults ?? 5, 10);
-              let result = await searchPlatform(platform, args.query, limit, undefined, configLanguage(current()));
+              const fallbackSearch = platform === "x" || platform === "reddit"
+                ? async (siteQuery, maxResults, signal) => provider.search({ query: siteQuery, maxResults }, signal)
+                : undefined;
+              let result = await searchPlatform(platform, args.query, limit, undefined, configLanguage(current()), {
+                githubPrefix: current().githubPrefix ?? "",
+                fallbackSearch,
+              });
               if (platform === "vimeo" && (result.sources ?? []).length === 0) {
                 // Vimeo 搜索页有时不返回结果：退回网页搜索（site: 过滤）
                 try {
@@ -4525,7 +5805,16 @@ function apply(ctx, config) {
                 if (s.snippet !== undefined && s.snippet !== null && s.snippet !== "") source.snippet = String(s.snippet);
                 return source;
               });
-              return { platform, sources };
+              const out = { platform, sources };
+              if (typeof result.summary === "string" && result.summary.trim()) out.summary = result.summary.trim();
+              if (Array.isArray(result.uncertainty) && result.uncertainty.length > 0) out.uncertainty = result.uncertainty;
+              if (result.degraded) {
+                out.degraded = true;
+                if (result.requestedSource) out.requestedSource = String(result.requestedSource);
+                if (result.actualSource) out.actualSource = String(result.actualSource);
+                if (result.warning) out.warning = String(result.warning);
+              }
+              return out;
             });
           },
           finalizeContent(exec, result) {
@@ -4548,8 +5837,9 @@ function apply(ctx, config) {
       ns: FREE_SEARCH_NS,
       getLang: () => toolLanguageOf(current()),
       getEnabled: () => toolEnabled("video_search"),
+      getStateKey: toolboxKey,
       register: (lang) => {
-      const dispose = sctx.tools.register(
+      const dispose = toolbox.register(sctx,
         defineTool({
           name: "video_search",
           description: toolDescription(lang, "video_search"),
@@ -4587,7 +5877,7 @@ function apply(ctx, config) {
             },
           },
           async execute(args) {
-            return activityScoped({ query: args?.query, engine: (res) => res?.provider, mode: "video" }, async () => {
+            return scoped({ query: args?.query, engine: (res) => res?.provider, mode: "video" }, async () => {
               const limit = Math.min(args.maxResults ?? 5, 10);
               const requested = typeof args.source === "string" ? args.source.toLowerCase() : "";
               const order = requested === "bing" ? ["bing"] : requested === "ddg" ? ["ddg"] : ["bing", "ddg"];
@@ -4642,8 +5932,9 @@ function apply(ctx, config) {
       ns: FREE_SEARCH_NS,
       getLang: () => toolLanguageOf(current()),
       getEnabled: () => toolEnabled("weather"),
+      getStateKey: toolboxKey,
       register: (lang) => {
-      const dispose = sctx.tools.register(
+      const dispose = toolbox.register(sctx,
         defineTool({
           name: "weather",
           description: toolDescription(lang, "weather"),
@@ -4675,6 +5966,51 @@ function apply(ctx, config) {
         dispose();
       };
     } });
+  });
+
+  // 本地文件搜索工具：只读、不联网，按关键词或正则搜索指定目录下的文本文件。
+  // 自动跳过隐藏/依赖/敏感/二进制/超大文件，结果留在本机。
+  ctx.inject(["tools"], (sctx) => {
+    localizedEffect(sctx, {
+      label: "free-search: local file search tool",
+      ns: FREE_SEARCH_NS,
+      getLang: () => toolLanguageOf(current()),
+      getEnabled: () => toolEnabled("file_search"),
+      getStateKey: toolboxKey,
+      register: (lang) => {
+        const dispose = toolbox.register(sctx,
+          defineTool({
+            name: "file_search",
+            description: toolDescription(lang, "file_search"),
+            parameters: {
+              query: { type: "string", description: toolParam(lang, "file_search", "query") },
+              path: { type: "string", description: toolParam(lang, "file_search", "path") },
+              glob: { type: "string", description: toolParam(lang, "file_search", "glob") },
+              regex: { type: "boolean", description: toolParam(lang, "file_search", "regex") },
+              caseSensitive: { type: "boolean", description: toolParam(lang, "file_search", "caseSensitive") },
+              maxResults: { type: "number", description: toolParam(lang, "file_search", "maxResults") },
+              contextLines: { type: "number", description: toolParam(lang, "file_search", "contextLines") },
+            },
+            output: {
+              schema: LOCAL_FILE_SEARCH_OUTPUT_SCHEMA,
+              render(_args, value) {
+                return [{ type: "text", text: wrapUntrustedBlock(formatLocalFileResults(value)) }];
+              },
+            },
+            async execute(args, exec) {
+              return await searchLocalFiles({ ...args, signal: exec?.signal });
+            },
+            finalizeContent(exec, result) {
+              const text = result.content;
+              return typeof text === "string" && text.length > 0 ? [{ type: "text", text }] : undefined;
+            },
+          })
+        );
+        return () => {
+          if (typeof dispose === "function") dispose();
+        };
+      },
+    });
   });
 
   // 高级搜索工具：支持时间过滤（time_range）和指定引擎（engine）。
@@ -4737,7 +6073,7 @@ function apply(ctx, config) {
             },
             render(args, value) {
               const lines = value.sources.map((s, i) => `- [${s.title ?? s.url}](${s.url})${qualitySuffix(s)}${s.snippet ? ` - ${s.snippet}` : ""}${s.publishedAt ? ` (${s.publishedAt})` : ""}`);
-              const note = value.content ? String(value.content).trim() : "";
+              const note = stripEvidenceSummary(value.content);
               // 空结果时区分「真的没搜到」与「引擎出错」：有 note（失败原因等）就展示，而不是谎报 No results
               const body = lines.length > 0 ? `${lines.join("\n")}${note ? `\n\n${note}` : ""}` : note || "No results found.";
               const uncertainty = value.meta?.uncertainty;
@@ -4745,10 +6081,19 @@ function apply(ctx, config) {
                 uncertainty && uncertainty.level !== "high"
                   ? `\n\nConfidence: ${uncertainty.level}${Array.isArray(uncertainty.notes) && uncertainty.notes.length > 0 ? ` — ${uncertainty.notes.join("; ")}` : ""}`
                   : "";
-              return [{ type: "text", text: `Search (${value.provider}${args.timeRange ? `, timeRange=${args.timeRange}` : ""}):\n${wrapUntrustedBlock(body)}${confidence}` }];
+              const quality = value.meta?.quality;
+              const qualityNote =
+                quality && quality.level === "low"
+                  ? `\n\nResult quality: low${Array.isArray(quality.reasons) && quality.reasons.length > 0 ? ` — ${quality.reasons.join("; ")}` : ""}`
+                  : "";
+              const evidenceSummary = formatEvidenceSummary(
+                summarizeEvidence({ query: args.query, sources: value.sources, quality: value.meta?.quality })
+              );
+              const evidenceNote = evidenceSummary ? `\n\n${evidenceSummary}` : "";
+              return [{ type: "text", text: `Search (${value.provider}${args.timeRange ? `, timeRange=${args.timeRange}` : ""}):\n${wrapUntrustedBlock(body)}${confidence}${qualityNote}${evidenceNote}` }];
             },
           },
-          async execute(args) {
+          async execute(args, exec) {
             if (!args.query || !String(args.query).trim()) throw new Error("query is required");
             const request = {
               query: args.query,
@@ -4757,7 +6102,8 @@ function apply(ctx, config) {
             if (parseTimeRange(args.timeRange) !== undefined) request.timeRange = args.timeRange;
             // engine 指定时：仅当该引擎可用才优先（仍走回退链，失败自动换引擎）
             if (args.engine && (isKnownEngine(args.engine) || args.engine === "auto" || args.engine === "multi")) request.engine = args.engine;
-            const result = await provider.search(request);
+            const startedAt = Date.now();
+            const result = await provider.search(request, exec?.signal);
             // lossless JSON 不允许 undefined 字段：按存在的值构造对象，缺字段直接省略
             return {
               provider: result.provider || result._provider || autoDefaultProvider,
@@ -4774,16 +6120,12 @@ function apply(ctx, config) {
                 if (typeof s.authority === "number" && Number.isFinite(s.authority)) source.authority = s.authority;
                 return source;
               }),
-              meta: {
-                uncertainty: assessUncertainty({
-                  promptLanguage: current().promptLanguage,
-                  promptToolsLang: current().promptToolsLang,
-                  sources: result.sources ?? [],
-                  timeRange: Boolean(request.timeRange),
-                  note: typeof result.content === "string" ? result.content : "",
-                  lang: configLanguage(current()),
-                }),
-              },
+              meta: buildToolSearchMeta(result, {
+                query: args.query,
+                startedAt,
+                timeRange: request.timeRange,
+                promptLanguage: current().promptLanguage,
+              }),
             };
           },
           finalizeContent(exec, result) {
@@ -4807,8 +6149,9 @@ function apply(ctx, config) {
       getLang: () => toolLanguageOf(current()),
       getEnabled: () => toolEnabled("multi_search"),
       getKey: () => String(normalizeMultiMaxResults(current().multiMaxResults)),
+      getStateKey: toolboxKey,
       register: (lang) => {
-      const dispose = sctx.tools.register(
+      const dispose = toolbox.register(sctx,
         defineTool({
           name: "multi_search",
           description: toolDescription(lang, "multi_search"),
@@ -4863,7 +6206,7 @@ function apply(ctx, config) {
                 const seenStr = Array.isArray(s.seenIn) && s.seenIn.length > 0 ? ` [seen in: ${s.seenIn.join(", ")}]` : "";
                 return `- [${s.title ?? s.url}](${s.url})${seenStr}${qualitySuffix(s)}${s.snippet ? ` - ${s.snippet}` : ""}${s.publishedAt ? ` (${s.publishedAt})` : ""}`;
               });
-              const note = value.content ? String(value.content).trim() : "";
+              const note = stripEvidenceSummary(value.content);
               // 空结果时区分「真的没搜到」与「引擎出错」：有 note（失败原因等）就展示，而不是谎报 No results
               const body = lines.length > 0 ? `${lines.join("\n")}${note ? `\n\n${note}` : ""}` : note || "No results found.";
               const uncertainty = value.meta?.uncertainty;
@@ -4871,33 +6214,169 @@ function apply(ctx, config) {
                 uncertainty && uncertainty.level !== "high"
                   ? `\n\nConfidence: ${uncertainty.level}${Array.isArray(uncertainty.notes) && uncertainty.notes.length > 0 ? ` — ${uncertainty.notes.join("; ")}` : ""}`
                   : "";
-              return [{ type: "text", text: `Multi-Search (${value.provider}):\n${wrapUntrustedBlock(body)}${confidence}` }];
+              const quality = value.meta?.quality;
+              const qualityNote =
+                quality && quality.level === "low"
+                  ? `\n\nResult quality: low${Array.isArray(quality.reasons) && quality.reasons.length > 0 ? ` — ${quality.reasons.join("; ")}` : ""}`
+                  : "";
+              const evidenceSummary = formatEvidenceSummary(
+                summarizeEvidence({ query: args.query, sources: value.sources, quality: value.meta?.quality })
+              );
+              const evidenceNote = evidenceSummary ? `\n\n${evidenceSummary}` : "";
+              return [{ type: "text", text: `Multi-Search (${value.provider}):\n${wrapUntrustedBlock(body)}${confidence}${qualityNote}${evidenceNote}` }];
             },
           },
-          async execute(args) {
+          async execute(args, exec) {
+            const startedAt = Date.now();
             const result = await runMultiSearch({
               query: args.query,
               maxResults: args.maxResults,
               engines: args.engines,
+              signal: exec?.signal,
             });
             // runMultiSearch is shared with the default Multi Search web_search mode,
             // where SearchProvider may use `truncated`. The tool schema is strict
             // (additionalProperties: false), so expose only declared tool fields here.
-            const { truncated: _truncated, ...toolResult } = result;
+            // 不能展开 `result`：它通过可枚举 Symbol 携带内部搜索追踪，
+            // 对象展开会把该 Symbol 复制进工具输出，宿主会以非无损 JSON 拒绝（#235）。
             return {
-              ...toolResult,
-              meta: {
-                uncertainty: assessUncertainty({
-                  // #92: 和 advanced_search 一个口径——少了这行，promptLanguage: zh + lang: ja 时
-                  // 这里会按 outputLanguage("ja") 回落成英文，同一个会话两套置信度说明
-                  promptLanguage: current().promptLanguage,
-                  promptToolsLang: current().promptToolsLang,
-                  sources: toolResult.sources ?? [],
-                  note: typeof toolResult.content === "string" ? toolResult.content : "",
-                  lang: configLanguage(current()),
-                }),
-              },
+              provider: result.provider,
+              content: result.content,
+              sources: result.sources,
+              meta: buildToolSearchMeta(result, { query: args.query, startedAt, promptLanguage: current().promptLanguage }),
             };
+          },
+          finalizeContent(exec, result) {
+            const text = result.content;
+            return typeof text === "string" && text.length > 0 ? [{ type: "text", text }] : undefined;
+          },
+        })
+      );
+      return () => {
+        dispose();
+      };
+    } });
+  });
+
+  // 图片搜索工具（DeepSeek Search API）：以图搜图 / 局部框选 / 以文搜图。
+  // 与 deepseek-tools 引擎共用端点 /v1/tools/search 和同一把 key；请求体靠 type
+  // 区分（有 image → image_to_image，只有 query → text_to_image）。按成功请求计费。
+  ctx.inject(["tools"], (sctx) => {
+    localizedEffect(sctx, {
+      label: "free-search: image search tool",
+      ns: FREE_SEARCH_NS,
+      getLang: () => toolLanguageOf(current()),
+      getEnabled: () => toolEnabled("image_search"),
+      getStateKey: toolboxKey,
+      register: (lang) => {
+      const dispose = toolbox.register(sctx,
+        defineTool({
+          name: "image_search",
+          description: toolDescription(lang, "image_search"),
+          parameters: {
+            engine: {
+              type: "string",
+              enum: ["auto", "deepseek-image", "google-vision", "google-lens", "saucenao", "iqdb", "baidu-shitu", "tracemoe"],
+              description: toolParam(lang, "image_search", "engine"),
+            },
+            image: { type: "string", description: toolParam(lang, "image_search", "image") },
+            query: { type: "string", description: toolParam(lang, "image_search", "query") },
+            region: {
+              type: "object",
+              description: toolParam(lang, "image_search", "region"),
+              properties: {
+                x_min: { type: "number" },
+                y_min: { type: "number" },
+                x_max: { type: "number" },
+                y_max: { type: "number" },
+              },
+              additionalProperties: false,
+            },
+            count: { type: "number", description: toolParam(lang, "image_search", "count") },
+            need_content: { type: "boolean", description: toolParam(lang, "image_search", "need_content") },
+          },
+          output: {
+            schema: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                provider: { type: "string" },
+                type: { type: "string" },
+                content: { type: "string" },
+                sources: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    additionalProperties: false,
+                    properties: {
+                      url: { type: "string" },
+                      title: { type: "string" },
+                      snippet: { type: "string" },
+                      site: { type: "string" },
+                      publishedAt: { type: "string" },
+                      score: { type: "number" },
+                      authority: { type: "number" },
+                      imageUrl: { type: "string" },
+                      thumbnailUrl: { type: "string" },
+                      imageOriginUrl: { type: "string" },
+                      imageAlt: { type: "string" },
+                      content: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          additionalProperties: false,
+                          properties: {
+                            type: { type: "string" },
+                            text: { type: "string" },
+                            imageUrl: { type: "string" },
+                            imageAlt: { type: "string" },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            render(args, value) {
+              const bodyText = formatImageSearchBody(value);
+              const note = value.content ? String(value.content).trim() : "";
+              const body = bodyText.length > 0 ? `${bodyText}${note ? `\n\n${note}` : ""}` : note || "No results found.";
+              return [{ type: "text", text: `Image search (${value.provider}):\n${wrapUntrustedBlock(body)}` }];
+            },
+          },
+          async execute(args, exec) {
+            const key =
+              (await resolveApiKey("DEEPSEEK_TOOLS_API_KEY", "deepseekToolsApiKey")) ||
+              (await resolveApiKey("DEEPSEEK_API_KEY", "deepseekApiKey"));
+            const saucenaoKey = await resolveApiKey("SAUCENAO_API_KEY", "saucenaoApiKey");
+            const googleVisionKey = await resolveApiKey("GOOGLE_VISION_API_KEY", "googleVisionApiKey");
+            const serpapiKey = await resolveApiKey("SERPAPI_API_KEY", "serpapiApiKey");
+            // 没有 key 不在这里抛：auto 模式下纯以图搜图会走 IQDB / 百度识图免 key 兜底，
+            // 需要 key 的情况由 runImageSearch 给出明确报错（含计费说明）。
+            return scoped(
+              {
+                query: args?.query ?? (args?.image ? "[image]" : ""),
+                engine: (result) => result?.provider ?? "deepseek-image",
+                mode: "image",
+              },
+              () =>
+                runImageSearch({
+                  engine: args?.engine,
+                  image: args?.image,
+                  query: args?.query,
+                  region: args?.region,
+                  count: args?.count,
+                  needContent: args?.need_content,
+                  apiKey: key,
+                  baseUrl: current().deepseekToolsBaseUrl,
+                  saucenaoApiKey: saucenaoKey,
+                  googleVisionApiKey: googleVisionKey,
+                  serpapiApiKey: serpapiKey,
+                  allowedCidrs: current().allowFakeIpCidrs ?? [],
+                  signal: exec?.signal,
+                }),
+            );
           },
           finalizeContent(exec, result) {
             const text = result.content;
@@ -4913,21 +6392,19 @@ function apply(ctx, config) {
 
   // 一次性研究工具（#59）：多引擎路由搜索 + 分层抓取正文 + 重排选窗 + Markdown 证据包。
   // escalationEngines：质量升级池配置 getter（volatile 配置运行期可变，逐次解析）。
-  registerResearchTool(ctx, { provider, resolveApiKey, wrapUntrustedBlock, escalationEngines: () => current().escalationEngines, getConfig: current, ns: FREE_SEARCH_NS, isToolDisabled: (id) => !toolEnabled(id) });
+  registerResearchTool(ctx, { provider, resolveApiKey, wrapUntrustedBlock, escalationEngines: () => current().escalationEngines, getConfig: current, allowedCidrs: () => current().allowFakeIpCidrs ?? [], ns: FREE_SEARCH_NS, isToolDisabled: (id) => !toolEnabled(id), registerTool: toolbox.register });
 
-  // Optional deep research: the tool only exists while a research extension is
-  // installed. The extension owns the method and the loop; this shell owns the
-  // host session, report file and the bounded tool output.
-  const deepResearch = registerDeepResearchTool(ctx, {
-    hostCtx: ctx,
+  // Optional deep research: keep `lib/deep_research.js` intact for future use,
+  // but do not register the `deep_research` tool for now so research runs
+  // visibly inside the `deep-research` preset instead of outsourcing to a
+  // hidden background session.
+  const deepResearchPreset = registerDeepResearchPreset(ctx, {
     getProviders: () => researchState.providers,
     getConfig: current,
     ns: FREE_SEARCH_NS,
-    isToolDisabled: (id) => !toolEnabled(id),
-    wrapUntrustedBlock,
     logger,
   });
-  refreshDeepResearch = deepResearch.refresh;
+  refreshDeepResearchPreset = deepResearchPreset.refresh;
 
   // 垂直领域源直查：domain_search 工具 + 免 key 领域引擎注册表。
   registerDomainSearchTool(ctx, {
@@ -4935,6 +6412,7 @@ function apply(ctx, config) {
     getConfig: current,
     ns: FREE_SEARCH_NS,
     isToolDisabled: (id) => !toolEnabled(id),
+    registerTool: toolbox.register,
     // #208: credential center > settings/config > env, resolved per request.
     resolveCredential: async (engine) => {
       const ref = DOMAIN_CREDENTIALS[engine];
@@ -4948,6 +6426,8 @@ function apply(ctx, config) {
     getConfig: current,
     ns: FREE_SEARCH_NS,
     isToolDisabled: (id) => !toolEnabled(id),
+    registerTool: toolbox.register,
+    allowedCidrs: () => current().allowFakeIpCidrs ?? [],
     resolveOpenAlexKey: () => resolveApiKey("OPENALEX_API_KEY", "openalexApiKey"),
     fetchText: async (url, signal) => {
       const result = await fetchProvider.fetch({ url }, signal);
@@ -4965,6 +6445,7 @@ function apply(ctx, config) {
     getConfig: current,
     ns: FREE_SEARCH_NS,
     isToolDisabled: (id) => !toolEnabled(id),
+    registerTool: toolbox.register,
     resolveS2Key: () => resolveApiKey("SEMANTIC_SCHOLAR_API_KEY", "semanticScholarApiKey"),
   });
 
@@ -4981,11 +6462,25 @@ function apply(ctx, config) {
     engineAccessPolicy: () => current().engineAccessPolicy?.parallel ?? "",
   });
 
+  // The toolbox tool: one extra_search reaches every boxed tool. Its schema
+  // depends only on the enabled modes.
+  ctx.inject(["tools"], (sctx) => {
+    const modes = () => toolboxModes(normalizeDisabledTools(current().disabledTools));
+    localizedEffect(sctx, {
+      label: "free-search: extra_search toolbox tool",
+      ns: FREE_SEARCH_NS,
+      getLang: () => "en",
+      getEnabled: () => current().toolbox === true && modes().length > 0,
+      getKey: () => modes().join(","),
+      register: () => sctx.tools.register(defineExtraSearch({ modes: modes(), lookup: toolbox.get })),
+    });
+  });
+
   // 给 agent 注入精简、动态的搜索能力说明。禁用引擎不会出现在提示词中。
   ctx.inject(["systemPrompt"], (sctx) => {
     let disposeSection = null;
+    let lastInjected = "";
     refreshPrompt = () => {
-      if (disposeSection) { disposeSection(); disposeSection = null; }
       const cfg = current();
       // #102：三段拼起来就是注入内容；拼装出错要报出来，不能静默少一段。
       let injected = "";
@@ -4995,141 +6490,22 @@ function apply(ctx, config) {
         logger.warn(`free-search: could not build the prompt section (${error instanceof Error ? error.message : String(error)})`);
         return;
       }
+      // 内容未变时不注销重挂，避免非提示词设置变更引发无意义的提示段抖动。
+      if (injected === lastInjected && (disposeSection !== null || injected === "")) return;
+      if (disposeSection) { disposeSection(); disposeSection = null; }
+      lastInjected = injected;
       if (!injected) return;
       disposeSection = sctx.systemPrompt.section({ name: "free-search:engines", order: 500, text: injected });
     };
-    sctx.effect(() => { refreshPrompt(); return () => { if (disposeSection) disposeSection(); disposeSection = null; }; }, "free-search: dynamic compact engine prompt");
+    sctx.effect(() => {
+      refreshPrompt();
+      return () => {
+        lastInjected = "";
+        if (disposeSection) disposeSection();
+        disposeSection = null;
+      };
+    }, "free-search: dynamic compact engine prompt");
   });
 }
 
-export { degoogSearchUrl } from "./engines/degoog.js";
-
-export {
-  isFirecrawlKeylessRefusal,
-  isFirecrawlKeylessBlocked,
-  splitApiKeys,
-  markFirecrawlKeylessBlocked,
-  acceptLanguageFor,
-  setActiveAcceptLanguage,
-  searchLanguage,
-  configLanguage,
-  outputLanguage,
-  setActiveOutputLanguage,
-  getActiveOutputLanguage,
-} from "./engines/shared.js";
-
-export {
-  ALL_ENGINES,
-  isBridgeRequestAllowed,
-  isKnownEngine,
-  activeProfileDir,
-  externalEngineStatus,
-  EXPLICIT_ONLY_ENGINES,
-  assertSchemasterySupportsVolatile,
-  COOLDOWN_SESSION_MS,
-  engineCooldowns,
-  classifyFailure,
-  FAILURE_CLASSES,
-  DEFAULT_FALLBACK_ON,
-  normalizeFallbackOn,
-  DEFAULT_FALLBACK_ORDER,
-  enabledEngines,
-  hasCustomFallbackOrder,
-  normalizeDisabledEngines,
-  normalizeAllowedEngines,
-  normalizeLanguagePool,
-  normalizePoolPolicy,
-  POOL_POLICIES,
-  normalizeMultiMaxResults,
-  multiResultLimit,
-  MULTI_RESULTS_MAX,
-  cleanSnippet,
-  compareVersions,
-  detectInstallMode,
-  fetchLatestVersion,
-  effectiveDisabledEngines,
-  normalizeFallbackOrder,
-  buildCacheKey,
-  ANYSEARCH_URL,
-  BING_URL,
-  ZHIPU_URL,
-  Config,
-  DDG_HTML_URL,
-  DDG_LITE_URL,
-  EXA_MCP_URL,
-  FIRECRAWL_URL,
-  KEYLESS_ENGINES,
-  KEY_REQUIRED_ENGINES,
-  OPTIONAL_KEY_ENGINES,
-  SETUP_REQUIRED_ENGINES,
-  ENGINE_CAPABILITIES,
-  FREE_SEARCH_NS,
-  KEENABLE_MCP_URL,
-  KEENABLE_URL,
-  PARALLEL_URL,
-  PLATFORMS,
-  SEARXNG_INSTANCES,
-  TAVILY_URL,
-  TIME_ENGINES,
-  TIME_RANGES,
-  apply,
-  approximateTimeRange,
-  formatKeenableRelative,
-  inject,
-  name,
-  parseTimeRange,
-  routeEngines,
-  searchAnysearch,
-  searchDoubao,
-  searchOpenai,
-  searchGemini,
-  searchClaude,
-  searchBing,
-  searchZhipu,
-  searchBilibili,
-  searchDeepSeekOfficial,
-  searchDeepSeekTools,
-  searchDdgHtml,
-  searchDdgLite,
-  searchExa,
-  searchExaMCP,
-  searchFirecrawl,
-  searchGithub,
-  searchHackerNews,
-  searchKeenable,
-  searchKeenableMCP,
-  searchKeenableREST,
-  searchNpm,
-  searchParallel,
-  searchPerplexity,
-  searchPlatform,
-  searchReddit,
-  searchSearxng,
-  searchSerpbase,
-  searchSerply,
-  searchSpecStream,
-  searchTapline,
-  searchSearchApi,
-  searchGoogle,
-  searchYoucom,
-  resolveYoucomApiKey,
-  YOUCOM_FREE_URL,
-  YOUCOM_URL,
-  searchZhihuGlobal,
-  searchZhihuSite,
-  ZHIHU_MCP_URL,
-  searchStackOverflow,
-  searchTavily,
-  searchV2ex,
-  searchWikipedia,
-  searchBingVideos,
-  searchDdgVideos,
-  searchYoutube,
-  searchVimeo,
-  xSearchPrompt,
-  grokItemsFromStdout,
-  xSourcesFromItems,
-  stripBoundaryTags,
-  stripZhihuTracking,
-  wrapUntrustedBlock,
-};
+export { COOLDOWN_SESSION_MS, Config, DEFAULT_FALLBACK_ON, FAILURE_CLASSES, FREE_SEARCH_NS, POOL_POLICIES, activeProfileDir, advertisedHostOf, apply, assertSchemasterySupportsVolatile, assessUncertainty, bridgeAuthRejection, buildBuiltinPromptBlocks, buildCacheKey, classifyFailure, compareVersions, composeInjectedPrompt, currentAutoDefaultProvider, detectInstallMode, effectiveActivityPersist, effectiveDisabledEngines, effectiveFetchProxy, enabledEngines, engineCooldowns, externalEngineIdsForTest, externalEngineStatus, fetchLatestVersion, hasCustomFallbackOrder, inject, isBridgeRequestAllowed, isKeyRotationCandidate, isKnownEngine, multiResultLimit, name, normalizeAllowedEngines, normalizeDisabledEngines, normalizeDisabledTools, normalizeFallbackOn, normalizeFallbackOrder, normalizeLanguagePool, normalizePoolPolicy, pickKeyFromRing, resolveAutoDefaultProvider, routeEngines, setExternalEngines, stripBoundaryTags, wrapUntrustedBlock };

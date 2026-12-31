@@ -1,6 +1,6 @@
 {
   "name": "dsh-context",
-  "version": "0.95.3",
+  "version": "0.103.0",
   "description": "A DeepSeek Harness plugin for context insight and management, with context dashboard and context command, for understanding how the context is made of, and how it evolves.",
   "icon": "icon.svg",
   "author": "bowenliang123",
@@ -15,15 +15,25 @@
   "type": "module",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.2"
+    "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.5 || >=0.4.0-rc.1"
+  },
+  "devEngines": {
+    "runtime": [
+      {
+        "name": "node",
+        "version": "^22.19.0 || >=24.0.0",
+        "onFail": "error"
+      },
+      {
+        "name": "bun",
+        "version": ">=1.5.0",
+        "onFail": "download"
+      }
+    ]
   },
   "main": "lib/index.js",
-  "types": "lib/index.d.ts",
   "exports": {
-    ".": {
-      "types": "./lib/index.d.ts",
-      "default": "./lib/index.js"
-    },
+    ".": "./lib/index.js",
     "./client": "./lib/client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
@@ -34,24 +44,25 @@
     "README*.md",
     "lib/client.js",
     "lib/index.js",
-    "lib/index.d.ts",
     "cordis.patch.yml",
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsdown",
-    "lint": "oxlint",
-    "lint:fix": "oxlint --fix",
-    "check": "node scripts/run-bash.mjs scripts/check.sh",
-    "watch": "node scripts/watch.mjs",
-    "web": "node scripts/web.mjs",
-    "register": "node scripts/run-bash.mjs scripts/register.sh",
-    "typecheck": "tsc --noEmit -p tsconfig.tests.json --incremental",
-    "test": "vitest run --coverage",
-    "coverage": "vitest run --coverage",
-    "release": "node scripts/run-bash.mjs scripts/publish.sh",
-    "social-preview": "node scripts/social-preview/generate.ts",
-    "prepare": "husky && tsdown"
+    "build": "bun scripts/build.ts",
+    "lint": "bun lint",
+    "lint:fix": "bun lint --fix",
+    "fmt": "bun fmt",
+    "check": "bun scripts/run-bash.mjs scripts/check.sh",
+    "cleantmp": "bun scripts/cleanTmp.mjs",
+    "watch": "bun scripts/watch.mjs",
+    "web": "bun scripts/web.mjs",
+    "webdev": "bun scripts/web.mjs --dev",
+    "typecheck": "bun check --no-script -p tsconfig.tests.json --incremental",
+    "test": "bun scripts/test.mjs",
+    "release": "bun scripts/run-bash.mjs scripts/publish.sh",
+    "social-preview": "bun scripts/social-preview/generate.ts",
+    "jsdelivr:purge": "bun scripts/purge-jsdelivr.mjs",
+    "prepare": "husky && bun run build"
   },
   "dsh": {
     "bundle": {
@@ -67,14 +78,6 @@
         "@deepseek-ai/dsh-client-ui-sidebar-right"
       ],
       "platform": "web"
-    },
-    "compatibility": {
-      "dshReleases": {
-        "0.2.0-rc.2+": "compatible",
-        "0.2.1-rc.2+": "compatible",
-        "0.2.2-rc.1+": "compatible",
-        "0.3.0-rc.2+": "compatible"
-      }
     }
   },
   "keywords": [
@@ -91,10 +94,10 @@
     "zod": "^4.6.6"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.4 || >=4.0.6-alpha.2 <5.0.0",
-    "@deepseek-ai/dsh-client-ui-primitives": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.2",
-    "@deepseek-ai/dsh-session": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.2",
-    "@deepseek-ai/schemastery": "^3.18.2 || >=3.18.6-alpha.2 <4.0.0",
+    "@deepseek-ai/cordis": "^4.0.4",
+    "@deepseek-ai/dsh-client-ui-primitives": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.5 || >=0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": ">=0.2.0-rc.2 || >=0.2.1-rc.2 || >=0.2.2-rc.1 || >=0.3.0-rc.5 || >=0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "^3.18.2",
     "react": "^18.3.1 || ^19.3.1",
     "react-dom": "^18.3.1 || ^19.3.1"
   },
@@ -110,7 +113,7 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/cordis": "4.0.5",
     "@deepseek-ai/dsh-client-store": "0.2.0-rc.2",
     "@deepseek-ai/dsh-client-ui-primitives": "0.2.0-rc.2",
     "@deepseek-ai/dsh-session": "0.2.0-rc.2",
@@ -118,20 +121,20 @@
     "@deepseek-ai/dsh-util-code-language": "0.2.0-rc.2",
     "@deepseek-ai/dsh-util-workspace-path": "0.2.0-rc.2",
     "@deepseek-ai/schemastery": "3.19.0",
-    "@shikijs/langs": "^4.5.0",
+    "@shikijs/langs": "^4.6.1",
     "@stylistic/eslint-plugin": "^5.10.0",
-    "@tailwindcss/node": "4.3.3",
-    "@tailwindcss/oxide": "4.3.3",
+    "@tailwindcss/node": "4.3.5",
+    "@tailwindcss/oxide": "4.3.5",
     "@types/jsdom": "^30.0.0",
-    "@types/node": "^26.6.5",
-    "@types/react": "^18.3.31",
+    "@types/node": "^26.6.12",
+    "@types/react": "^18.3.33",
     "@types/react-dom": "^18.3.7",
     "@types/semver": "^7.8.0",
-    "@vitest/coverage-v8": "^5.1.0",
-    "anser": "^2.3.5",
+    "anser": "^2.4.0",
+    "bun-types": "1.5.0",
     "clsx": "^2.1.1",
     "diff": "^9.0.0",
-    "eslint-plugin-sonarjs": "^4.2.2",
+    "eslint-plugin-sonarjs": "^4.2.3",
     "husky": "^9.1.7",
     "immer": "^10.2.0",
     "jsdom": "^30.1.3",
@@ -148,17 +151,12 @@
     "micromark-util-classify-character": "^2.0.1",
     "micromark-util-sanitize-uri": "^2.0.1",
     "micromark-util-symbol": "^2.0.1",
-    "oxlint": "1.96.0",
-    "oxlint-tsgolint": "7.0.2009",
-    "playwright-core": "^1.65.0",
+    "playwright-core": "^1.66.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "semver": "^7.8.5",
-    "shiki": "^4.5.0",
+    "semver": "^7.8.6",
+    "shiki": "^4.6.1",
     "simple-icons": "16.38.1",
-    "tsdown": "0.23.7",
-    "typescript": "7.1.1-rc",
-    "vitest": "^5.1.0",
     "zustand": "~4.4.7"
   }
 }

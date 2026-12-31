@@ -26,6 +26,93 @@ export function dshHomeDir(env = process.env) {
   return env.DSH_HOME ?? path.join(os.homedir(), ".dsh");
 }
 
+/** Ephemeral local files owned by this plugin (never credentials or saved reports). */
+export const LOCAL_PLUGIN_FILES = [
+  "free-search-activity.json",
+  "free-search-payloads.json",
+  "free-search-cooldowns.json",
+  "free-search-install.json",
+];
+
+/**
+ * Remove ephemeral local data files and cache directory owned by dsh-free-search.
+ * Leaves `.credentials.yaml`, `cordis.patch.yml`, and `free-search-reports/` untouched.
+ */
+export function removeLocalPluginData({
+  home = dshHomeDir(),
+  cacheDir = process.env.RESEARCH_CACHE_DIR || path.join(os.homedir(), ".cache", "dsh-free-search"),
+} = {}) {
+  const removed = [];
+  const failed = [];
+  for (const name of LOCAL_PLUGIN_FILES) {
+    const file = path.join(home, name);
+    try {
+      if (!fs.existsSync(file)) continue;
+      fs.rmSync(file, { force: true });
+      removed.push(name);
+    } catch (error) {
+      failed.push({ target: name, error: String(error?.message ?? error) });
+    }
+  }
+  const resolvedCache = cacheDir ? path.resolve(cacheDir) : "";
+  const isSafeCacheDir = resolvedCache !== ""
+    && resolvedCache !== path.parse(resolvedCache).root
+    && resolvedCache !== path.resolve(os.homedir())
+    && resolvedCache !== path.resolve(home);
+  if (isSafeCacheDir) {
+    const label = path.basename(resolvedCache) || "cache";
+    try {
+      if (fs.existsSync(resolvedCache)) {
+        fs.rmSync(resolvedCache, { recursive: true, force: true });
+        removed.push(label);
+      }
+    } catch (error) {
+      failed.push({ target: label, error: String(error?.message ?? error) });
+    }
+  }
+  return { removed, failed };
+}
+
+function isUnsafeDeleteDir(target, protectedDirs) {
+  if (!target) return true;
+  const resolved = path.resolve(target);
+  if (resolved === path.parse(resolved).root) return true;
+  for (const dir of protectedDirs) {
+    if (!dir) continue;
+    const rel = path.relative(resolved, path.resolve(dir));
+    // Empty means equal; no leading ".." means `resolved` is an ancestor of `dir`.
+    if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) return true;
+  }
+  return false;
+}
+
+/**
+ * Remove the deep research reports directory when explicitly requested.
+ * Refuses to delete root, home, DSH_HOME, or any ancestor of them.
+ */
+export function removeDeepResearchReports({
+  reportDir = path.join(dshHomeDir(), "free-search-reports"),
+  home = dshHomeDir(),
+} = {}) {
+  const removed = [];
+  const failed = [];
+  const resolved = reportDir ? path.resolve(reportDir) : "";
+  const label = (resolved && path.basename(resolved)) || "free-search-reports";
+  if (isUnsafeDeleteDir(resolved, [os.homedir(), home])) {
+    failed.push({ target: label, error: "refused unsafe report directory" });
+    return { removed, failed };
+  }
+  try {
+    if (fs.existsSync(resolved)) {
+      fs.rmSync(resolved, { recursive: true, force: true });
+      removed.push(label);
+    }
+  } catch (error) {
+    failed.push({ target: label, error: String(error?.message ?? error) });
+  }
+  return { removed, failed };
+}
+
 /** profile directory names under `<home>/profiles`, or an empty list. */
 export function listProfiles(home = dshHomeDir()) {
   const dir = path.join(home, "profiles");

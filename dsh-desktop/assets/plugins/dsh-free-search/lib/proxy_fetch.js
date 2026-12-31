@@ -363,14 +363,18 @@ function requestOnce(target, proxy, hop, timeoutMs, signal) {
     (socket) =>
       new Promise((resolve, reject) => {
         const headers = { ...(hop.headers ?? {}) };
+        // 二进制请求体（图片上传等）原样按字节写出；字符串与其它类型保持旧行为。
+        const binaryBody = hop.body instanceof Uint8Array;
         const bodyText =
           hop.body === undefined || hop.body === null
             ? null
-            : typeof hop.body === "string"
+            : binaryBody
               ? hop.body
-              : String(hop.body);
+              : typeof hop.body === "string"
+                ? hop.body
+                : String(hop.body);
         if (bodyText !== null && !Object.keys(headers).some((k) => k.toLowerCase() === "content-length")) {
-          headers["content-length"] = Buffer.byteLength(bodyText);
+          headers["content-length"] = binaryBody ? bodyText.byteLength : Buffer.byteLength(bodyText);
         }
         if (!Object.keys(headers).some((k) => k.toLowerCase() === "host")) {
           headers.host = target.host;

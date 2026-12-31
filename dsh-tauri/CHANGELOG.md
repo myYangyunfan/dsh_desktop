@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### fix(shell)：便携版 DSH_HOME、临时目录回收、稳定窗口可配与 Tauri 升级（2026-12-31）
+
+- **#215 便携版数据落盘**：便携模式在 `DSH_HOME` 未显式设置时，将其与壳 userData 一起重定向到
+  exe 旁 `data/`；显式 `DSH_HOME` 优先。README / PRIVACY 中英同步。
+- **#197 DSH_HOME 透传**：本地内核 spawn 显式设置 `DSH_HOME = DshPaths::resolve().dsh_home`。
+- **#198 临时目录回收**：启动时清理 >24h 的 `dsh-tauri-pages-*`（跳过当前 pid）与 `dsh-update-*` 残留。
+- **#193 稳定观察期**：新增 `DSH_SERVICE_STABLE_SECS`（0..=600，默认 45；非法/越界回落默认）。
+- **#204 假死误杀**：CPU 忙环（Δ > 窗口 25%）不即时判死，按既有 3 个窗口上限 defer；incident 保留 CPU 取证。
+- **#181 Windows 随机闪退**：tauri 升至 2.13.1、tao 0.38.1、wry 0.58.3；tauri 插件随升，
+  sha2 0.11.3 / windows-sys 0.61.2 / windows 0.62；相关处按新 API 修正。
+- Rust 全量测试：**610 passed / 0 failed / 3 ignored**。
+
 ### fix(stability)：安全模式按钮的 ACL 放行 + 生产者改回运行时路径（2026-11-11）
 
 11-10 那批的三层修复有两处让整条链「静态全绿、真机照旧」：

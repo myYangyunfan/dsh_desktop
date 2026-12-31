@@ -10,7 +10,42 @@ const MAX_AUTHOR = 80;
 const MAX_VENUE = 120;
 const MAX_DOI = 200;
 const MAX_OA_URL = 500;
+const MAX_BIBTEX = 2000;
 const MAX_TAG = 260;
+const SCHOLAR_STATUSES = new Set(["published", "preprint", "retracted"]);
+const PREPRINT_VENUE_RE = /^(?:arxiv|corr|biorxiv|medrxiv|chemrxiv|ssrn|preprint|research\s+square|zenodo)\b/i;
+const CODE_URL_RE = /https?:\/\/(?:www\.)?(?:github\.com|gitlab\.com|huggingface\.co)\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_./-]*)?/i;
+
+/** True when a venue label names a preprint server rather than a peer-reviewed venue. */
+export function isPreprintVenue(value) {
+  const text = String(value ?? "").trim();
+  return text.length > 0 && PREPRINT_VENUE_RE.test(text);
+}
+
+/** Extract the first real GitHub / GitLab / Hugging Face repo link present in text. */
+export function extractCodeUrl(...texts) {
+  for (const raw of texts) {
+    const text = String(raw ?? "");
+    if (!text) continue;
+    const match = CODE_URL_RE.exec(text);
+    if (!match) continue;
+    const cleaned = match[0].replace(/[.,;:!?)\]}'"]+$/, "");
+    const safe = cleanOaUrl(cleaned);
+    if (safe) return safe;
+  }
+  return "";
+}
+
+export function cleanStatus(value) {
+  const status = String(value ?? "").trim().toLowerCase();
+  return SCHOLAR_STATUSES.has(status) ? status : "";
+}
+
+export function cleanBibtex(value) {
+  const text = String(value ?? "").trim();
+  if (!text || !text.startsWith("@")) return "";
+  return text.slice(0, MAX_BIBTEX);
+}
 
 /** Trim, collapse whitespace and cap a display name. Empty values are dropped. */
 export function cleanAuthors(value) {
@@ -94,6 +129,19 @@ export function scholarMeta(input) {
   if (pdfUrl) out.pdfUrl = pdfUrl;
   const fullTextUrl = cleanOaUrl(input.fullTextUrl);
   if (fullTextUrl) out.fullTextUrl = fullTextUrl;
+  const arxivUrl = cleanOaUrl(input.arxivUrl);
+  if (arxivUrl) out.arxivUrl = arxivUrl;
+  const publishedUrl = cleanOaUrl(input.publishedUrl);
+  if (publishedUrl) out.publishedUrl = publishedUrl;
+  const codeUrl = cleanOaUrl(input.codeUrl);
+  if (codeUrl) out.codeUrl = codeUrl;
+  const status = cleanStatus(input.status);
+  if (status) out.status = status;
+  const bibtex = cleanBibtex(input.bibtex);
+  if (bibtex) out.bibtex = bibtex;
+  if (typeof input.arxivId === "string" && input.arxivId.trim()) {
+    out.arxivId = input.arxivId.trim().toLowerCase().replace(/v[0-9]+$/i, "").slice(0, 64);
+  }
   if (Array.isArray(input.seenIn) && input.seenIn.length > 0) {
     const seen = [...new Set(input.seenIn.map((id) => String(id ?? "").trim()).filter(Boolean))].slice(0, 10);
     if (seen.length > 0) out.seenIn = seen;
@@ -101,21 +149,29 @@ export function scholarMeta(input) {
   return out;
 }
 
-/** One compact bracket for renderers: `[Authors · Venue · cited 12 · doi:… · OA: …]`. */
+/** One compact bracket for renderers: `[RETRACTED · Authors · Published: Venue · cited 12 · doi:… · OA: …]`. */
 export function scholarTag(source) {
   if (!source || typeof source !== "object") return "";
   const parts = [];
+  if (source.status === "retracted") parts.push("RETRACTED");
   if (Array.isArray(source.authors) && source.authors.length > 0) {
     const shown = source.authors.slice(0, 3).join(", ");
     parts.push(source.authors.length > 3 ? `${shown} +${source.authors.length - 3}` : shown);
   }
-  if (source.venue) parts.push(String(source.venue));
+  if (source.status === "published" && source.venue) {
+    parts.push(`Published: ${String(source.venue)}`);
+  } else if (source.venue) {
+    parts.push(String(source.venue));
+  } else if (source.status === "preprint") {
+    parts.push(source.arxivId ? `Preprint: arXiv ${source.arxivId}` : "Preprint");
+  }
   if (typeof source.citations === "number" && Number.isFinite(source.citations)) {
     parts.push(`cited ${source.citations}`);
   }
   if (source.doi) parts.push(`doi:${source.doi}`);
   const bestOa = source.pdfUrl || source.fullTextUrl || source.oaUrl;
   if (bestOa) parts.push(`${source.pdfUrl ? "PDF" : "OA"}: ${bestOa}`);
+  if (source.codeUrl) parts.push(`code: ${source.codeUrl}`);
   if (Array.isArray(source.seenIn) && source.seenIn.length > 1) {
     parts.push(`via ${source.seenIn.join(" + ")}`);
   }

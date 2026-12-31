@@ -515,6 +515,9 @@ const SHELL_DESC_VALIDATE_OLD = "\tif (args.description.trim().length === 0) thr
 // 但没写缺省补齐」的半补丁，`args.description` 为 undefined 时下面 `args.description.trim()` 直接 TypeError，
 // 比不补更坏。两形态都要认。
 const SHELL_DESC_VALIDATE_OLD_RC2 = "\tif (args.description.trim().length === 0) throw new ToolArgsError([\"invalid description: expected a non-empty string\"]);";
+// 0.4.0-rc.2：schema 原生已去掉 required（description 可省略），validate 改可选链，
+// 省略时不再抛错；仍补一层 UI/日志用缺省文案，保证行为与旧版本一致。
+const SHELL_DESC_VALIDATE_OPTIONAL_RC4 = "\tif (args.description?.trim().length === 0) throw new ToolArgsError([\"invalid description: expected a non-empty string\"]);";
 const SHELL_DESC_VALIDATE_NEW = "\tif (typeof args.description !== \"string\" || args.description.trim().length === 0) {\n\t\t// " + SHELL_DESC_MARKER + ": description is only for UI/log; derive one when the model omits it.\n\t\targs.description = args.command.trim().split(/\\r?\\n/)[0].slice(0, 80) || \"Run shell command\";\n\t}";
 // 0.2.0-rc.2 起 shell 工具的 parameters 块整体下沉一级（defineTool 被包进工厂函数），
 // 于是 pwsh/bash 的 schema 从 3/4/4/4 tab 变成 4/5/5/4；validate 那行仍是 1 tab。
@@ -563,11 +566,19 @@ function transformShellDescriptionOptional(src, file) {
   if (out.includes(SHELL_DESC_SCHEMA_NEW)) { out = out.replace(SHELL_DESC_SCHEMA_NEW, SHELL_DESC_SCHEMA_OPTIONAL); notes.push("shell: 清理历史 required:false"); }
   let shellSchemaReplaced = false;
 if (out.includes(SHELL_DESC_SCHEMA_OLD)) { out = out.replace(SHELL_DESC_SCHEMA_OLD, SHELL_DESC_SCHEMA_OPTIONAL); notes.push("shell: description 改为可选"); shellSchemaReplaced = true; }
+const shellSchemaOptional = out.includes(SHELL_DESC_SCHEMA_OPTIONAL);
   if (out.includes(SHELL_DESC_VALIDATE_OLD)) { out = out.replace(SHELL_DESC_VALIDATE_OLD, SHELL_DESC_VALIDATE_NEW); notes.push("shell: validate 兜底"); }
 else if (out.includes(SHELL_DESC_VALIDATE_OLD_RC2)) { out = out.replace(SHELL_DESC_VALIDATE_OLD_RC2, SHELL_DESC_VALIDATE_NEW); notes.push("shell: validate 兜底（rc.2 ToolArgsError 形态）"); }
+else if (out.includes(SHELL_DESC_VALIDATE_OPTIONAL_RC4)) {
+  out = out.replace(SHELL_DESC_VALIDATE_OPTIONAL_RC4, SHELL_DESC_VALIDATE_NEW);
+  notes.push("shell: validate 兜底（0.4.0 可选链形态）");
+  if (shellSchemaOptional) notes.push("shell: description 改为可选（0.4.0 上游原生 schema）");
+}
 else if (shellSchemaReplaced) { notes.push("shell: ⚠ validate 锚点未命中（schema 与 validate 必须成对，否则是半补丁）"); }
   if (notes.length > 0) return { status: "changed", src: out, note: notes.join("; ") };
-  const done = out.includes(SHELL_DESC_MARKER) || out.includes(SHELL_DESC_SCHEMA_OPTIONAL)
+  // 0.4.0 起 SHELL_DESC_SCHEMA_OPTIONAL 是上游原生形态，不能单独当「已打过补丁」的
+  // 信号；真正的自产标记仍是 validate 兜底里的 SHELL_DESC_MARKER。
+  const done = out.includes(SHELL_DESC_MARKER)
     || out.includes(RUNCODE_DESC_MARKER) || out.includes(RUNCODE_SCHEMA_OPTIONAL)
     || out.includes(RUNCODE_SCHEMA_OPTIONAL_NESTED);
   if (done) return { status: "already" };

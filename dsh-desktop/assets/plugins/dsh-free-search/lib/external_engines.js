@@ -39,7 +39,22 @@ export const LEGACY_EXTERNAL_KEY_FIELDS = {
   BAIDU_API_KEY: "baiduApiKey",
   MOONSHOT_API_KEY: "kimiApiKey",
   DASHSCOPE_API_KEY: "aliyunApiKey",
+  OPENAI_API_KEY: "openaiApiKey",
+  GEMINI_API_KEY: "geminiApiKey",
+  ANTHROPIC_API_KEY: "claudeApiKey",
+  SPECSTREAM_API_KEY: "specstreamApiKey",
+  TAPLINE_API_KEY: "taplineApiKey",
 };
+
+/** Non-secret config fields an external engine may request through `options`. */
+export const EXTERNAL_OPTION_PAIRS = Object.freeze({
+  openaiModel: "MCP_OPENAI_MODEL",
+  openaiBaseUrl: "MCP_OPENAI_BASE_URL",
+  geminiModel: "MCP_GEMINI_MODEL",
+  geminiBaseUrl: "MCP_GEMINI_BASE_URL",
+  claudeModel: "MCP_CLAUDE_MODEL",
+  claudeBaseUrl: "MCP_CLAUDE_BASE_URL",
+});
 
 /** Package names we must never treat as engines (ourselves). */
 const SELF_PACKAGE = "dsh-free-search";
@@ -120,6 +135,67 @@ export const INSTALLABLE_ENGINES = [
     requiresKey: ["DASHSCOPE_API_KEY"],
     link: "https://bailian.console.aliyun.com",
   },
+  {
+    packageName: "dsh-free-search-engine-openai",
+    id: "openai",
+    label: { zh: "OpenAI · 模型内置", en: "OpenAI · Built-in search" },
+    description: { zh: "OpenAI Responses web_search，按次计费，仅显式选用。", en: "OpenAI Responses web_search, billed per search, explicit use only." },
+    requiresKey: ["OPENAI_API_KEY"],
+    link: "https://platform.openai.com/api-keys",
+    explicitOnly: true,
+  },
+  {
+    packageName: "dsh-free-search-engine-gemini",
+    id: "gemini",
+    label: { zh: "Gemini · 模型内置", en: "Gemini · Built-in search" },
+    description: { zh: "Gemini Grounding with Google Search，按次计费，仅显式选用。", en: "Gemini Grounding with Google Search, billed per search, explicit use only." },
+    requiresKey: ["GEMINI_API_KEY"],
+    link: "https://aistudio.google.com/apikey",
+    explicitOnly: true,
+  },
+  {
+    packageName: "dsh-free-search-engine-claude",
+    id: "claude",
+    label: { zh: "Claude · 模型内置", en: "Claude · Built-in search" },
+    description: { zh: "Claude 服务端 web_search，按次计费，仅显式选用。", en: "Claude server-side web_search, billed per search, explicit use only." },
+    requiresKey: ["ANTHROPIC_API_KEY"],
+    link: "https://console.anthropic.com/settings/keys",
+    explicitOnly: true,
+  },
+  {
+    packageName: "dsh-free-search-engine-bocha",
+    id: "bocha",
+    label: { zh: "Bocha · 博查搜索", en: "Bocha Search" },
+    description: { zh: "博查 AI 网页搜索 API，支持时间过滤与摘要。", en: "Bocha AI web search API with time filtering and summaries." },
+    requiresKey: ["BOCHA_API_KEY"],
+    link: "https://open.bochaai.com",
+  },
+  {
+    packageName: "dsh-free-search-engine-linkup",
+    id: "linkup",
+    label: { zh: "Linkup", en: "Linkup" },
+    description: { zh: "Linkup Agent 搜索 API，支持日期过滤与溯源结果。", en: "Linkup agent search API with date filtering and grounded results." },
+    requiresKey: ["LINKUP_API_KEY"],
+    link: "https://app.linkup.so",
+  },
+  {
+    packageName: "dsh-free-search-engine-specstream",
+    id: "specstream",
+    label: { zh: "SpecStream", en: "SpecStream" },
+    description: { zh: "SpecStream 网页搜索 API，按次计费，仅显式选用。", en: "SpecStream web search API, billed per search, explicit use only." },
+    requiresKey: ["SPECSTREAM_API_KEY"],
+    link: "https://specstream.ai/signup?src=dsh-free-search",
+    explicitOnly: true,
+  },
+  {
+    packageName: "dsh-free-search-engine-tapline",
+    id: "tapline",
+    label: { zh: "Tapline", en: "Tapline" },
+    description: { zh: "Tapline Brave Search API，支持时间过滤，按次计费，仅显式选用。", en: "Tapline Brave Search API with time filtering, billed per call, explicit use only." },
+    requiresKey: ["TAPLINE_API_KEY"],
+    link: "https://tapline.sh",
+    explicitOnly: true,
+  },
 ];
 
 /** The allowlist entry for a package name, or undefined when it may not be installed. */
@@ -198,6 +274,66 @@ export function resolveEntry(packageDir, entry) {
   return resolved;
 }
 
+function normalizeExternalOptions(raw) {
+  if (raw === undefined) return { options: {} };
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { error: "engine.options must be an object" };
+  }
+  const options = {};
+  for (const [name, descriptor] of Object.entries(raw)) {
+    const optionName = String(name).trim();
+    if (optionName === "") return { error: "engine.options names must be non-empty" };
+    if (descriptor === null || typeof descriptor !== "object" || Array.isArray(descriptor)) {
+      return { error: `engine.options.${optionName} must be an object` };
+    }
+    const configField = typeof descriptor.config === "string" ? descriptor.config.trim() : "";
+    const mcpEnv = typeof descriptor.mcpEnv === "string" ? descriptor.mcpEnv.trim() : "";
+    if (!Object.hasOwn(EXTERNAL_OPTION_PAIRS, configField)) {
+      return { error: `engine.options.${optionName} config "${configField}" is not an allowed option field` };
+    }
+    if (mcpEnv !== EXTERNAL_OPTION_PAIRS[configField]) {
+      return { error: `engine.options.${optionName} mcpEnv must be "${EXTERNAL_OPTION_PAIRS[configField]}"` };
+    }
+    options[optionName] = { config: configField, mcpEnv };
+  }
+  return { options };
+}
+
+function normalizeKeyFallbacks(raw) {
+  if (raw === undefined) return { keyFallbacks: {} };
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { error: "engine.keyFallbacks must be an object" };
+  }
+  const keyFallbacks = {};
+  for (const [canonical, aliases] of Object.entries(raw)) {
+    const canonicalName = String(canonical).trim();
+    if (canonicalName === "" || !Array.isArray(aliases) || aliases.length === 0) {
+      return { error: "engine.keyFallbacks must map credential names to non-empty alias arrays" };
+    }
+    const clean = [];
+    for (const alias of aliases) {
+      if (typeof alias !== "string" || alias.trim() === "") {
+        return { error: "engine.keyFallbacks aliases must be non-empty credential names" };
+      }
+      clean.push(alias.trim());
+    }
+    keyFallbacks[canonicalName] = [...new Set(clean)];
+  }
+  return { keyFallbacks };
+}
+
+/** Normalized optional metadata for a valid engine. */
+export function normalizeEngineMetadata(engine) {
+  const { options, error: optionsError } = normalizeExternalOptions(engine.options);
+  const { keyFallbacks, error: fallbackError } = normalizeKeyFallbacks(engine.keyFallbacks);
+  return {
+    explicitOnly: engine.explicitOnly === true,
+    options: options ?? {},
+    keyFallbacks: keyFallbacks ?? {},
+    error: optionsError ?? fallbackError ?? null,
+  };
+}
+
 /** Shape check on the exported object; returns a reason string or null when valid. */
 export function validateEngine(engine, builtinIds, seenIds) {
   if (engine === null || typeof engine !== "object") return "entry module does not export freeSearchEngine";
@@ -211,9 +347,14 @@ export function validateEngine(engine, builtinIds, seenIds) {
   }
   if (typeof engine.search !== "function") return "engine.search is not a function";
   if (typeof engine.time !== "boolean") return "engine.time must be a boolean";
+  if (engine.explicitOnly !== undefined && typeof engine.explicitOnly !== "boolean") {
+    return "engine.explicitOnly must be a boolean";
+  }
   if (engine.requiresKey !== undefined && !Array.isArray(engine.requiresKey)) {
     return "engine.requiresKey must be an array of credential names";
   }
+  const metadata = normalizeEngineMetadata(engine);
+  if (metadata.error !== null) return metadata.error;
   const label = engine.label;
   if (label === null || typeof label !== "object") return "engine.label is missing";
   if (typeof label.en !== "string" || label.en.trim() === "") return "engine.label.en is required";
@@ -259,13 +400,18 @@ export async function loadExternalEngine(packageName, packageDir, builtinIds, se
     return { failure: { packageName, id: claimed, reason } };
   }
   seenIds.add(engine.id);
+  const metadata = normalizeEngineMetadata(engine);
   return {
     engine: {
       id: engine.id,
       label: { zh: engine.label.zh ?? engine.label.en, en: engine.label.en },
       time: engine.time,
+      explicitOnly: metadata.explicitOnly,
+      options: metadata.options,
+      keyFallbacks: metadata.keyFallbacks,
       requiresKey: Array.isArray(engine.requiresKey) ? engine.requiresKey.map(String) : [],
       link: typeof engine.link === "string" ? engine.link : null,
+      version: typeof manifest.version === "string" && manifest.version.trim() !== "" ? manifest.version.trim() : undefined,
       search: engine.search,
       packageName,
     },
@@ -316,7 +462,7 @@ export function externalCredentialNames(engine) {
  * config object (it holds every API key the user configured), no settings write
  * access, no credential center.
  */
-export function searchContext({ query, maxResults, timeRange, keys, fetch, signal }) {
+export function searchContext({ query, maxResults, timeRange, keys, fetch, signal, options }) {
   return {
     query,
     maxResults,
@@ -324,6 +470,8 @@ export function searchContext({ query, maxResults, timeRange, keys, fetch, signa
     // Only the credentials this engine declared; `keys` is already filtered by the caller.
     key: Object.values(keys ?? {})[0] ?? "",
     keys: { ...keys },
+    // Allowlisted non-secret options only (model/base URL); never contains credentials.
+    options: { ...(options ?? {}) },
     fetch,
     signal,
   };

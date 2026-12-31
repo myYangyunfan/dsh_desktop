@@ -3,27 +3,66 @@
 
 const CUE_CHAR_LIMIT = 800
 const SHORT_PARAGRAPH_LIMIT = 160
-const FIRST_SENTENCE_LIMIT = 240
-const SENTENCES = new Intl.Segmenter('und', { granularity: 'sentence' })
-const SENTENCE_END = /\p{Sentence_Terminal}[\p{Pe}\p{Pf}"']*$/u
+const SERVER_SUMMARY_LIMIT = 80
 const HEADER = '## Deferred purpose hints\n\nNon-exhaustive metadata, not schemas or permissions. Unshown tools remain searchable.'
+const MARKDOWN_HEADING = /^[ \t]{0,3}#{1,6}(?:[ \t]+.*)?$/
+const THEMATIC_BREAK = /^[ \t]{0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/
+const SETEXT_UNDERLINE = /^[ \t]{0,3}(?:=+|-+)[ \t]*$/
+const MEANINGFUL_TEXT = /[\p{L}\p{N}]/u
 
-/** Preserve a complete first nonempty paragraph before normalizing display whitespace. */
-export function descriptionParagraph(description) {
-  if (typeof description !== 'string') return ''
-  const paragraph = description.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/).find((part) => part.trim() !== '')
-  return paragraph === undefined ? '' : paragraph.replace(/\s+/g, ' ').trim()
+function firstContentLine(lines, server) {
+  let start = 0
+  while (start < lines.length) {
+    const line = lines[start].trim()
+    if (start + 1 < lines.length && SETEXT_UNDERLINE.test(lines[start + 1].trim())) start += 2
+    else if (line === '' || MARKDOWN_HEADING.test(line) || THEMATIC_BREAK.test(line) || SETEXT_UNDERLINE.test(line)
+      || (server !== undefined && line === `### MCP server: ${server}`)) start += 1
+    else break
+  }
+  return start
 }
 
-/** Quote source text, never infer a purpose from its name. Browse uses the same quotation contract. */
+/** Preserve the first nonempty prose paragraph; Markdown-only heading blocks are structure, not purpose. */
+export function descriptionParagraph(description) {
+  if (typeof description !== 'string') return ''
+  const blocks = description.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/)
+  for (const block of blocks) {
+    const lines = block.split('\n')
+    const start = firstContentLine(lines)
+    if (start >= lines.length) continue
+    const content = []
+    for (let index = start; index < lines.length; index += 1) {
+      const line = lines[index].trim()
+      if (MARKDOWN_HEADING.test(line) || THEMATIC_BREAK.test(line) || SETEXT_UNDERLINE.test(line)) break
+      content.push(lines[index])
+    }
+    const paragraph = content.join(' ').replace(/\s+/g, ' ').trim()
+    if (MEANINGFUL_TEXT.test(paragraph)) return paragraph
+  }
+  return ''
+}
+
+/** Quote a whole fitting source paragraph, never pick a partial first sentence or infer a purpose from its name. */
 export function descriptionPurpose(description) {
   const paragraph = descriptionParagraph(description)
-  if (paragraph === '') return undefined
-  if (paragraph.length <= SHORT_PARAGRAPH_LIMIT) return paragraph
-  // ICU provides text boundaries, not semantic understanding or an identity check.
-  const sentence = SENTENCES.segment(paragraph)[Symbol.iterator]().next().value.segment.trim()
-  if (sentence.length > FIRST_SENTENCE_LIMIT || !SENTENCE_END.test(sentence)) return undefined
-  return sentence
+  return paragraph !== '' && paragraph.length <= SHORT_PARAGRAPH_LIMIT ? paragraph : undefined
+}
+
+/** Quote the host-owned instruction body within budget after only its leading title structure is removed. */
+export function instructionsSummary(instructions, server, maxChars = SERVER_SUMMARY_LIMIT) {
+  if (!Number.isSafeInteger(maxChars) || maxChars < 1) return ''
+  const text = typeof instructions === 'string' ? instructions : ''
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  const start = firstContentLine(lines, server)
+  const content = []
+  for (const line of lines.slice(start)) {
+    const trimmed = line.trim()
+    if (trimmed === '' || MARKDOWN_HEADING.test(trimmed) || THEMATIC_BREAK.test(trimmed) || SETEXT_UNDERLINE.test(trimmed)) continue
+    content.push(trimmed)
+  }
+  const paragraph = content.join(' ').replace(/\s+/g, ' ').trim()
+  if (!MEANINGFUL_TEXT.test(paragraph) || paragraph.length > maxChars) return ''
+  return paragraph
 }
 
 function purposeFor(name, description) {
@@ -32,9 +71,9 @@ function purposeFor(name, description) {
 }
 
 /**
- * @param {Map<string, object>} catalog Current, still-deferred definitions.
+ * @param {Map<string, object>} catalog Current managed definitions, including already loaded ones.
  * @param {{groups: {server: string, names: {name: string}[]}[], unattributed: object[]}} grouped
- * @param {(server: string) => string} [instructionsOf] Actual already-present publisher instructions.
+ * @param {(server: string) => string} [instructionsOf] Current publisher text or its pre-shadow source cache.
  * @returns {{text: string, count: number, chars: number}}
  */
 export function capabilityCues(catalog, grouped, instructionsOf = () => '') {
@@ -42,8 +81,8 @@ export function capabilityCues(catalog, grouped, instructionsOf = () => '') {
   let count = 0
   const sources = [{ heading: '### Host, plugin and unattributed tools', tools: grouped.unattributed, repeat: true }]
   for (const group of grouped.groups) {
-    // Presence is still conservative deduplication, not a quality assessment; browse never suppresses these.
-    if (instructionsOf(group.server).trim() !== '') continue
+    const sourceCovered = instructionsSummary(instructionsOf(group.server), group.server) !== ''
+    if (sourceCovered) continue
     sources.push({ heading: `### MCP ${JSON.stringify(group.server)} — example, not exhaustive`, tools: group.names, repeat: false })
   }
   for (const source of sources) { source.iterator = source.tools[Symbol.iterator](); source.lines = [] }

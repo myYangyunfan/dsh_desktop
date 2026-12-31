@@ -245,18 +245,7 @@ export function withdrawStaleDiscoveredSdkSections(sections, activeSections, con
   return [...list, ...withdrawals]
 }
 
-/**
- * 从宿主 `render([schema], programFormat)` 的输出里提取两个 declaration merging 块。
- *
- * 严格校验 0 缩进锚点与空块：格式不符返回 `undefined`，由调用方回退单段 `trimSdkText`。
- * **纯函数**：不猜语言、不尝试修复宿主文本。
- *
- * @param {string} singleSdkText
- * @returns {string|undefined}
- */
-export function extractSdkToolFragment(singleSdkText) {
-  if (typeof singleSdkText !== 'string' || singleSdkText === '') return undefined
-  const lines = singleSdkText.split(/\r?\n/)
+function extractLegacyToolFragment(lines) {
   const argsStart = lines.indexOf('interface ToolArgsMap {')
   const outputStart = lines.indexOf('interface ToolOutputMap {')
   if (argsStart < 0 || outputStart < 0) return undefined
@@ -268,27 +257,160 @@ export function extractSdkToolFragment(singleSdkText) {
   if (lines[outputEnd + 1] !== '' || lines[outputEnd + 2] !== 'type ToolName = keyof ToolOutputMap') return undefined
   const argsBlock = lines.slice(argsStart, argsEnd + 1).join('\n')
   const outputBlock = lines.slice(outputStart, outputEnd + 1).join('\n')
-  return `${argsBlock}\n\n${outputBlock}`
+  return { kind: 'declaration-maps', text: `${argsBlock}\n\n${outputBlock}` }
+}
+
+const SDK_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+const SECTION_HEADING_PREFIX = 'Available `run_code` tool `'
+
+function headingForTool(name) {
+  const display = String(name).replace(/\s+/g, ' ').trim().replaceAll('`', '\\`')
+  return `${SECTION_HEADING_PREFIX}${display}\`:`
+}
+
+function bindingPrefixForTool(name) {
+  return SDK_IDENTIFIER.test(name)
+    ? `tools.${name}: `
+    : `tools[${JSON.stringify(name)}]: `
+}
+
+function sectionPrefixForTool(schema) {
+  const heading = headingForTool(schema.name)
+  const description = String(schema.description ?? '').replace(/\s+/g, ' ').trim().replace(/^(?:#|```)/, '\\$&')
+  return description.length > 0 ? `${heading}\n\n${description}` : heading
+}
+
+function compareToolNames(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function sectionedSdkParts(hostText) {
+  if (typeof hostText !== 'string' || hostText === '') return undefined
+  const lines = hostText.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n')
+  const starts = []
+  for (let index = 0; index < lines.length; index += 1) {
+    if (lines[index].startsWith(SECTION_HEADING_PREFIX) && lines[index].endsWith(':')) starts.push(index)
+  }
+  if (starts.length === 0) return { preamble: lines.join('\n'), blocks: [] }
+  if (starts[0] !== 0 && (starts[0] < 2 || lines[starts[0] - 1] !== '')) return undefined
+  const blocks = []
+  for (let index = 0; index < starts.length; index += 1) {
+    const start = starts[index]
+    const next = starts[index + 1]
+    if (next !== undefined && (next < 2 || lines[next - 1] !== '')) return undefined
+    const blockLines = lines.slice(start, next === undefined ? lines.length : next - 1)
+    const fence = blockLines.indexOf('```ts')
+    if (fence < 2 || blockLines.at(-1) !== '```') return undefined
+    if (blockLines.filter((line) => line === '```ts').length !== 1) return undefined
+    if (blockLines.filter((line) => line === '```').length !== 1) return undefined
+    const code = blockLines.slice(fence + 1, -1).join('\n')
+    if (!code.startsWith('tools.') && !code.startsWith('tools[')) return undefined
+    blocks.push({
+      heading: blockLines[0],
+      prefix: blockLines.slice(0, fence).join('\n'),
+      text: blockLines.join('\n'),
+      code,
+    })
+  }
+  return {
+    preamble: starts[0] === 0 ? '' : lines.slice(0, starts[0] - 1).join('\n'),
+    blocks,
+  }
 }
 
 /**
- * 包装单个已发现工具段的正文。片段来自 {@link extractSdkToolFragment}。
- * @param {string} name
- * @param {string} fragment
- * @returns {string}
+ * 从 0.4 的权威 `tools:sdk` 原文拆出公共前言、逐工具 section 与签名。
+ * 输入 schema 只用于核对宿主排序和工具名，不从 schema 重渲染；因此不会复制宿主的
+ * confinement/投影逻辑。文本或顺序不符时返回 `undefined`，由调用方走安全回退。
+ *
+ * @param {string} hostText
+ * @param {readonly object[]} schemas
+ * @returns {{preamble: string, sections: Map<string, string>, signatures: Map<string, string>}|undefined}
  */
-export function renderDiscoveredSdkSection(name, fragment) {
+export function parseSectionedSdk(hostText, schemas) {
+  if (!Array.isArray(schemas)) return undefined
+  const parsed = sectionedSdkParts(hostText)
+  if (parsed === undefined || parsed.blocks.length !== schemas.length) return undefined
+  if (schemas.length === 0) {
+    return { preamble: parsed.preamble, sections: new Map(), signatures: new Map() }
+  }
+  if (parsed.preamble === '') return undefined
+  const ordered = [...schemas].sort((left, right) => compareToolNames(left?.name, right?.name))
+  const sections = new Map()
+  const signatures = new Map()
+  for (let index = 0; index < ordered.length; index += 1) {
+    const schema = ordered[index]
+    const block = parsed.blocks[index]
+    if (typeof schema?.name !== 'string' || sections.has(schema.name)) return undefined
+    if (block.heading !== headingForTool(schema.name)) return undefined
+    if (block.prefix !== sectionPrefixForTool(schema)) return undefined
+    const prefix = bindingPrefixForTool(schema.name)
+    if (!block.code.startsWith(prefix) || block.code.length === prefix.length) return undefined
+    sections.set(schema.name, block.text)
+    signatures.set(schema.name, block.code.slice(prefix.length))
+  }
+  return { preamble: parsed.preamble, sections, signatures }
+}
+
+function extractSectionedToolPresentation(lines) {
+  const parsed = sectionedSdkParts(lines.join('\n'))
+  if (parsed === undefined || parsed.blocks.length !== 1) return undefined
+  return { kind: 'tool-sections', text: parsed.blocks[0].text }
+}
+
+/**
+ * 识别宿主单工具 SDK 文本。0.3 是 declaration maps；0.4 起是逐工具 fenced 段。
+ * 格式不符返回 `undefined`，由调用方回退单段 `trimSdkText`，不猜也不修文本。
+ *
+ * @param {string} singleSdkText
+ * @returns {{kind: 'declaration-maps'|'tool-sections', text: string}|undefined}
+ */
+export function extractSdkToolPresentation(singleSdkText) {
+  if (typeof singleSdkText !== 'string' || singleSdkText === '') return undefined
+  const lines = singleSdkText.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n')
+  return extractLegacyToolFragment(lines) ?? extractSectionedToolPresentation(lines)
+}
+
+/**
+ * 提取单工具可独立下发的 SDK 片段。
+ *
+ * 0.3 返回两个 declaration merging 块；0.4 起返回该工具的完整 fenced section。
+ * 严格校验结构，格式不符返回 `undefined`。**纯函数**：不猜语言、不修复宿主文本。
+ *
+ * @param {string} singleSdkText
+ * @returns {string|undefined}
+ */
+export function extractSdkToolFragment(singleSdkText) {
+  return extractSdkToolPresentation(singleSdkText)?.text
+}
+
+/**
+ * 包装单个已发现工具段。片段来自宿主对单工具 schema 的真实渲染。
+ * @param {string} name
+ * @param {string} singleSdkText
+ * @returns {string|undefined}
+ */
+export function renderDiscoveredSdkSection(name, singleSdkText) {
+  const presentation = extractSdkToolPresentation(singleSdkText)
+  if (presentation === undefined) return undefined
+  if (presentation.kind === 'tool-sections') {
+    return [
+      `Loaded deferred SDK binding for \`${name}\` (uses the shared declarations above):`,
+      '',
+      presentation.text,
+    ].join('\n')
+  }
   return [
     `Loaded deferred SDK binding for \`${name}\` (extends \`ToolArgsMap\` and \`ToolOutputMap\` above):`,
     '',
     '```ts',
-    fragment,
+    presentation.text,
     '```',
   ].join('\n')
 }
 
 /**
- * 0.3 PTC 的拆段决策。**纯函数**：同样输入同样输出，不发请求、不做缓存。
+ * PTC 的拆段决策。**纯函数**：同样输入同样输出，不发请求、不做缓存。
  *
  * 顺序即正确性：
  * 1. 无 schema / 渲染抛错 / 全集自检不符 → 交由调用方沿用宿主原文；
@@ -297,8 +419,8 @@ export function renderDiscoveredSdkSection(name, fragment) {
  *    由调用方回退单段 `trimSdkText`；
  * 4. 会话曾 active 但已不再有效的单工具段逐一生成为空文本撤回段。
  *
- * @param {{hostText: string, schemas: object[]|undefined, managed: Map<string, object>|Set<string>, discovered: Map<string, number>|Set<string>, activeSections?: Iterable<string>, render: Function, programFormat?: string, sdkOrder?: number, toolName?: string, requireDiscovery?: boolean, cachedBase?: {fullText: string, baseText: string|null}, renderDiscovered?: (name: string, schema: object) => string|null}} options
- * @returns {{ok: true, baseText: string, sections: object[]}
+ * @param {{hostText: string, schemas: object[]|undefined, managed: Map<string, object>|Set<string>, discovered: Map<string, number>|Set<string>, activeSections?: Iterable<string>, render: Function, programFormat?: string, sdkOrder?: number, toolName?: string, requireDiscovery?: boolean, cachedBase?: {fullText: string, baseText: string|null}, renderDiscovered?: (name: string, schema: object, hostSection?: string) => string|null}} options
+ * @returns {{ok: true, baseText: string, sections: object[], signatures?: Map<string, string>}
  *         | {ok: false, reason: 'no-schemas'|'premise-mismatch'|'render-threw'|'split-unsupported', fullText?: string, baseText?: string}}
  */
 export function splitSdkSections({
@@ -320,6 +442,8 @@ export function splitSdkSections({
 
   const managedNames = new Set(namesOf(managed))
   const discoveredNames = new Set(namesOf(discovered))
+  const schemaByName = new Map()
+  for (const schema of schemas) if (typeof schema?.name === 'string') schemaByName.set(schema.name, schema)
   const renderBase = (fullText) => {
     try {
       if (managedNames.size > 0) {
@@ -335,8 +459,43 @@ export function splitSdkSections({
       return { ok: false }
     }
   }
+  const sectioned = parseSectionedSdk(hostText, schemas)
   let baseText
-  if (cachedBase !== undefined) {
+  let sectionedSections
+  let signatures
+  if (sectioned !== undefined) {
+    const kept = schemas.filter((schema) => !managedNames.has(schema?.name)
+      && !(managedNames.size === 0 && typeof toolName === 'string' && schema?.name === toolName))
+    const keptSections = [...kept]
+      .sort((left, right) => compareToolNames(left?.name, right?.name))
+      .map((schema) => sectioned.sections.get(schema.name))
+    if (keptSections.some((section) => typeof section !== 'string')) {
+      return { ok: false, reason: 'split-unsupported', fullText: hostText }
+    }
+    const cacheMatches = cachedBase !== undefined
+      && cachedBase !== null
+      && typeof cachedBase === 'object'
+      && cachedBase.fullText === hostText
+    const cached = cacheMatches && typeof cachedBase.baseText === 'string' ? cachedBase.baseText : undefined
+    if (cached !== undefined) {
+      baseText = cached
+    } else {
+      let preamble = sectioned.preamble
+      if (schemas.some((schema) => schema?.name === 'bash') && !kept.some((schema) => schema?.name === 'bash')) {
+        let empty
+        try { empty = renderWith([]) } catch { return { ok: false, reason: 'render-threw' } }
+        const parsedEmpty = parseSectionedSdk(empty, [])
+        if (parsedEmpty === undefined) return { ok: false, reason: 'split-unsupported', fullText: hostText }
+        preamble = parsedEmpty.preamble
+      }
+      baseText = keptSections.length === 0 ? preamble : [preamble, ...keptSections].join('\n\n')
+    }
+    if (cachedBase !== undefined && !cacheMatches) {
+      return { ok: false, reason: 'premise-mismatch', fullText: hostText, baseText }
+    }
+    sectionedSections = sectioned.sections
+    signatures = sectioned.signatures
+  } else if (cachedBase !== undefined) {
     if (cachedBase === null || typeof cachedBase !== 'object' || cachedBase.fullText !== hostText) {
       return { ok: false, reason: 'premise-mismatch' }
     }
@@ -365,8 +524,6 @@ export function splitSdkSections({
     baseText = base.text
   }
 
-  const schemaByName = new Map()
-  for (const schema of schemas) if (typeof schema?.name === 'string') schemaByName.set(schema.name, schema)
   const validNames = [...discoveredNames]
     .filter((name) => managedNames.has(name) && schemaByName.has(name))
     .sort(compareCodeUnits)
@@ -375,7 +532,21 @@ export function splitSdkSections({
   const unsupported = () => ({ ok: false, reason: 'split-unsupported', fullText: hostText, baseText })
   for (const name of validNames) {
     let sectionText
-    if (typeof renderDiscovered === 'function') {
+    if (sectionedSections !== undefined) {
+      const hostSection = sectionedSections.get(name)
+      if (typeof hostSection !== 'string') return unsupported()
+      if (typeof renderDiscovered === 'function') {
+        try {
+          sectionText = renderDiscovered(name, schemaByName.get(name), hostSection)
+        } catch {
+          return unsupported()
+        }
+        if (typeof sectionText !== 'string') return unsupported()
+      } else {
+        sectionText = renderDiscoveredSdkSection(name, hostSection)
+        if (sectionText === undefined) return unsupported()
+      }
+    } else if (typeof renderDiscovered === 'function') {
       try {
         sectionText = renderDiscovered(name, schemaByName.get(name))
       } catch {
@@ -386,9 +557,8 @@ export function splitSdkSections({
       let single
       try { single = renderWith([schemaByName.get(name)]) } catch { return unsupported() }
       if (typeof single !== 'string') return unsupported()
-      const fragment = extractSdkToolFragment(single)
-      if (fragment === undefined) return unsupported()
-      sectionText = renderDiscoveredSdkSection(name, fragment)
+      sectionText = renderDiscoveredSdkSection(name, single)
+      if (sectionText === undefined) return unsupported()
     }
     sections.push({
       name: `${SDK_DISCOVERED_PREFIX}${name}`,
@@ -427,5 +597,10 @@ export function splitSdkSections({
     })
   }
   sections.sort((left, right) => compareCodeUnits(left.name, right.name))
-  return { ok: true, baseText, sections }
+  return {
+    ok: true,
+    baseText,
+    sections,
+    ...(signatures === undefined ? {} : { signatures }),
+  }
 }

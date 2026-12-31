@@ -148,28 +148,92 @@ function bareHost(hostname) {
   return String(hostname).replace(/^\[/, "").replace(/\]$/, "");
 }
 
+/** Default short TTL for in-process DNS resolution caching (addresses only, never policy verdicts). */
+export const DEFAULT_DNS_CACHE_TTL_MS = 30_000;
+const DEFAULT_DNS_CACHE_MAX = 256;
+const dnsCache = new Map();
+const inflightDns = new Map();
+
+/** Clears the shared in-process DNS cache (useful for tests and diagnostics). */
+export function clearDnsCache() {
+  dnsCache.clear();
+  inflightDns.clear();
+}
+
+function cacheKeyFor(host, family) {
+  const f = family === 4 || family === 6 ? family : 0;
+  return `${host.toLowerCase()}|${f}`;
+}
+
+function readCachedDns(key, ttlMs) {
+  if (!(ttlMs > 0)) return null;
+  const hit = dnsCache.get(key);
+  if (!hit) return null;
+  if (Date.now() >= hit.expiresAt) {
+    dnsCache.delete(key);
+    return null;
+  }
+  return hit.addresses;
+}
+
+function writeCachedDns(key, addresses, ttlMs) {
+  if (!(ttlMs > 0) || !Array.isArray(addresses) || addresses.length === 0) return;
+  if (dnsCache.size >= DEFAULT_DNS_CACHE_MAX && !dnsCache.has(key)) {
+    const oldest = dnsCache.keys().next().value;
+    if (oldest !== undefined) dnsCache.delete(oldest);
+  }
+  dnsCache.set(key, { addresses, expiresAt: Date.now() + ttlMs });
+}
+
+/**
+ * Resolves `host` with short-TTL caching and in-flight singleflight deduplication.
+ * Caches raw `{ address, family }[]` only — never policy decisions, so every caller
+ * still checks `isPublicAddress` with its own `allowedCidrs`.
+ */
+function lookupAddressesCached(host, options, ttlMs) {
+  const family = options?.family === 4 || options?.family === 6 ? options.family : 0;
+  const key = cacheKeyFor(host, family);
+  const cached = readCachedDns(key, ttlMs);
+  if (cached !== null) return Promise.resolve(cached);
+  const pending = inflightDns.get(key);
+  if (pending) return pending;
+  const lookupOptions = family ? { ...options, family, all: true } : { ...options, all: true };
+  const promise = dns.promises
+    .lookup(host, lookupOptions)
+    .then((result) => {
+      const list = Array.isArray(result) ? result : [result];
+      writeCachedDns(key, list, ttlMs);
+      return list;
+    })
+    .finally(() => {
+      inflightDns.delete(key);
+    });
+  inflightDns.set(key, promise);
+  return promise;
+}
+
 /** dns.lookup replacement that refuses to connect to private addresses (redirects included). */
-export function makeSafeLookup(allowedCidrs = []) {
+export function makeSafeLookup(allowedCidrs = [], { cacheTtlMs = DEFAULT_DNS_CACHE_TTL_MS } = {}) {
   const allowedList = buildAllowedList(allowedCidrs);
   return function lookup(hostname, options, callback) {
     const host = bareHost(hostname);
-    dns.lookup(host, { ...options, all: true }, (error, addresses) => {
-      if (error) {
+    lookupAddressesCached(host, options, cacheTtlMs).then(
+      (list) => {
+        const blocked = list.find((entry) => !isPublicAddress(entry.address, { allowedList }));
+        if (blocked) {
+          callback(new Error(`SSRF blocked: ${host} resolves to private address ${blocked.address}`));
+          return;
+        }
+        if (options?.all) {
+          callback(null, list);
+          return;
+        }
+        callback(null, list[0]?.address, list[0]?.family);
+      },
+      (error) => {
         callback(error);
-        return;
-      }
-      const list = Array.isArray(addresses) ? addresses : [];
-      const blocked = list.find((entry) => !isPublicAddress(entry.address, { allowedList }));
-      if (blocked) {
-        callback(new Error(`SSRF blocked: ${host} resolves to private address ${blocked.address}`));
-        return;
-      }
-      if (options?.all) {
-        callback(null, list);
-        return;
-      }
-      callback(null, list[0]?.address, list[0]?.family);
-    });
+      },
+    );
   };
 }
 
@@ -179,7 +243,10 @@ export const safeLookup = makeSafeLookup();
  * Reject URLs that are not http(s) and hosts that resolve (or literally point)
  * to a private address. A custom lookup is allowed for tests.
  */
-export async function assertPublicUrl(rawUrl, { lookup = dns.promises.lookup, allowedCidrs = [] } = {}) {
+export async function assertPublicUrl(
+  rawUrl,
+  { lookup = dns.promises.lookup, allowedCidrs = [], cacheTtlMs = DEFAULT_DNS_CACHE_TTL_MS } = {},
+) {
   let target;
   try {
     target = new URL(String(rawUrl ?? ""));
@@ -198,7 +265,10 @@ export async function assertPublicUrl(rawUrl, { lookup = dns.promises.lookup, al
   }
   let addresses;
   try {
-    addresses = await lookup(host, { all: true });
+    addresses =
+      lookup === dns.promises.lookup && cacheTtlMs > 0
+        ? await lookupAddressesCached(host, { all: true }, cacheTtlMs)
+        : await lookup(host, { all: true });
   } catch {
     throw new Error(`cannot resolve host "${host}"`);
   }

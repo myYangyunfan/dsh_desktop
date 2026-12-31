@@ -22,8 +22,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** 服务名形态：字母/数字/下划线/连字符（cordis 服务 id 实测全为此形）。 */
-const SERVICE_NAME = '[A-Za-z][\\w$-]*';
+/** 服务名形态：字母/数字/下划线/连字符/冒号（0.4.0 起 timer 服务为 std:timer）。 */
+const SERVICE_NAME = '[A-Za-z][\\w$:-]*';
 
 const PROVIDE_PATTERNS = [
   // class extends Service { constructor(ctx){ super(ctx, "connection") } }

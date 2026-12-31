@@ -1248,4 +1248,357 @@ export const WHATS_NEW = [
       },
     ],
   },
+  {
+    version: '2.0.3',
+    items: [
+      {
+        text: {
+          zh: '**插件详情页支持中、英、俄本地化**：插件页现在按 DSH 界面语言显示标题、简介和对应的使用指南；俄语用户可直接阅读俄文 README，其他语言按 DSH 的回退规则选择说明文档',
+          en: '**Plugin details are localized in Chinese, English and Russian**: the plugin page now shows a localized title, summary and matching guide for the DSH interface language; Russian users can read the Russian README, while other languages follow DSH document fallback',
+        },
+        where: { zh: '插件管理 → dsh-toolbox-ui 详情', en: 'Plugins → dsh-toolbox-ui details' },
+      },
+    ],
+  },
+  {
+    version: '2.0.4',
+    items: [
+      {
+        text: {
+          zh: '**DSH 0.3 Computer Use 说明按需加载（Issue #32）**：`cua_run_code` 设为按需后，首次请求不再携带完整桌面 API 手册；发现后下一次顶层请求先收到宿主原版说明，再允许桌面调用。不会改变授权、审批或沙箱',
+          en: '**DSH 0.3 Computer Use guidance loads on demand (Issue #32)**: with `cua_run_code` set to on demand, the initial request no longer carries the full desktop API manual; after discovery, the next top-level request receives the Host’s original guidance before desktop calls are allowed. Authorization, approval and sandbox behavior are unchanged',
+        },
+        where: { zh: '工具页按需策略 → DSH 0.3 CUA 会话', en: 'On-demand policy on the Tools page → DSH 0.3 CUA sessions' },
+      },
+    ],
+  },
+  {
+    version: '2.0.5',
+    items: [
+      {
+        text: {
+          zh: '**工具搜索只使用当前 Agent 实际允许的工具**：修复过滤型 Native root 的项目 MCP 注册/撤销循环，并让父作用域、隐藏后的限制、complete Persona、无配置会话和 PTC 实际入口共同决定可发现内容；不会再返回不可调用工具的参数，也不会把已禁用的入口当作可搜索目标',
+          en: '**ToolSearch uses only tools actually allowed for the current Agent**: fixed the filtered Native-root project MCP registration/withdrawal loop, and made parent scope, hidden restrictions, complete Personas, configless sessions and the actual PTC entry jointly determine what can be discovered. Unavailable tools no longer return parameters, and a disabled entry is no longer advertised as searchable',
+        },
+        where: {
+          zh: '工具页「按需」策略 → 项目 MCP、子 Agent、Persona 与 PTC 会话',
+          en: 'On-demand policy on the Tools page → project MCP, subagents, Personas and PTC sessions',
+        },
+      },
+      {
+        text: {
+          zh: '**Computer Use 说明按真实准入放行**：只有本会话已经实际收到宿主原版完整说明，才允许执行按需 CUA；说明未到时拒绝提前调用并指出下一步，已经发现但说明还在等待时不会误叫你重复搜索。卸载、provider 替换、重装与入口变化会清理旧状态',
+          en: '**Computer Use guidance is released only after real admission**: an on-demand CUA call is allowed only after the current session has actually received the Host’s complete original guidance. Calls before admission are refused with the correct next step, while a tool already discovered but still awaiting guidance no longer tells you to search again. Unload, provider replacement, reinstall and entry changes clear stale state',
+        },
+        where: {
+          zh: '工具页按需策略 → DSH 0.3 Computer Use 会话',
+          en: 'On-demand policy on the Tools page → DSH 0.3 Computer Use sessions',
+        },
+      },
+      {
+        text: {
+          zh: '**工具搜索入口、统计与客户端文案使用同一事实**：工具页、上下文统计和提示现在识别运行时实际注册的搜索名称；第三方同名工具不会被误算为 ToolSearch，官方入口换名后 Native、PTC、失败结果与旧历史仍按调用身份正确归类',
+          en: '**The ToolSearch entry, statistics and client copy share one source of fact**: the Tools page, context statistics and guidance now use the search name actually registered by the runtime. A third-party tool with the same name is not miscounted as ToolSearch, and renamed official entries remain correctly classified across Native, PTC, failed calls and older history',
+        },
+        where: {
+          zh: '工具页、上下文页与搜索提示',
+          en: 'Tools page, Context page and search guidance',
+        },
+      },
+    ],
+  },
+  {
+    version: '2.1.0',
+    items: [
+      {
+        text: {
+          zh: '**MCP 服务器说明跟随加载策略（Issue #37）**：把全局或 Profile 服务器设为按需后，它的服务器说明也会等到该服务器有工具被发现才进入提示词；发现后下一次顶层请求恢复宿主原文，之后不再重复。目录仍保留服务器名、工具数与一句用途；常驻服务器与项目连接不受影响',
+          en: '**MCP server instructions follow the loading policy (Issue #37)**: with a global or profile server set to on demand, its server instructions now wait until one of that server’s tools is discovered; the next top-level request receives the Host’s original text, once. The catalog still shows the server name, tool count and one-line purpose; resident servers and project connections are unaffected',
+        },
+        where: {
+          zh: '工具页「按需」策略 → DSH 0.3 的全局/Profile MCP 会话',
+          en: 'On-demand policy on the Tools page → DSH 0.3 global/profile MCP sessions',
+        },
+      },
+      {
+        text: {
+          zh: '**两个项目 MCP 同时连接不再撞名（Issue #38）**：修复宿主共享资源工具被算进每条项目连接导致的「read_mcp_resource 已注册」冲突、工具数虚高与资源工具被错误投射；两台服务器在面板与会话里各自只出现自己的工具',
+          en: '**Two project MCPs no longer collide (Issue #38)**: fixed the Host’s shared resource tools being counted as each project connection’s own, which caused “read_mcp_resource is already registered”, inflated tool counts and wrongly projected resource tools. Each server now exposes only its own tools in the panel and in the session',
+        },
+        where: {
+          zh: '项目 MCP 连接卡片与「工具」详情',
+          en: 'Project MCP connection cards and their Tools details',
+        },
+      },
+      {
+        text: {
+          zh: '**项目工具的按需隐藏从首轮请求起生效**：项目 MCP 的加载策略现在在第一次工具投射前就位，deferred 工具不会先在首个请求里被声明、等发现后再撤销；面板与会话从首轮起报告同一批工具',
+          en: '**Project-tool deferral now holds from the first request**: a project MCP’s loading policy is in place before the first tool projection, so deferred tools are no longer declared in the first request and removed after discovery; the panel and the session report the same tools from the first turn',
+        },
+        where: {
+          zh: '项目 MCP → 工具加载策略',
+          en: 'Project MCP → tool loading policy',
+        },
+      },
+      {
+        text: {
+          zh: '**MCP 市场新增 Health Vietnam（共 48 条）**：循证健康百科、检验参考范围、WHO 亚太临床计算器、健康测验与越南医疗目录，12 个只读工具、免密可用；条目如实标注每日限流与隐私边界',
+          en: '**New in the MCP market: Health Vietnam (48 entries total)**: evidence-based health encyclopedia, lab reference ranges, WHO Asia-Pacific clinical calculators, health quizzes and a Vietnam healthcare directory — 12 read-only tools, no key required; the card states the daily rate limit and privacy boundary',
+        },
+        where: {
+          zh: 'MCP 市场 → AI 与知识',
+          en: 'MCP market → AI & knowledge',
+        },
+      },
+    ],
+  },
+  {
+    version: '2.2.0',
+    items: [
+      {
+        text: {
+          zh: '**内置 Output Compactor（纯 Rust/WASM）**：新增「精简」能力，内置 28 个输出压缩过滤器，纯 Rust/WASM 核心随包预编译，不依赖外部 CLI、Rust 或 RTK；提供关闭、仅记录（Shadow）、启用三种模式，默认关闭，只在工具执行后按白名单过滤器处理输出，不改变命令、权限、审批或沙箱，也不触碰 read 与文件读取命令',
+          en: '**Built-in Output Compactor (pure Rust/WASM)**: a new "Slim" capability with 28 built-in output-compaction filters and a precompiled pure Rust/WASM core — no external CLI, Rust toolchain or RTK required. Off, Shadow and Active modes; off by default; only post-execute output is processed by whitelisted filters, leaving commands, permissions, approvals, sandboxing, read and file-reading tools untouched',
+        },
+        where: {
+          zh: '工具箱面板的「精简」页',
+          en: 'The "Slim" tab in the toolbox panel',
+        },
+      },
+      {
+        text: {
+          zh: '**无损 TOON 表格化（mcp__* 与 JSON）**：把纯文本 mcp__* 与结构化 JSON 中的均匀对象数组转为严格可逆的 TOON 表格，保留图片块；只在达到 3 行阈值且确实更小时替换，无损结果不写旁存',
+          en: '**Lossless TOON tabulation (mcp__* and JSON)**: uniform object arrays in plain-text mcp__* results and structured JSON become strictly reversible TOON tables while image blocks are preserved; replacement happens only at the 3-row threshold when the result is actually smaller, and lossless TOON writes no sidecar',
+        },
+        where: {
+          zh: '「精简」页 → 结构化数据 → json-toon-v1',
+          en: 'Slim → Structured data → json-toon-v1',
+        },
+      },
+      {
+        text: {
+          zh: '**原文旁存、按范围召回与每日节省**：启用模式下压缩前按会话旁存原文，注册 output_recall 按范围取回（缺失或过期会明确报错，不伪造原文）；审计持久化到本地，并在「精简」页显示 14 天每日节省 Token 柱状图、运行统计与旁存占用',
+          en: '**Original-output sidecars, scoped recall and daily savings**: in Active mode the original output is sidecar-stored per session before compaction, and output_recall fetches bounded ranges (missing or expired entries fail explicitly instead of faking content). The audit log persists locally, and the Slim page shows a 14-day daily saved-token chart, runtime stats and sidecar usage',
+        },
+        where: {
+          zh: '「精简」页 → 运行统计 / 原文旁存与召回',
+          en: 'Slim → runtime stats / sidecar and recall',
+        },
+      },
+      {
+        text: {
+          zh: '**DSH 支持窗口：0.3.0-rc.3 ～ 0.4.0-alpha.1**：下限收口到 0.3.0-rc.3（移除 0.3.0-rc.2 的跳过分支），上限覆盖 0.4.0-alpha.1；同一版本已验证 0.3.0-rc.3、0.3.0-rc.5 与 0.4.0-alpha.1（含 Cordis/Loader 4.2.2-alpha.3 / 1.2.2-alpha.3），更早宿主继续使用 2.1.0 或 1.16.4',
+          en: '**DSH support window: 0.3.0-rc.3 through 0.4.0-alpha.1**: the floor is now 0.3.0-rc.3 (removing the 0.3.0-rc.2 skip branches) and the ceiling covers 0.4.0-alpha.1. The same package is verified on 0.3.0-rc.3, 0.3.0-rc.5 and 0.4.0-alpha.1 (including Cordis/Loader 4.2.2-alpha.3 / 1.2.2-alpha.3); older hosts stay on 2.1.0 or 1.16.4',
+        },
+      },
+    ],
+  },
+  {
+    version: '2.3.0',
+    items: [
+      {
+        text: {
+          zh: '**双主题工作室界面与左侧导航**：面板升级为跟随 DSH 明暗模式的双主题工作室视觉（清晰表面层级、描边与克制的语义色），宽屏改为左侧导航导轨、窄屏回落顶部条；后端逻辑与 RPC 契约保持不变',
+          en: '**Dual-theme studio UI and left navigation**: the panel now follows DSH light/dark mode with a layered studio surface hierarchy, crisp borders and restrained semantic accents. Wide layouts use a left navigation rail that collapses into a top strip on narrow screens; backend logic and RPC contracts are unchanged',
+        },
+        where: {
+          zh: '工具箱面板全页面',
+          en: 'All toolbox panel tabs',
+        },
+      },
+      {
+        text: {
+          zh: '**统一自定义下拉与问号帮助提示**：所有原生 select（MCP 筛选/预设/市场、技能状态、工具分组、复制目标等）统一为自定义主题弹层；长说明收进标签旁的 ? 提示，工具页「搜索设置」改为标签在上、控件在下的单行布局，不再折成竖排',
+          en: '**Custom selects and help tooltips**: every native select (MCP filters, presets, market scope/sort, skill status, tool group join, copy target, and more) is replaced by a themed custom Select popover. Long explanations move into ? tooltip markers, and Tools → Search settings stacks single-line labels above controls so they never squeeze into vertical text',
+        },
+        where: {
+          zh: 'MCP / 技能 / 工具页',
+          en: 'MCP, Skills, and Tools tabs',
+        },
+      },
+      {
+        text: {
+          zh: '**精简页默认折叠与界面细节修正**：精简页所有过滤器分类默认折叠，长描述与估算说明收进 ? 提示；修复技能删除菜单过宽与单选选中态；MCP 标题栏「导入 MCP」与「导出」成对常驻并带图标，空列表也能导出 { "mcpServers": {} } 模板',
+          en: '**Compact Slim defaults and UI polish**: Compactor filter categories now start collapsed and verbose descriptions/estimation notes live in ? tooltips. Fixed the oversized skill-delete menu row and radio selection styles; MCP Import and Export stay paired with icons in the header, and an empty profile can still export a { "mcpServers": {} } template',
+        },
+        where: {
+          zh: '精简页 / 技能详情 / MCP 标题栏',
+          en: 'Slim tab, skill details, MCP header',
+        },
+      },
+      {
+        text: {
+          zh: '**DSH 支持窗口：0.3.0-rc.4 ～ 0.4.0-alpha.1**：支持下限从 0.3.0-rc.3 提升到 0.3.0-rc.4，CI 宿主矩阵验证 0.3.0-rc.4、0.3.0-rc.5 与 0.4.0-alpha.1；仍停留在 0.3.0-rc.3 的用户可继续使用 2.2.0',
+          en: '**DSH support window: 0.3.0-rc.4 through 0.4.0-alpha.1**: raised the lower bound from 0.3.0-rc.3 to 0.3.0-rc.4; the CI host matrix verifies 0.3.0-rc.4, 0.3.0-rc.5 and 0.4.0-alpha.1. Users still on 0.3.0-rc.3 can stay on 2.2.0',
+        },
+        where: {
+          zh: '安装与兼容性',
+          en: 'Installation and compatibility',
+        },
+      },
+    ],
+  },
+  {
+    version: '2.4.0',
+    items: [
+      {
+        text: {
+          zh: '**项目发现、隔离与写入复核修复**：同一包支持 `0.3.0-rc.4`、`0.3.0-rc.5`、`0.4.0-alpha.2`、`0.4.0-alpha.3`、`0.4.0-rc.1` 五个精确宿主；按公开宿主 API 解析项目主目录，项目 MCP 与 Skill 使用同一登记表和独立目标，同名条目不串项目。写入在排队、锁内和提交前复核授权，迁移或注销后不会改投旧目录、其他项目或全局；共享目录明确提示，失败列表可重试，迟到的 Skill 响应不会覆盖当前选择',
+          en: '**Project discovery, isolation and write revalidation**: one package supports the five exact hosts `0.3.0-rc.4`, `0.3.0-rc.5`, `0.4.0-alpha.2`, `0.4.0-alpha.3` and `0.4.0-rc.1`. Project roots are resolved through the public host API, and project MCP and skills share one registry snapshot while keeping independent targets, so same-named entries never cross projects. Writes revalidate authorization before queuing, inside the lock and immediately before commit; migration or removal never redirects a write to the old directory, another project or global scope. Shared directories are called out explicitly, failed lists can be retried, and late skill responses cannot overwrite the current selection',
+        },
+        where: {
+          zh: 'MCP / 技能 / 项目列表',
+          en: 'MCP, Skills and project lists',
+        },
+      },
+      {
+        text: {
+          zh: '**搜索结果与文件清单更紧凑**：`rg`、`git grep`、`Select-String`、`grep` 的搜索命中按文件合并重复路径，`git ls-files`、`git ls-tree`、`rg --files` 的清单共用连续目录前缀，最多可少一半以上展示字节，同时保留行列号、标记、顺序、换行与全部正文。结果可逐字节还原，不写原文缓存；来源不明、显式 Git 格式、受保护或歧义输出保持原样',
+          en: '**More compact search results and file lists**: `rg`, `git grep`, `Select-String` and `grep` hits are grouped per file with repeated paths merged, and `git ls-files`, `git ls-tree` and `rg --files` lists share common contiguous directory prefixes — often half the displayed bytes or less — while keeping line and column numbers, markers, order, line endings and all content. Results restore byte-for-byte with no raw-output cache; unknown sources, explicit Git formats, protected inputs and ambiguous output stay untouched',
+        },
+        where: {
+          zh: '精简 → 开启精简',
+          en: 'Slim → Turn on slimming',
+        },
+      },
+      {
+        text: {
+          zh: '**配置同步、安全保护与可恢复回读**：多窗口同时改设置时，保存会核对打开面板时的快照与磁盘配置，冲突时刷新到对方的最新状态而不是覆盖；显式同步、关闭和失败回滚都有明确提示。来源判断按确认的命令语义匹配，无法确认的读取包装、显式 Git 格式和环境覆盖保持原文。原文按会话保留，支持按范围回读与分页续读；缺失、过期或跨会话会明确失败。实际节省与只观察的预计收益分开统计',
+          en: '**Configuration sync, source protection and recoverable recall**: when several windows edit settings, saving checks the snapshot from when the panel opened against what is on disk, refreshes to the other window\'s latest state on conflict instead of overwriting it, and reports explicit sync, close and rollback failures. Source classification follows confirmed command semantics: uncertain readers, explicit Git formats and presentation-changing environment overrides stay raw. Originals are kept per session with range-based read-back and paged continuation; missing, expired and cross-session requests fail explicitly. Actual savings and observe-only estimates are counted separately',
+        },
+        where: {
+          zh: '精简 → 运行模式 / 原文回读',
+          en: 'Slim → mode and original read-back',
+        },
+      },
+      {
+        text: {
+          zh: '**精简页更简单直接**：新装默认关闭；点「只观察」先看预计能省多少，点「开启精简」自动启用内置能力并保留原文，不需要了解或配置内部规则。页面只保留四个部分：运行模式、实际节省（或预计节省）、近 14 天趋势、原文回读与清理缓存；内部规则、评估器、估算器与引擎细节不再出现在界面上。升级会保留原有模式与规则设置，中英俄文案同步',
+          en: '**A simpler Slim page**: a fresh install starts off. Choose “Observe only” to preview potential savings, or “Turn on slimming” to enable the built-in capabilities automatically while keeping originals — no need to know or configure internal rules. The page shows just four things: mode, actual savings (or estimated savings), a 14-day trend, and original read-back with cache clearing; internal rules, evaluators, estimators and engine details are no longer shown. Upgrades keep existing mode and rule settings, with copy in Chinese, English and Russian',
+        },
+        where: {
+          zh: '精简',
+          en: 'Slim',
+        },
+      },
+    ],
+  },
+  {
+    version: '2.4.1',
+    items: [
+      {
+        text: {
+          zh: '**顶部模式统一拥有全部内置能力**：「关闭 / 只观察 / 开启精简」现在是唯一日常控制。只观察与开启精简由宿主自动使用当前完整内置能力，升级后无需打开面板、补选规则或二次确认；旧 `filters` 只兼容读取，新保存不再写规则子集',
+          en: '**The top mode owns every built-in capability**: Off, Observe only and Turn on slimming are now the only everyday controls. Observe only and Turn on slimming use the complete current built-in registry in the Host, so upgrades require no panel visit, rule selection or second confirmation; legacy `filters` is read only for compatibility and new saves no longer write a rule subset',
+        },
+        where: {
+          zh: '「精简」→ 运行模式',
+          en: 'Slim → Mode',
+        },
+      },
+      {
+        text: {
+          zh: '**升级迁移不会静默开启明文暂存**：旧 Active 若明确保存过 `recall.enabled: false`，升级后顶部如实显示「只观察」且不新增原文缓存；只有主动点击「开启精简」才授权自动暂存必要原文，重启和其他设置保存不会替你切换',
+          en: '**Upgrade migration never silently enables plaintext storage**: an old Active profile that explicitly saved `recall.enabled: false` appears as Observe only after upgrading and stores no new originals; only explicitly choosing Turn on slimming authorizes automatic plaintext storage, and restarts or unrelated saves never switch it for you',
+        },
+        where: {
+          zh: '「精简」→ 运行模式 / 原文回读',
+          en: 'Slim → Mode / original read-back',
+        },
+      },
+      {
+        text: {
+          zh: '**搜索精简与回读准确性修复**：两空格文件名不再被误认成 Select-String 标记；Node 失败按完整名称唯一匹配；Git 文件与 hunk 先取完整范围再按 16 KiB 分页；负净节省显示为「回读后多用」而不伪造加号',
+          en: '**Search, recall and savings accuracy fixes**: filenames with two leading spaces are no longer mistaken for Select-String markers; Node failures require one exact name; Git files and hunks resolve the full range before 16 KiB paging; negative net savings read “Used more after read-back” instead of showing a false plus sign',
+        },
+        where: {
+          zh: '「精简」→ 实际/预计节省 / 原文回读',
+          en: 'Slim → actual/estimated savings / original read-back',
+        },
+      },
+      {
+        text: {
+          zh: '**关闭与多窗口行为更可靠**：切到关闭会立即停止后续精简、统计、会话评估和回读，并让在途任务在提交前失效，开→关→开也不能复活旧结果；跨窗口冲突不再比较随版本变化的派生规则列表，过期写入继续被拒绝且不会覆盖对方设置',
+          en: '**Reliable Off and multi-window behavior**: choosing Off immediately stops later compaction, statistics, session evaluation and recall, and prevents in-flight work from committing after Off—even Off → On cannot revive stale results. Cross-window conflicts no longer compare the version-dependent derived rule list, while stale writes remain rejected without overwriting the other window',
+        },
+        where: {
+          zh: '「精简」→ 运行模式 / 原文回读',
+          en: 'Slim → Mode / original read-back',
+        },
+      },
+      {
+        text: {
+          zh: '**工具来源分类更准确**：本插件实际注册的回读工具单列「工具箱插件 / 本插件」并显示「回读原文」，不再落入未分组；工具列表继续实时读取宿主当前注册，静态清单只维护用途和短名，未知来源仍诚实保留兜底分组',
+          en: '**Accurate ownership on the Tools page**: the recall tool actually registered by this plugin now has its own Toolbox plugin / This plugin group and the label Read original output instead of appearing ungrouped; the tool list still reads the host’s current registrations live, while the static manifest only supplies purposes and short labels and unknown sources keep their honest fallback group',
+        },
+        where: {
+          zh: '「工具」→ 工具列表',
+          en: 'Tools → tool list',
+        },
+      },
+    ],
+  },
+  {
+    version: '2.4.2',
+    items: [
+      {
+        text: {
+          zh: '**支持 DSH 0.4.0-rc.2**。修复升级 Desktop 后插件被标为不兼容、工具箱无法打开的问题。原来支持的五个宿主版本仍可使用。',
+          en: '**DSH 0.4.0-rc.2 support**. Toolbox now opens after the Desktop upgrade that flagged the plugin as incompatible. All five previously supported host versions remain supported.',
+        },
+      },
+      {
+        text: {
+          zh: '**MCP 请求头跟随界面语言**。详情、编辑表单和显示原值按钮的朗读标签现在支持中、英、俄三种语言，同时修正了俄语提示的语法与间距。',
+          en: '**MCP header labels follow the interface language**. Server details, forms and screen reader labels for reveal buttons now use Chinese, English or Russian. Russian grammar and spacing have also been corrected.',
+        },
+        where: { zh: 'MCP → 服务器详情或编辑', en: 'MCP → Server details or Edit' },
+      },
+    ],
+  },
+  {
+    version: '2.4.3',
+    items: [
+      {
+        text: {
+          zh: '**同名新定义不再继承旧发现**。工具契约变化后会重新经过搜索加载；即使宿主工具视图暂时读取失败，守卫也只放行当前定义身份仍匹配的已发现项。',
+          en: '**A same-named replacement no longer inherits old discovery**. Changed tool contracts must be loaded again, and even while the host tool view is temporarily unreadable the guard allows only discovered items whose current definition identity still matches.',
+        },
+        where: { zh: '工具 → 按需加载', en: 'Tools → Deferred loading' },
+      },
+      {
+        text: {
+          zh: '**插件重装后继续约束存活会话**。重装会重新接管已打开的 Agent，恢复项目工具、排除项和按需限制；项目配置损坏或候选视图暂时不可读时会保留已有保护并给出明确诊断。',
+          en: '**Reloads keep constraining live sessions**. After a reload, already open agents are re-adopted with their project tools, exclusions and deferred restrictions; invalid project config or a temporarily unreadable tool view preserves existing protection and reports a clear diagnostic.',
+        },
+        where: { zh: '插件重装 / 恢复会话', en: 'Plugin reload / Resume a session' },
+      },
+      {
+        text: {
+          zh: '**搜索、浏览与上下文统计更准确**。精确名与来源约束冲突时不再退回无关关键词；浏览只按词过滤；在线上下文页继续统计 v3 搜索结果；更新说明不再把后续 Markdown 标题并入首段。',
+          en: '**More accurate search, browsing and context accounting**. Conflicting exact names and source filters no longer fall back to unrelated keywords; browse uses plain word filtering; the live context page counts v3 search results; and purpose hints stop before following Markdown headings.',
+        },
+        where: { zh: '工具搜索 / 上下文', en: 'Tool search / Context' },
+      },
+      {
+        text: {
+          zh: '**宿主实测范围收敛为三版，后续版本前向开放**。发布矩阵验证 `0.3.0-rc.5`、`0.4.0-rc.1`、`0.4.0-rc.2`；移除已无必要的 `0.3.0-rc.4` 与 `0.4.0` alpha 腿。安装准入范围只排除已知不兼容版本，不再把后续兼容版本写死为不兼容。',
+          en: '**Three verified host legs with forward-open admission**. The release matrix verifies `0.3.0-rc.5`, `0.4.0-rc.1` and `0.4.0-rc.2`, dropping the no-longer-needed `0.3.0-rc.4` and `0.4.0` alpha legs. Admission still excludes known-incompatible versions but no longer declares later compatible versions incompatible up front.',
+        },
+        where: { zh: '安装 / 兼容性', en: 'Install / Compatibility' },
+      },
+    ],
+  },
+  {
+    version: '2.5.0',
+    items: [
+      {
+        text: {
+          zh: '**默认可多保留 4 个常用工具，减少重复搜索。** 最近成功调用、又被基础容量换出的工具会按需进入额外保护，无压力时不占用名额；可在设置中设为 0 关闭。',
+          en: '**Keep 4 more frequently used tools by default to reduce repeat searches.** Recently successful tools displaced by the base budget stay available through an elastic reserve only when needed; set it to 0 to turn this off.',
+        },
+        where: { zh: '全局 → 搜索设置 → 额外保护', en: 'Global → Search settings → Extra protection' },
+      },
+    ],
+  },
 ]

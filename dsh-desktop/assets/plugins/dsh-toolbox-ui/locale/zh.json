@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "dsh-toolbox-ui",
+    "description": "管理 MCP 服务器、技能和工具加载，无需中断当前对话。点击侧栏的「工具箱」或右下角的悬浮按钮即可打开面板。",
+    "detail": "README.md"
+  }
+}

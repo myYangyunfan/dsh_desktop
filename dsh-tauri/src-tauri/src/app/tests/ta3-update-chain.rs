@@ -71,7 +71,7 @@ fn sha256_hex(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(data);
-    format!("{:x}", h.finalize())
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
 }
 
 fn asset(name: &str, url: &str, size: u64) -> ReleaseAsset {

@@ -138,11 +138,12 @@ const UI_HOOKS_INSERT = [
 ].join('\n');
 
 // 1c. 菜单项：工作区行 ⋯ 菜单加「置顶/取消置顶」数据项。
-// 0.2.2-rc.2 重锚：项目行菜单仍是 ctx.contextMenus 数据项，但整段压缩成一行，
-// 注册收尾的 tag 改模板字面量（`}),\`workspace: rename menu action\`);`）。order 200
-// 排在 rename(100) 与 delete(300) 之间；未分组桶没有 workspaceId，上游也不为它开
-// 工作区菜单，故不显示置顶项（与旧语义一致）。
-const UI_MENU_ANCHOR = '}),`workspace: rename menu action`);';
+// 0.4.0-rc.2 重锚：项目行菜单仍是 ctx.contextMenus 数据项，但 edit 菜单的
+// 注册收尾 tag 为 `workspace: edit project menu action`（原 rename 已更名，且
+// delete 独立成 `workspace.delete` order 300）。order 200 仍排在 edit(100) 与
+// delete(300) 之间；未分组桶没有 workspaceId，上游也不为它开工作区菜单，故不显示
+// 置顶项（与旧语义一致）。
+const UI_MENU_ANCHOR = '}),`workspace: edit project menu action`);';
 const UI_MENU_INSERT = [
 	UI_MENU_ANCHOR,
 	'// dsh-desktop patch (workspace pin): 置顶/取消置顶（仅工作区分组行）。',

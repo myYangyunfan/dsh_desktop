@@ -1,9 +1,10 @@
 // Standalone vertical/domain engine registry. No DSH imports: the stdio MCP
 // server can use the same engines without the DSH runtime.
 import { httpsJson, htmlToText, retryAfterHint } from "./fetch_upstream.js";
+import { githubRequestUrl } from "./github_prefix.js";
 import { PACKAGE_ENGINES } from "./domain_engines_packages.js";
 import { doiIdentifier, arxivIdentifier, withoutArxivVersion } from "./scholar_identifiers.js";
-import { scholarMeta, openAlexAbstract, cleanOaUrl } from "./scholar_meta.js";
+import { scholarMeta, openAlexAbstract, cleanOaUrl, extractCodeUrl, isPreprintVenue } from "./scholar_meta.js";
 import { runScholarSearchDetailed } from "./scholar_search.js";
 
 const UA = { "User-Agent": "dsh-free-search/0.8 (plugin)", Accept: "application/json" };
@@ -13,6 +14,7 @@ const UA = { "User-Agent": "dsh-free-search/0.8 (plugin)", Accept: "application/
 export const DOMAIN_CREDENTIALS = {
   openalex: { env: "OPENALEX_API_KEY", settings: "openalexApiKey" },
   s2: { env: "SEMANTIC_SCHOLAR_API_KEY", settings: "semanticScholarApiKey" },
+  context7: { env: "CONTEXT7_API_KEY", settings: "context7ApiKey" },
 };
 
 async function getJson(url, headers = UA) {
@@ -68,10 +70,14 @@ const crates = {
 
 const githubReleases = {
   desc: "GitHub latest release of owner/repo (tag, date, notes)",
-  async run(q) {
+  async run(q, options = {}) {
     const m = q.match(/([\w.-]+)\/([\w.-]+)/);
     if (!m) throw new Error("query must contain owner/repo");
-    const d = await getJson(`https://api.github.com/repos/${m[1]}/${m[2]}/releases/latest`);
+    const requestUrl = githubRequestUrl(
+      `https://api.github.com/repos/${m[1]}/${m[2]}/releases/latest`,
+      options.githubPrefix ?? "",
+    );
+    const d = await getJson(requestUrl);
     return [src(d.html_url, `${m[1]}/${m[2]} ${d.tag_name}`, String(d.body || "").slice(0, 280), day(d.published_at))];
   },
 };
@@ -84,6 +90,59 @@ const endoflife = {
     const today = new Date().toISOString().slice(0, 10);
     return arr.filter((c) => c.eol === false || (typeof c.eol === "string" && c.eol.slice(0, 10) > today)).slice(0, 3)
       .map((c) => src(`https://endoflife.date/${p}`, `${p} ${c.cycle}`, `released ${c.release_date || "?"} · EOL ${c.eol === false ? "not yet" : c.eol}`, c.release_date));
+  },
+};
+
+function context7DocUrl(candidate, libraryId) {
+  const raw = String(candidate || "").trim();
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const lib = String(libraryId || "").trim().replace(/^\/+/, "");
+  return lib ? `https://context7.com/${lib}` : "https://context7.com";
+}
+
+function compactText(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+
+const context7 = {
+  desc: "Context7: version-aware library/framework docs and code snippets (anonymous rate-limited; optional CONTEXT7_API_KEY for 1,000 calls/month)",
+  async run(q, options = {}) {
+    const query = String(q || "").trim();
+    if (!query) throw new Error("context7 requires a documentation query");
+    const apiKey = String(options.apiKey || "").trim();
+    const headers = apiKey ? { ...UA, Authorization: `Bearer ${apiKey}` } : UA;
+    const url = `https://context7.com/api/v3/search?query=${encodeURIComponent(query)}&type=json`;
+    const d = await getJson(url, headers);
+    const limit = Math.min(Math.max(Number(options.maxResults) || 8, 1), 15);
+    const out = [];
+    const codeSnippets = Array.isArray(d?.codeSnippets) ? d.codeSnippets : [];
+    for (const s of codeSnippets) {
+      if (out.length >= limit) break;
+      const firstCode = Array.isArray(s?.codeList) ? s.codeList.find((c) => c && c.code)?.code : "";
+      const summary = compactText(s?.codeDescription) || compactText(firstCode);
+      const lib = compactText(s?.libraryId);
+      const snippet = lib && summary ? `[${lib}] ${summary}` : (summary || lib);
+      out.push(src(
+        context7DocUrl(s?.codeId, s?.libraryId),
+        compactText(s?.codeTitle) || compactText(s?.pageTitle) || lib || "Context7 snippet",
+        snippet,
+        day(s?.generationDate),
+      ));
+    }
+    const infoSnippets = Array.isArray(d?.infoSnippets) ? d.infoSnippets : [];
+    for (const s of infoSnippets) {
+      if (out.length >= limit) break;
+      const content = compactText(s?.content);
+      const lib = compactText(s?.libraryId);
+      const snippet = lib && content ? `[${lib}] ${content}` : (content || lib);
+      out.push(src(
+        context7DocUrl(s?.pageId, s?.libraryId),
+        compactText(s?.breadcrumb) || compactText(s?.pageTitle) || lib || "Context7 docs",
+        snippet,
+        day(s?.generationDate),
+      ));
+    }
+    return out;
   },
 };
 
@@ -157,11 +216,19 @@ export function mapCrossrefWork(work) {
   const doi = work?.DOI;
   const url = doi ? `https://doi.org/${doi}` : work?.URL || "https://doi.org";
   const abstract = work?.abstract ? htmlToText(work.abstract) : "";
+  const venue = work?.["container-title"]?.[0] || work?.["short-container-title"]?.[0];
+  const updates = Array.isArray(work?.["update-to"]) ? work["update-to"] : [];
+  const retracted = updates.some((u) => /retract/i.test(String(u?.type ?? "")));
+  const isPreprint = String(work?.type ?? "").toLowerCase() === "posted-content" || isPreprintVenue(venue);
+  const status = retracted ? "retracted" : isPreprint ? "preprint" : venue ? "published" : "";
+  const codeUrl = extractCodeUrl(abstract);
   return src(url, work?.title?.[0] || doi || "", abstract, day(work?.issued?.["date-parts"]?.[0]?.[0]), {
     authors: crossrefAuthors(work),
-    venue: work?.["container-title"]?.[0] || work?.["short-container-title"]?.[0],
+    venue,
     doi,
     citations: work?.["is-referenced-by-count"],
+    ...(status ? { status } : {}),
+    ...(codeUrl ? { codeUrl } : {}),
   });
 }
 
@@ -191,7 +258,7 @@ const crossref = {
       }
       return [mapCrossrefWork(work)];
     }
-    const d = await getJson(`https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=3&select=DOI,title,issued,author,container-title,is-referenced-by-count`);
+    const d = await getJson(`https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=3&select=DOI,title,issued,author,container-title,is-referenced-by-count,type,update-to,abstract`);
     return (d.message?.items || []).map(mapCrossrefWork);
   },
 };
@@ -201,19 +268,32 @@ export function mapOpenAlexWork(work) {
   const primary = work?.primary_location;
   const pdfUrl = best?.pdf_url;
   const fullTextUrl = best?.landing_page_url || primary?.landing_page_url;
+  const venue = work?.primary_location?.source?.display_name;
+  const abstract = openAlexAbstract(work?.abstract_inverted_index);
+  const rawArxiv = arxivIdentifier(work?.ids?.arxiv || fullTextUrl || pdfUrl || work?.doi || "");
+  const arxivId = rawArxiv ? withoutArxivVersion(rawArxiv) : "";
+  const isPreprint =
+    String(work?.type ?? "").toLowerCase() === "preprint"
+    || String(primary?.source?.type ?? "").toLowerCase() === "repository"
+    || isPreprintVenue(venue);
+  const status = work?.is_retracted === true ? "retracted" : (!isPreprint && venue ? "published" : isPreprint ? "preprint" : "");
+  const codeUrl = extractCodeUrl(abstract);
   return src(
     work?.doi || work?.id,
     work?.display_name,
-    openAlexAbstract(work?.abstract_inverted_index),
+    abstract,
     work?.publication_year ? String(work.publication_year) : "",
     {
       authors: (work?.authorships || []).map((authorship) => authorship?.author?.display_name),
-      venue: work?.primary_location?.source?.display_name,
+      venue,
       doi: work?.doi,
       citations: work?.cited_by_count,
       oaUrl: pdfUrl || fullTextUrl,
       pdfUrl,
       fullTextUrl,
+      ...(status ? { status } : {}),
+      ...(codeUrl ? { codeUrl } : {}),
+      ...(arxivId ? { arxivId, arxivUrl: `https://arxiv.org/abs/${arxivId}` } : {}),
     },
   );
 }
@@ -232,6 +312,9 @@ export function mapS2Paper(paper) {
   const paperId = paper?.paperId;
   const url = paper?.url || (paperId ? `https://www.semanticscholar.org/paper/${paperId}` : "");
   const pdfUrl = paper?.openAccessPdf?.url;
+  const codeUrl = extractCodeUrl(paper?.abstract);
+  const rawArxiv = paper?.externalIds?.ArXiv ? arxivIdentifier(String(paper.externalIds.ArXiv)) : null;
+  const arxivId = rawArxiv ? withoutArxivVersion(rawArxiv) : "";
   return src(url, paper?.title, paper?.abstract, paper?.year ? String(paper.year) : "", {
     authors: (paper?.authors || []).map((author) => author?.name),
     venue: paper?.venue,
@@ -239,6 +322,8 @@ export function mapS2Paper(paper) {
     citations: paper?.citationCount,
     oaUrl: pdfUrl,
     pdfUrl,
+    ...(codeUrl ? { codeUrl } : {}),
+    ...(arxivId ? { arxivId, arxivUrl: `https://arxiv.org/abs/${arxivId}` } : {}),
   });
 }
 
@@ -271,6 +356,7 @@ export function parseArxivEntries(xml) {
       id: pickArxivTag(body, "id"),
       title: pickArxivTag(body, "title"),
       summary: pickArxivTag(body, "summary"),
+      comment: pickArxivTag(body, "arxiv:comment"),
       published: pickArxivTag(body, "published"),
       doi: pickArxivTag(body, "arxiv:doi"),
       authors,
@@ -281,12 +367,33 @@ export function parseArxivEntries(xml) {
 
 export function mapArxivEntry(entry) {
   const pdfUrl = entry?.pdfUrl;
+  const rawId = arxivIdentifier(entry?.id || pdfUrl || "");
+  const arxivId = rawId ? withoutArxivVersion(rawId) : "";
+  const codeUrl = extractCodeUrl(entry?.comment, entry?.summary);
   return src(entry?.id, entry?.title, entry?.summary, day(entry?.published), {
     authors: entry?.authors,
     doi: entry?.doi,
     oaUrl: pdfUrl,
     pdfUrl,
+    status: "preprint",
+    ...(arxivId ? { arxivId, arxivUrl: `https://arxiv.org/abs/${arxivId}` } : {}),
+    ...(codeUrl ? { codeUrl } : {}),
   });
+}
+
+const ARXIV_MIN_INTERVAL_MS = 350;
+let arxivQueue = Promise.resolve();
+let arxivLastRequestAt = 0;
+
+/** Serialize and pace live arXiv requests so bursts do not trigger 429s or timeouts. */
+export function paceArxiv(minIntervalMs = ARXIV_MIN_INTERVAL_MS) {
+  const run = arxivQueue.then(async () => {
+    const wait = arxivLastRequestAt + minIntervalMs - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    arxivLastRequestAt = Date.now();
+  });
+  arxivQueue = run.catch(() => {});
+  return run;
 }
 
 const arxiv = {
@@ -297,6 +404,7 @@ const arxiv = {
     const query = id === null
       ? `search_query=all:${encodeURIComponent(q)}`
       : `id_list=${encodeURIComponent(id)}`;
+    await paceArxiv();
     const r = await httpsJson("GET", `https://export.arxiv.org/api/query?${query}&max_results=3`, { headers: UA, timeoutMs: 25000 });
     if (id !== null && r.status === 404) return [];
     if (r.status !== 200) throw new Error(`arXiv HTTP ${r.status}${retryAfterHint(r.retryAfter)}`);
@@ -465,14 +573,22 @@ export function isDblpChallenge(status, body) {
   return /making\s+sure\s+you(?:['’]|&#39;|&rsquo;)?re\s+not\s+a\s+bot/i.test(text) || /\banubis\b/i.test(text);
 }
 
+export const DBLP_TIMEOUT_MS = 6000;
 export const DBLP_UNAVAILABLE_MESSAGE =
   "dblp is temporarily unavailable: its API is behind a bot challenge (HTTP 202). Use openalex, s2 or crossref for CS papers.";
+export const DBLP_EMPTY_POOL_MESSAGE =
+  "dblp is temporarily unavailable: backend returned HTTP 503 (empty pool). Use openalex, s2 or crossref for CS papers.";
+
+export function isDblpEmptyPool(status) {
+  return Number(status) === 503;
+}
 
 const dblp = {
-  desc: "dblp: computer science bibliography (may be behind a bot challenge; prefer openalex / s2 / crossref)",
+  desc: "dblp: computer science bibliography (may return 202 bot challenge or 503 empty pool; short timeout + circuit breaker)",
   async run(q) {
-    const r = await httpsJson("GET", `https://dblp.org/search/publ/api?q=${encodeURIComponent(q)}&format=json&h=3`, { headers: UA, timeoutMs: 20000 });
+    const r = await httpsJson("GET", `https://dblp.org/search/publ/api?q=${encodeURIComponent(q)}&format=json&h=3`, { headers: UA, timeoutMs: DBLP_TIMEOUT_MS });
     if (isDblpChallenge(r.status, r.text)) throw new Error(DBLP_UNAVAILABLE_MESSAGE);
+    if (isDblpEmptyPool(r.status)) throw new Error(`${DBLP_EMPTY_POOL_MESSAGE}${retryAfterHint(r.retryAfter)}`);
     if (r.status !== 200) throw new Error(`HTTP ${r.status} from dblp.org${retryAfterHint(r.retryAfter)}`);
     let d;
     try {
@@ -1045,7 +1161,7 @@ const openlibrary = {
 export const ENGINES = {
   ...PACKAGE_ENGINES,
   // 通用/包/版本
-  pypi, crates, github_releases: githubReleases, endoflife, registries, huggingface,
+  pypi, crates, github_releases: githubReleases, endoflife, context7, registries, huggingface,
   // 图书
   openlibrary,
   // 学术

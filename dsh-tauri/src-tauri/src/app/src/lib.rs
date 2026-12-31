@@ -268,8 +268,34 @@ fn chrono_like_now() -> String {
 /// AppData 与 data/ 两处（v0.5.x 便携实测形态）。幂等：非便携态零副作用。
 fn apply_portable_user_data_redirect() {
     if let Some(portable) = shell_core::upgrade::portable_user_data_dir() {
+        // issue #215：便携版不仅壳 userData，内核 DSH_HOME 也必须随 exe 走 data/。
+        // 显式设置的 DSH_HOME 优先（尊重用户的数据分离布局）。
+        if std::env::var_os("DSH_HOME").is_none() {
+            std::env::set_var("DSH_HOME", &portable);
+            eprintln!("[upgrade] 便携版运行：DSH_HOME → {}", portable.display());
+        }
         std::env::set_var("DSH_TAURI_USERDATA", &portable);
         eprintln!("[upgrade] 便携版运行：userData → {}", portable.display());
+    }
+}
+
+/// issue #198：清理 TTL 之外的陈旧 `dsh-tauri-pages-<pid>` 临时目录（崩溃/强杀残留）。
+/// 只动本工具前缀且跳过当前 pid 的目录；cleanup 失败 best-effort 不影响启动。
+fn sweep_stale_pages_dirs(base: &std::path::Path, current_pid: u32, ttl: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(base) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(suffix) = name.strip_prefix("dsh-tauri-pages-") else { continue };
+        if suffix.parse::<u32>().ok() == Some(current_pid) { continue; }
+        let expired = std::fs::metadata(entry.path())
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > ttl);
+        if expired {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -468,8 +494,16 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     logging::write_log_pointer_files();
     let state = AppState::empty();
     upgrade_first_run_report(&state);
+    // issue #198：启动即回收超过 24h 的 dsh-update-* 下载残留（无需等到下一次下载）。
+    commands::updater_client::sweep_stale_update_dirs();
     // ---- 静态页（loading / recovery / poc）经 preview-server 托管 ----
-    let dir = std::env::temp_dir().join(format!("dsh-tauri-pages-{}", std::process::id()));
+    let pages_root = std::env::temp_dir();
+    sweep_stale_pages_dirs(
+        &pages_root,
+        std::process::id(),
+        std::time::Duration::from_secs(24 * 60 * 60),
+    );
+    let dir = pages_root.join(format!("dsh-tauri-pages-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("loading.html"), pages::LOADING_HTML)?;
     std::fs::write(dir.join("recovery.html"), pages::RECOVERY_HTML)?;
@@ -2611,22 +2645,56 @@ mod repo_root_tests {
         std::fs::create_dir_all(&dir).unwrap();
         // 前置：无便携输入时不得改动环境。
         let saved = std::env::var_os("DSH_TAURI_USERDATA");
+        let saved_home = std::env::var_os("DSH_HOME");
         std::env::remove_var("DSH_TAURI_USERDATA");
+        std::env::remove_var("DSH_HOME");
         std::env::remove_var("PORTABLE_EXECUTABLE_DIR");
         apply_portable_user_data_redirect();
         assert!(std::env::var_os("DSH_TAURI_USERDATA").is_none(), "非便携态不得写 DSH_TAURI_USERDATA");
+        assert!(std::env::var_os("DSH_HOME").is_none(), "非便携态不得写 DSH_HOME");
         // 启动器通道：重定向到 <dir>/data。
         std::env::set_var("PORTABLE_EXECUTABLE_DIR", &dir);
         apply_portable_user_data_redirect();
         assert_eq!(std::env::var_os("DSH_TAURI_USERDATA"), Some(dir.join("data").into_os_string()),
             "early_log 之前 DSH_TAURI_USERDATA 必须已指向便携 data/");
+        assert_eq!(std::env::var_os("DSH_HOME"), Some(dir.join("data").into_os_string()),
+            "便携版 DSH_HOME 默认必须随 userData 进 data/（issue #215）");
+        // 显式 DSH_HOME 优先（用户数据分离布局不被覆盖）。
+        let custom = dir.join("custom-home");
+        std::env::set_var("DSH_HOME", &custom);
+        apply_portable_user_data_redirect();
+        assert_eq!(std::env::var_os("DSH_HOME"), Some(custom.into_os_string()),
+            "显式 DSH_HOME 必须保留");
         // 收尾还原（防污染同进程其他测试的路径解析）。
         std::env::remove_var("PORTABLE_EXECUTABLE_DIR");
         match saved {
             Some(v) => std::env::set_var("DSH_TAURI_USERDATA", v),
             None => std::env::remove_var("DSH_TAURI_USERDATA"),
         }
+        match saved_home {
+            Some(v) => std::env::set_var("DSH_HOME", v),
+            None => std::env::remove_var("DSH_HOME"),
+        }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sweep_stale_pages_dirs_removes_other_pids_only() {
+        let base = std::env::temp_dir().join(format!("dsh-pages-sweep-fx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let current = base.join(format!("dsh-tauri-pages-{}", std::process::id()));
+        let other = base.join("dsh-tauri-pages-999999");
+        let unrelated = base.join("other-temp-dir");
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(&unrelated).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        sweep_stale_pages_dirs(&base, std::process::id(), std::time::Duration::from_millis(0));
+        assert!(current.is_dir(), "当前 pid 目录必须保留");
+        assert!(!other.exists(), "其它 pid 的旧 pages 目录应被清理");
+        assert!(unrelated.is_dir(), "非 pages 前缀目录不得触碰");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// NSIS 安装版布局 fixture：exe 与 dsh-desktop/ 同级、无 resources/。
@@ -2722,4 +2790,3 @@ mod linux_webkit_shape {
         assert!(run_prologue.contains("apply_linux_webkit_workaround()"), "run() 必须在建 Builder 前调用白屏根治（早于任何建窗）");
     }
 }
-

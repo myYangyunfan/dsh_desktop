@@ -8,18 +8,21 @@
 import http from "node:http";
 import https from "node:https";
 import zlib from "node:zlib";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { callDeepSeekFetch, callExa, callFirecrawl, callCrawl4ai, callParallel, htmlToText } from "./fetch_upstream.js";
+import { callDeepSeekFetch, callExa, callFirecrawl, callCrawl4ai, callParallel, callYuanbaoPro, htmlToText } from "./fetch_upstream.js";
 import { isDomainBlocked } from "./domain_filter.js";
 import { stripLoneSurrogates } from "./safe_text.js";
-import { assertPublicUrl, makeSafeLookup } from "./ssrf.js";
-import { agentForUrl, proxyForTarget, describeFetchProxy } from "./proxy.js";
+import { createNetGuard } from "./net_guard.js";
+import { proxyForTarget, describeFetchProxy } from "./proxy.js";
 import { extractMainHtml } from "./html_extract.js";
+import { githubRequestUrl, restoreGithubUrl } from "./github_prefix.js";
+import { createBrowserGuardProxy, browserGuardProxyArgs } from "./browser_guard.js";
 
 const T1_MIN_CHARS = 300;
+export const FETCH_CACHE_READ_MAX_AGE_MS = 5 * 60 * 1000;
 const TEXTUAL = /text\/|json|xml|javascript|application\/json/i;
 
 /**
@@ -76,6 +79,111 @@ export function slimHtml(html) {
     // template 的内容同样不渲染，但会占字符预算（宿主 turndown 也丢弃它）。
     .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, "")
     .replace(/(src|href)\s*=\s*(["'])data:[^"']{512,}\2/gi, '$1=""');
+}
+
+/**
+ * #225：微信公众号文章把正文容器 `#js_content` 先写成
+ * `style="visibility: hidden; opacity: 0"`，等页面脚本加载后再显示。
+ * T1 直连拿到的是脚本执行前的 HTML；宿主把 HTML 转 Markdown 时会按内联样式
+ * 丢掉不可见元素，于是正文整块消失，只剩标题和作者。
+ *
+ * 只对 mp.weixin.qq.com 的 `#js_content` 开标签做定向清理，去掉隐藏声明；
+ * 其他站点和其他元素的隐藏样式保持原样（可能是防爬用的隐藏文本）。
+ */
+export function isWeChatArticleUrl(url) {
+  try {
+    const host = new URL(String(url)).hostname.toLowerCase();
+    return host === "mp.weixin.qq.com" || host.endsWith(".mp.weixin.qq.com");
+  } catch {
+    return false;
+  }
+}
+
+/** #232：守卫代理拒绝私有目标后，浏览器 dump 出来的错误页不能当成正文返回。 */
+export function looksLikeBrowserErrorPage(html) {
+  const head = String(html ?? "").slice(0, 12000);
+  if (/\bERR_(?:PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED)\b/.test(head)) return true;
+  if ((/id=["']main-frame-error["']/i.test(head) || /class=["'][^"']*\bneterror\b/i.test(head)) && /\bERR_[A-Z_]+\b/.test(head)) {
+    return true;
+  }
+  return false;
+}
+
+// #259：Cloudflare / WAF 挑战页（含中文等本地化页面）不能当成 200 正文返回。
+// 强特征放宽到可见正文 <= 2500 字；会出现在正常 Cloudflare 站点上的脚本特征
+// （如 challenge-platform/scripts/jsd/main.js）和文本特征仅在短正文时生效，避免误杀长文章。
+const CHALLENGE_STRONG_HTML =
+  /\bwindow\._cf_chl_opt\b|\bid\s*=\s*["'](?:challenge-running|challenge-stage|challenge-form|cf-challenge-running|cf-error-details)["']|\bclass\s*=\s*["'][^"']*\bcf-browser-verification\b/i;
+const CHALLENGE_TITLE =
+  /<title[^>]*>\s*(?:just a moment[.…\s]*|attention required!\s*\|\s*cloudflare|checking your browser[^<]*|verify you are human[^<]*|请稍候[.…\s]*|安全验证|正在进行安全验证[^<]*)\s*<\/title>/i;
+const CHALLENGE_SOFT_HTML =
+  /\/cdn-cgi\/challenge-platform\/|<script[^>]+src\s*=\s*["']https?:\/\/challenges\.cloudflare\.com\//i;
+const CHALLENGE_TEXT =
+  /正在进行安全验证|由\s*cloudflare\s*提供的性能和安全服务|enable javascript and cookies to continue|checking if the site connection is secure|verify you are human|performing security verification|attention required!\s*\|\s*cloudflare|cloudflare ray id/i;
+const CHALLENGE_STRONG_MAX_VISIBLE = 2500;
+const CHALLENGE_SOFT_MAX_VISIBLE = 1500;
+
+export function looksLikeChallengePage(html) {
+  const source = String(html ?? "");
+  if (source === "") return false;
+  const head = source.slice(0, 20000);
+  const visible = htmlToText(slimHtml(source));
+  if (visible.length <= CHALLENGE_STRONG_MAX_VISIBLE) {
+    if (CHALLENGE_STRONG_HTML.test(head) || CHALLENGE_TITLE.test(head)) return true;
+  }
+  if (visible.length <= CHALLENGE_SOFT_MAX_VISIBLE) {
+    if (CHALLENGE_SOFT_HTML.test(head)) return true;
+    if (visible.length > 0) {
+      if (CHALLENGE_TEXT.test(visible)) return true;
+      if (/请稍候/.test(visible) && /cloudflare|ray\s*id|验证|安全/i.test(visible)) return true;
+    }
+  }
+  return false;
+}
+
+// #259：区分「正常短页面/小型 SPA 外壳」（#226，如 300B–706B）与「体积庞大但几乎无正文」的假 200 空壳
+// （如 Reddit 未渲染出的 JS 外壳）。只有后者（且满足无查询串、未拉黑等公开 URL 约束）才继续交给云端层，
+// 云端全失败时仍把 shortHtml 作为最终保底返回。
+const HOLLOW_SHELL_MIN_RAW_BYTES = 8192;
+const HOLLOW_SHELL_MAX_VISIBLE_CHARS = 100;
+
+export function looksLikeHollowShell(rawHtml, visibleText) {
+  return String(rawHtml ?? "").length >= HOLLOW_SHELL_MIN_RAW_BYTES &&
+    String(visibleText ?? "").trim().length <= HOLLOW_SHELL_MAX_VISIBLE_CHARS;
+}
+
+export function revealWeChatContent(html, url) {
+  const source = String(html ?? "");
+  if (source === "" || !isWeChatArticleUrl(url)) return source;
+  return source.replace(
+    /<([a-zA-Z][-\w:]*)\b[^>]*\bid\s*=\s*(["'])js_content\2[^>]*>/i,
+    (tag) => tag
+      .replace(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i, (match, doubleQuoted, singleQuoted) => {
+        const quote = doubleQuoted !== undefined ? '"' : "'";
+        const css = doubleQuoted !== undefined ? doubleQuoted : singleQuoted;
+        const cleaned = css
+          .split(";")
+          .map((decl) => decl.trim())
+          .filter((decl) => {
+            if (decl === "") return false;
+            const colon = decl.indexOf(":");
+            if (colon < 0) return true;
+            const name = decl.slice(0, colon).trim().toLowerCase();
+            const value = decl
+              .slice(colon + 1)
+              .trim()
+              .toLowerCase()
+              .replace(/\s*!important\s*$/, "");
+            if (name === "visibility" && /^(hidden|collapse)\b/.test(value)) return false;
+            if (name === "opacity" && /^(?:0+(?:\.0+)?|\.0+)$/.test(value)) return false;
+            if (name === "display" && value === "none") return false;
+            return true;
+          })
+          .join("; ");
+        return cleaned === "" ? "" : ` style=${quote}${cleaned}${quote}`;
+      })
+      .replace(/\shidden(?=[\s/>=])/i, "")
+  );
 }
 
 // ---------- T1.5：系统浏览器无头渲染（执行 JS 过挑战；无浏览器/失败/超时则静默跳过） ----------
@@ -163,34 +271,98 @@ export function browserProxyArgs(mode, proxy = "") {
   return [];
 }
 
-function browserDumpDom(browserPath, url, { timeoutMs = 25000, signal, proxy = "", proxyMode = "system" } = {}) {
+// T1.5 浏览器内核/后端（Discussion #226）："" = 自动（默认）、chromium 系或 moli。
+// 空字符串与 browserPath / uiLang 等设置的「留空＝自动」一致，也避开引擎 id "auto"。
+// auto 只在显式 browserPath 的文件名为 moli / moli.exe 时选 Moli，其余维持 Chromium。
+export const BROWSER_BACKENDS = ["", "chromium", "moli"];
+
+export function normalizeBrowserBackend(backend) {
+  const raw = String(backend ?? "").trim().toLowerCase();
+  if (raw === "auto") return "";
+  return BROWSER_BACKENDS.includes(raw) ? raw : "";
+}
+
+export function resolveBrowserBackend(browserPath = "", backend = "") {
+  const requested = normalizeBrowserBackend(backend);
+  if (requested !== "") return requested;
+  const base = String(browserPath ?? "").split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
+  return base === "moli" ? "moli" : "chromium";
+}
+
+export function moliBrowserArgs({ guardUrl, tmpDir, url, timeoutMs = 25000 }) {
+  // Moli 自身超时略小于外层超时（默认外层 25s -> Moli 20s），避免总是走到强杀。
+  const innerTimeout = Math.max(1000, Math.floor(Number(timeoutMs) || 25000) - 5000);
+  return [
+    "fetch",
+    "--dump", "html",
+    "--wait", "idle",
+    "--timeout-ms", String(innerTimeout),
+    // #232：与 Chromium 一样固定经过本地守卫代理；三档出口由守卫按 proxyMode 决定。
+    "--http-proxy", String(guardUrl),
+    // Moli 默认读环境 NO_PROXY，127.0.0.1 会绕过代理直连（实测金丝雀可达）：
+    // 显式置空 bypass 列表，并在子进程 env 里清空 NO_PROXY，保证回环请求也进守卫代理。
+    "--http-no-proxy", "",
+    // Moli 1.1.33+ 把 profile 放进本次临时目录，强杀也不留 moli-storage-*；
+    // 配合子进程 TMPDIR/TMP/TEMP 兼容 1.1.32 等旧版。
+    "--profile-dir", join(tmpDir, "profile"),
+    url,
+  ];
+}
+
+export async function browserDumpDom(browserPath, url, { timeoutMs = 25000, signal, proxyMode = "system", allowedCidrs = [], backend = "", spawnChild = spawn } = {}) {
+  const useMoli = resolveBrowserBackend(browserPath, backend) === "moli";
+  // #232：浏览器自己解析域名和跟随重定向，必须全部经过本地守卫代理（makeSafeLookup 固定解析）。
+  let guard = null;
+  try {
+    guard = await createBrowserGuardProxy({ allowedCidrs, proxyMode });
+  } catch {
+    return null;
+  }
+  if (signal?.aborted) {
+    try { guard.close(); } catch { /* ignore */ }
+    return null;
+  }
   return new Promise((resolve) => {
     // 独立 user-data-dir：避免与用户正在运行的浏览器实例抢同一 profile（共享 profile 时无输出/立即退出）
     let tmpDir;
     let child;
+    const closeGuard = () => {
+      try { guard?.close(); } catch { /* 忽略 */ }
+      guard = null;
+    };
     try {
       tmpDir = mkdtempSync(join(tmpdir(), "dshfs-browser-"));
-      child = spawn(browserPath, [
-        "--headless=new",
-        "--disable-gpu",
-        "--no-first-run",
-        "--no-sandbox",
-        // 抑制崩溃上报/组件更新/账号同步：Windows 实测这些会在 tmp profile 下反复报错
-        // （Crashpad settings.dat 写入失败、get_updates failed）并偶发导致退出码异常/无输出
-        "--disable-breakpad",
-        "--disable-crashpad",
-        "--disable-component-update",
-        "--disable-sync",
-        `--user-data-dir=${tmpDir}`,
-        // 直连拿不到的站往往也正需要代理：按 browserProxy 的三档决定怎么给（#201）。
-        ...browserProxyArgs(proxyMode, proxy),
-        "--dump-dom",
-        "--virtual-time-budget=10000",
-        url,
-        // POSIX 下让浏览器自立进程组：killTree 才能整组杀（渲染子进程随组一起走），
-        // 也不会被宿主的 Ctrl+C 误伤（浏览器生命周期由本函数自己管）。
-      ], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+      const args = useMoli
+        ? moliBrowserArgs({ guardUrl: guard.url, tmpDir, url, timeoutMs })
+        : [
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-sandbox",
+            // 抑制崩溃上报/组件更新/账号同步：Windows 实测这些会在 tmp profile 下反复报错
+            // （Crashpad settings.dat 写入失败、get_updates failed）并偶发导致退出码异常/无输出
+            "--disable-breakpad",
+            "--disable-crashpad",
+            "--disable-component-update",
+            "--disable-sync",
+            `--user-data-dir=${tmpDir}`,
+            // #232：无论 system / direct / follow，浏览器都必须走本地守卫代理；
+            // 上游出口（直连 / 环境代理 / 抓取代理）由守卫代理按目标选择。
+            ...browserGuardProxyArgs(guard.url),
+            "--dump-dom",
+            "--virtual-time-budget=10000",
+            url,
+          ];
+      // Moli 子进程临时目录一并指进 tmpDir，由插件统一清理（兼容 1.1.32 旧版）；
+      // 同时清空 NO_PROXY/no_proxy，防止环境变量让回环目标绕过本地守卫代理。
+      const env = useMoli
+        ? { ...process.env, TMPDIR: tmpDir, TMP: tmpDir, TEMP: tmpDir, NO_PROXY: "", no_proxy: "" }
+        : process.env;
+      // POSIX 下让浏览器自立进程组：killTree 才能整组杀（渲染子进程随组一起走），
+      // 也不会被宿主的 Ctrl+C 误伤（浏览器生命周期由本函数自己管）。
+      child = spawnChild(browserPath, args, { stdio: ["ignore", "pipe", "pipe"], env, windowsHide: true, detached: process.platform !== "win32" });
     } catch {
+      closeGuard();
       if (tmpDir) try { rmSync(tmpDir, { recursive: true, force: true }); } catch { /* 忽略 */ }
       resolve(null);
       return;
@@ -216,13 +388,18 @@ function browserDumpDom(browserPath, url, { timeoutMs = 25000, signal, proxy = "
         fallback();
       }
     };
+    let cleanupTimer = null;
+    const onAbort = () => finish(false);
     const finish = (ok) => {
       if (done) return;
       done = true;
+      clearTimeout(cleanupTimer);
+      signal?.removeEventListener?.("abort", onAbort);
       killTree();
+      closeGuard();
       if (tmpDir) {
-        // 浏览器进程退出后才能删 profile 目录；延迟清理，失败无所谓
-        setTimeout(() => { try { rmSync(tmpDir, { recursive: true, force: true }); } catch { /* 忽略 */ } }, 500);
+        // 浏览器进程退出后才能删 profile 目录；延迟清理并在 Windows 文件锁未释放时重试
+        setTimeout(() => { try { rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* 忽略 */ } }, 500);
       }
       resolve(ok && out.length > 0 ? out : null);
     };
@@ -237,10 +414,10 @@ function browserDumpDom(browserPath, url, { timeoutMs = 25000, signal, proxy = "
     child.on("exit", (code) => {
       setTimeout(() => finish(code === 0 || out.length > 0), 200);
     });
-    setTimeout(() => finish(false), timeoutMs);
+    cleanupTimer = setTimeout(() => finish(false), timeoutMs);
     if (signal) {
       if (signal.aborted) finish(false);
-      else signal.addEventListener("abort", () => finish(false), { once: true });
+      else signal.addEventListener("abort", onAbort, { once: true });
     }
   });
 }
@@ -273,7 +450,7 @@ function decodeBody(buffer, contentType) {
 }
 
 /** GET 跟随重定向（≤5 跳），返回最终 URL / 状态 / 正文 / 内容类型；支持 gzip/br/deflate 解压。 */
-export function httpsGetFollow(url, { headers = {}, timeoutMs = 20000, signal, lookup, agent = null } = {}, transport = null) {
+export function httpsGetFollow(url, { headers = {}, timeoutMs = 20000, signal, lookup, agent = null, guard = null } = {}, transport = null) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let activeReq = null;
@@ -315,27 +492,47 @@ export function httpsGetFollow(url, { headers = {}, timeoutMs = 20000, signal, l
     const hop = async (current, left) => {
       if (settled) return;
       let target;
-      try {
-        target = new URL(current);
-      } catch (error) {
-        settle(false, error);
-        return;
-      }
-      const hopAgent = typeof agent === "function" ? agent(target.toString()) : agent;
-      // 按每一跳的协议选 transport：http 目标走明文，https 目标走 TLS；
-      // 跨协议的跳转（http → https、https → http）因此不会拿错模块。
-      const hopTransport = transport ?? (target.protocol === "http:" ? http : https);
-      // 走代理时主机名由代理解析，transport 的 lookup 钩子不再生效；重定向的每一跳
-      // 因此在这里显式过一遍 SSRF 校验，避免代理成为绕过守卫的通道。
-      if (hopAgent && lookup) {
+      let hopAgent = null;
+      let hopLookup = lookup;
+      if (guard) {
+        // 统一守卫：校验协议/凭据/私网地址、选代理，并在走代理前做 safe lookup 预检。
         try {
-          await new Promise((resolve, reject) => lookup(target.hostname, { all: true }, (error) => (error ? reject(error) : resolve(undefined))));
+          const routed = await guard.route(current);
+          target = routed.target;
+          hopAgent = routed.agent;
+          hopLookup = routed.lookup;
         } catch (error) {
           settle(false, error);
           return;
         }
         if (settled) return;
+      } else {
+        try {
+          target = new URL(current);
+        } catch (error) {
+          settle(false, error);
+          return;
+        }
+        if (target.protocol !== "http:" && target.protocol !== "https:") {
+          settle(false, new Error(`only http(s) URLs are supported (got "${target.protocol}")`));
+          return;
+        }
+        hopAgent = typeof agent === "function" ? agent(target.toString()) : agent;
+        // 走代理时主机名由代理解析，transport 的 lookup 钩子不再生效；重定向的每一跳
+        // 因此在这里显式过一遍 SSRF 校验，避免代理成为绕过守卫的通道。
+        if (hopAgent && hopLookup) {
+          try {
+            await new Promise((resolve, reject) => hopLookup(target.hostname, { all: true }, (error) => (error ? reject(error) : resolve(undefined))));
+          } catch (error) {
+            settle(false, error);
+            return;
+          }
+          if (settled) return;
+        }
       }
+      // 按每一跳的协议选 transport：http 目标走明文，https 目标走 TLS；
+      // 跨协议的跳转（http → https、https → http）因此不会拿错模块。
+      const hopTransport = transport ?? (target.protocol === "http:" ? http : https);
       const req = hopTransport.request(
         {
           hostname: target.hostname,
@@ -351,7 +548,7 @@ export function httpsGetFollow(url, { headers = {}, timeoutMs = 20000, signal, l
           // 只声明 http/1.1，不带 h2：httpsGetFollow 按 HTTP/1.1 解析响应，
           // 协商成 h2 会读错。隧道代理（TunnelAgent）也读这个选项，逐跳都生效。
           ...(target.protocol === "https:" ? { ALPNProtocols: ["http/1.1"] } : {}),
-          ...(lookup && !hopAgent ? { lookup } : {}),
+          ...(hopLookup && !hopAgent ? { lookup: hopLookup } : {}),
           ...(hopAgent ? { agent: hopAgent } : {}),
         },
         (res) => {
@@ -398,6 +595,7 @@ export function httpsGetFollow(url, { headers = {}, timeoutMs = 20000, signal, l
               status: res.statusCode,
               text: decodeBody(Buffer.concat(chunks), res.headers["content-type"] || ""),
               contentType: res.headers["content-type"] || "",
+              cfMitigated: String(res.headers["cf-mitigated"] ?? ""),
             })
           );
           stream.on("error", (error) => settle(false, error));
@@ -465,6 +663,227 @@ export async function withKeyRotation({
   return null;
 }
 
+export const EXTRACT_CLI_TIMEOUT_MS = 15000;
+export const EXTRACT_CLI_MAX_BUFFER = 8 * 1024 * 1024;
+// Only what a child process needs to start. Host credentials, proxy settings
+// and other environment variables stay in the parent.
+const EXTRACT_CLI_ENV_NAMES = new Set([
+  "PATH",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "HOME",
+  "USERPROFILE",
+  "SYSTEMROOT",
+  "SYSTEMDRIVE",
+  "WINDIR",
+  "COMSPEC",
+  "PATHEXT",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+]);
+
+export function minimalExtractEnv(source = process.env) {
+  const env = {};
+  for (const [name, value] of Object.entries(source ?? {})) {
+    if (value === undefined) continue;
+    if (EXTRACT_CLI_ENV_NAMES.has(name.toUpperCase())) env[name] = String(value);
+  }
+  return env;
+}
+
+function classifyExtractCliError(error, signal, timedOut = false) {
+  if (signal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") {
+    return { reason: "cancelled" };
+  }
+  if (timedOut) return { reason: "timeout" };
+  if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return { reason: "output-too-large" };
+  if (typeof error?.code === "string") {
+    if (error.code === "ENOENT") return { reason: "not-found" };
+    return { reason: "cannot-start", detail: error.code };
+  }
+  if (error?.signal) return { reason: "signal", detail: String(error.signal) };
+  if (typeof error?.code === "number") return { reason: "nonzero", exitCode: error.code };
+  if (error?.killed) return { reason: "timeout" };
+  return { reason: "failed", detail: String(error?.message ?? error ?? "unknown") };
+}
+
+/**
+ * Run an external extractor (stdin HTML -> stdout text/markdown) without a shell.
+ * Returns { ok: true, text } or { ok: false, reason, ... } for the caller to
+ * log and fall back to the built-in extractor.
+ */
+export function runExtractCli({
+  command,
+  args = [],
+  html = "",
+  signal,
+  timeoutMs = EXTRACT_CLI_TIMEOUT_MS,
+  maxBuffer = EXTRACT_CLI_MAX_BUFFER,
+  env = process.env,
+} = {}) {
+  return new Promise((resolve) => {
+    const cmd = typeof command === "string" ? command.trim() : "";
+    if (!cmd) {
+      resolve({ ok: false, reason: "empty-command" });
+      return;
+    }
+    if (signal?.aborted) {
+      resolve({ ok: false, reason: "cancelled" });
+      return;
+    }
+    let settled = false;
+    let timedOut = false;
+    let timer = null;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      resolve(value);
+    };
+    const commandArgs = Array.isArray(args) ? args.map((arg) => String(arg)) : [];
+    let child;
+    try {
+      child = execFile(
+        cmd,
+        commandArgs,
+        {
+          env: minimalExtractEnv(env),
+          killSignal: "SIGKILL",
+          maxBuffer,
+          signal,
+          windowsHide: true,
+          encoding: "utf8",
+        },
+        (error, stdout) => {
+          if (error) {
+            done({ ok: false, ...classifyExtractCliError(error, signal, timedOut) });
+            return;
+          }
+          const text = String(stdout ?? "").trim();
+          if (text.length < T1_MIN_CHARS) {
+            done({ ok: false, reason: "too-short", length: text.length });
+            return;
+          }
+          done({ ok: true, text: stripLoneSurrogates(text) });
+        },
+      );
+    } catch (error) {
+      done({ ok: false, ...classifyExtractCliError(error, signal, timedOut) });
+      return;
+    }
+    timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill("SIGKILL"); } catch {}
+    }, timeoutMs);
+    if (child?.stdin) {
+      // The child may exit or be killed before reading stdin; EPIPE is not an
+      // extraction failure.
+      child.stdin.on("error", () => {});
+      child.stdin.end(String(html ?? ""), "utf8");
+    }
+  });
+}
+
+async function extractHtmlStage({
+  mode,
+  slim,
+  allowCli = true,
+  command,
+  args,
+  signal,
+  timeoutMs = EXTRACT_CLI_TIMEOUT_MS,
+  maxBuffer = EXTRACT_CLI_MAX_BUFFER,
+}) {
+  const fallbackToSimple = (failure) => {
+    const simple = extractMainHtml(slim);
+    const hasSimple = simple !== null && simple !== undefined;
+    return { source: hasSimple ? "simple" : "slim", kind: "html", content: hasSimple ? simple : slim, failure };
+  };
+  if (mode === "simple") return fallbackToSimple(undefined);
+  if (mode === "cli") {
+    if (!allowCli) return fallbackToSimple({ reason: "not-html" });
+    const outcome = await runExtractCli({ command, args, html: slim, signal, timeoutMs, maxBuffer });
+    if (outcome.ok) return { source: "cli", kind: "text", content: outcome.text };
+    if (outcome.reason === "cancelled" && signal?.aborted) signal.throwIfAborted();
+    return fallbackToSimple(outcome);
+  }
+  return { source: "slim", kind: "html", content: slim };
+}
+
+function describeExtractFailure(failure) {
+  if (!failure) return "";
+  const parts = [failure.reason];
+  if (failure.exitCode !== undefined) parts.push(`exit=${failure.exitCode}`);
+  if (failure.length !== undefined) parts.push(`len=${failure.length}`);
+  if (failure.detail) parts.push(String(failure.detail));
+  return `cli=${parts.join(" ")}`;
+}
+
+function logExtraction(logger, { url, mode, source, content, failure }) {
+  const normalizedMode = mode === "simple" || mode === "cli" ? mode : "off";
+  if (normalizedMode === "off") return;
+  const details = [`source=${source}`, `mode=${normalizedMode}`, `chars=${String(content ?? "").length}`];
+  const failureText = describeExtractFailure(failure);
+  if (failureText) details.push(failureText);
+  logger?.info?.(`free-search: extract ${details.join(" · ")} · ${url}`);
+}
+
+async function recallCachedPage(cacheGet, maxAgeMs, requestedUrl) {
+  if (typeof cacheGet !== "function") return null;
+  const ttl = Number(maxAgeMs);
+  if (!Number.isFinite(ttl) || ttl <= 0) return null;
+  const raw = String(requestedUrl ?? "").trim();
+  if (!raw) return null;
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (target.protocol !== "http:" && target.protocol !== "https:") return null;
+  // Only ordinary page URLs: no query string and no embedded credentials.
+  if (target.search !== "" || target.username !== "" || target.password !== "") return null;
+  if (isDomainBlocked(raw)) return null;
+  let hit;
+  try {
+    hit = await cacheGet(raw, Math.min(ttl, FETCH_CACHE_READ_MAX_AGE_MS));
+  } catch {
+    return null;
+  }
+  const content = String(hit?.content ?? "");
+  if (content.trim().length === 0) return null;
+  const kind = /<(?:!doctype\s+html|html|head|body|article|main|section|div|p|ul|ol|table|h[1-6])\b/i.test(content) ? "html" : "text";
+  return { url: raw, statusCode: 200, body: { kind, content }, truncated: false, cached: true };
+}
+
+function rememberFetchedPage(cachePut, result, requestedUrl) {
+  if (typeof cachePut !== "function") return;
+  const content = String(result?.body?.content ?? "");
+  // Keep short/hollow shells out of the shared cache; research uses the same T1 threshold.
+  if (content.trim().length < T1_MIN_CHARS) return;
+  const status = Number(result?.statusCode);
+  if (Number.isFinite(status) && (status < 200 || status >= 400)) return;
+  const title = String(result?.body?.title ?? "").trim();
+  const urls = new Set();
+  for (const raw of [result?.url, requestedUrl]) {
+    const value = String(raw ?? "").trim();
+    if (/^https?:\/\//i.test(value)) urls.add(value);
+  }
+  for (const url of urls) {
+    try {
+      const saved = cachePut(url, title, content);
+      if (saved && typeof saved.catch === "function") saved.catch(() => {});
+    } catch {
+      // cache is best effort; a missing local sqlite cache must not fail a fetch
+    }
+  }
+}
+
 export function createFetchProvider({
   resolveApiKey,
   onKeyFailure = async () => false,
@@ -472,15 +891,33 @@ export function createFetchProvider({
   acceptLanguage = () => "en-US,en;q=0.9",
   browserEnabled = () => true,
   browserPath: browserPathSetting = () => "",
+  browserBackend = () => "",
   // #201：无头浏览器的代理档位（system / direct / follow）。
   browserProxy = () => "system",
-  // #204：抓取后的正文抽取。off = 原样返回 slimHtml；simple = 零依赖启发式。
+  // #204 / #250：抓取后的正文抽取。off = 原样返回 slimHtml；simple = 零依赖启发式；
+  // cli = 外部命令（stdin HTML -> stdout 文本），失败回退 simple。
   extract = () => "off",
+  extractCommand = () => "",
+  extractArgs = () => [],
+  // Test seams: never wired from settings.
+  extractCliTimeoutMs = EXTRACT_CLI_TIMEOUT_MS,
+  extractCliMaxBuffer = EXTRACT_CLI_MAX_BUFFER,
+  directFetch = httpsGetFollow,
+  browserDump = browserDumpDom,
+  // #249: optional GitHub-only URL-prefix proxy; T1 direct tier only.
+  githubPrefix = () => "",
   prefer = () => "exa",
+  fetchProTier = () => "off",
   parallelFetch = () => "off",
   allowedCidrs = () => [],
-  validateUrl = assertPublicUrl,
+  validateUrl = null,
   deepseekFetch = () => ({ baseUrl: "", apiKey: "" }),
+  // web_fetch 正文缓存写入钩子（best effort）：DSH / MCP 传 lib/cache.js 的 put，
+  // 独立测试不传 = 不落盘；缓存失败绝不影响抓取结果。
+  cachePut = null,
+  // web_fetch 短 TTL 读缓存钩子：默认关闭（0）；只对无查询串的 http(s) 页面生效。
+  cacheGet = null,
+  cacheReadMaxAgeMs = () => 0,
 }) {
   // 免 key 限流时不动用搜索的 key。冷却只影响本实例的免 key 抓取。
   let keylessRetryAt = 0;
@@ -522,7 +959,7 @@ export function createFetchProvider({
 
   // 每个 provider 实例按 proxy URL 复用同一条隧道 agent。
   const proxyAgents = new Map();
-  return {
+  const inner = {
     id: "fs-quality-fetch",
     /** 廉价本地可用性检查（seam 契约要求，禁止网络调用）。 */
     available() { return true; },
@@ -535,11 +972,17 @@ export function createFetchProvider({
       // lookup that re-checks every redirect hop. Explicitly allowed CIDRs cover
       // transparent-proxy fake-ip ranges (Clash/mihomo 198.18.0.0/15).
       const allowed = allowedCidrs();
-      const target = await validateUrl(url, { allowedCidrs: allowed });
+      const netGuard = createNetGuard({ allowedCidrs: allowed, cache: proxyAgents });
+      const target = typeof validateUrl === "function"
+        ? await validateUrl(url, { allowedCidrs: allowed })
+        : await netGuard.assertUrl(url);
       const errors = [];
       // 有些 JS 页面只有标题，HTML 源码却很长。允许浏览器再试一次，但已有
-      // HTML 时不能仅因可见文字短就把网址交给云端服务。
+      // HTML 时不能仅因可见文字短就把网址交给云端服务；仅当命中明显的「大体积假 200 空壳」
+      // （且为无查询串、未拉黑的公开 URL）时允许继续尝试云端层，云端全挂时仍回落 shortHtml。
       let shortHtml = null;
+      let allowCloudForHollow = false;
+      const isPublicNoQueryUrl = target instanceof URL && !target.search && !isDomainBlocked(url);
       const mode = parallelFetch(url);
       // 查询串可能含有签名。只把最初通过校验的 URL 交给 Parallel，绝不转发重定向地址。
       let canUseParallel = (mode === "keyless" || mode === "keyed") &&
@@ -579,32 +1022,84 @@ export function createFetchProvider({
         // 代理来自设置页的「抓取代理」（留空则看代理环境变量），
         // 不是搜索链那套 undici dispatcher —— T1 用 node:http(s)，看不到它。
         // 每一跳按目标协议选 agent（http 走明文 CONNECT 隧道），重定向跨协议也成立。
-        const r = await httpsGetFollow(url, {
+        const githubPrefixValue = String(githubPrefix() ?? "").trim();
+        const directUrl = githubRequestUrl(url, githubPrefixValue);
+        const usedGithubPrefix = directUrl !== url;
+        const r = await directFetch(directUrl, {
           headers: browserishHeaders(acceptLanguage()),
           signal,
-          lookup: makeSafeLookup(allowed),
-          agent: (target) => agentForUrl(target, { cache: proxyAgents }),
+          guard: netGuard,
         });
+        let finalUrl = r.url;
+        if (usedGithubPrefix) {
+          const restored = restoreGithubUrl(r.url, githubPrefixValue);
+          // Never expose the proxy URL in results: a wrapped URL restores to the
+          // original GitHub URL; an unrecognized proxy-internal redirect falls back.
+          finalUrl = restored.startsWith(githubPrefixValue) ? url : restored;
+        }
         directContentType = r.contentType || "";
         if (r.status === 401 || r.status === 407) canUseParallel = false;
         if (isPdfContentType(directContentType)) targetIsPdf = true;
         // #161：宿主的截断发生在 HTML→Markdown 之前，先把必然被丢弃的
         // style/script 等剥掉，正文才留得下来。
-        if (r.status < 400 && TEXTUAL.test(r.contentType) && r.text.length >= T1_MIN_CHARS) {
-          // 门槛仍按原始长度判断（#161）：这是「这一层有没有拿到页面」的判据，
-          // 与正文被抽掉多少无关。抽取失败返回 null，原样用 slim 结果（#204）。
-          const slim = slimHtml(r.text);
-          const body = extract() === "simple" ? (extractMainHtml(slim) ?? slim) : slim;
-          const result = { url: r.url, statusCode: r.status, body: { kind: "html", content: stripLoneSurrogates(body) }, truncated: false };
-          if (!canUseParallel || !/html/i.test(r.contentType) || htmlToText(body).length >= T1_MIN_CHARS) return result;
-          shortHtml = result;
+        const directChallenged = /\bchallenge\b/i.test(String(r.cfMitigated ?? ""));
+        let directRecorded = false;
+        if (directChallenged) {
+          errors.push(`direct: challenge header (HTTP ${r.status}, cf-mitigated: ${String(r.cfMitigated).slice(0, 32)})`);
+          directRecorded = true;
+        } else if (r.status < 400 && TEXTUAL.test(r.contentType) && r.text.length >= T1_MIN_CHARS) {
+          const directIsHtml = /html/i.test(String(r.contentType ?? ""));
+          // #259：先在未瘦身的原始 HTML 上识别挑战页（避免剥掉 challenge-platform / _cf_chl_opt）；
+          // 命中挑战页时既不提前返回也不存进 shortHtml，继续交给 T1.5 与云端层。
+          if (directIsHtml && looksLikeChallengePage(r.text)) {
+            errors.push(`direct: challenge page (${r.text.length}B)`);
+            directRecorded = true;
+          } else {
+            // 门槛仍按原始长度判断（#161）：这是「这一层有没有拿到页面」的判据，
+            // 与正文被抽掉多少无关。抽取失败返回 null，原样用 slim 结果（#204）。
+            // #225：微信正文容器的隐藏样式先清掉，宿主转 Markdown 时才不会丢正文。
+            const slim = revealWeChatContent(slimHtml(r.text), finalUrl || url);
+            const extractMode = extract();
+            const extracted = await extractHtmlStage({
+              mode: extractMode,
+              slim,
+              // #250：外部 CLI 只吃 HTML；纯文本 / JSON 不调用外部程序。
+              allowCli: /html/i.test(String(r.contentType ?? "")),
+              command: extractCommand(),
+              args: extractArgs(),
+              signal,
+              timeoutMs: extractCliTimeoutMs,
+              maxBuffer: extractCliMaxBuffer,
+            });
+            logExtraction(logger, {
+              url: finalUrl || url,
+              mode: extractMode,
+              source: extracted.source,
+              content: extracted.content,
+              failure: extracted.failure,
+            });
+            const result = { url: finalUrl, statusCode: r.status, body: { kind: extracted.kind, content: stripLoneSurrogates(extracted.content) }, truncated: false };
+            const visibleText = directIsHtml ? htmlToText(extracted.content) : "";
+            // #226 后续：可见正文不足 T1_MIN_CHARS 时无论 Parallel 是否开启都先试本地 T1.5，
+            // 失败或仍过短时：普通短页返回 shortHtml，不把网址交给云端层；大体积假 200 空壳允许穿透云端。
+            if (extracted.source === "cli" || !directIsHtml || visibleText.length >= T1_MIN_CHARS) return result;
+            shortHtml = result;
+            if (isPublicNoQueryUrl && looksLikeHollowShell(r.text, visibleText)) {
+              allowCloudForHollow = true;
+            }
+          }
         }
-        if (r.status >= 400) errors.push(`direct HTTP ${r.status}`);
-        else errors.push(`direct: ${r.contentType || "unknown type"} ${r.text.length}B`);
+        if (!directRecorded) {
+          if (r.status >= 400) errors.push(`direct HTTP ${r.status}`);
+          else errors.push(`direct: ${r.contentType || "unknown type"} ${r.text.length}B`);
+        }
       } catch (e) { errors.push(`direct: ${e.message}`); }
 
       // T1.5：系统浏览器无头渲染（执行 JS 过挑战，抓直连拿不到的页面；无浏览器或设置里关掉时跳过）
+      const browserBackendSetting = normalizeBrowserBackend(browserBackend());
+      const moliMissingPath = browserBackendSetting === "moli" && !browserPathSetting().trim();
       const browserPath = findSystemBrowser(browserPathSetting());
+      const resolvedBackend = browserPath && !moliMissingPath ? resolveBrowserBackend(browserPath, browserBackendSetting) : "chromium";
       // #162：跳过也要留下原因，否则 errors 里只有 direct 的失败，用户以为这层不存在。
       if (targetIsPdf) {
         // #170：无头浏览器抓 PDF 拿到的是阅读器外壳（工具栏 + canvas），长度过门槛，
@@ -612,15 +1107,18 @@ export function createFetchProvider({
         // 永远轮不到。直接跳过这一层，把 PDF 交给后层。
         errors.push("browser: skipped (target is a PDF; the viewer shell is not the document)");
       } else if (!browserEnabled()) errors.push("browser: disabled in settings");
+      else if (moliMissingPath) errors.push("browser: Moli backend requires an explicit browser path (not system Edge/Chrome)");
       else if (!browserPath) errors.push(browserPathSetting().trim() ? "browser: configured path not found" : "browser: no system browser found");
-      if (!targetIsPdf && browserEnabled() && browserPath) {
+      if (!targetIsPdf && browserEnabled() && browserPath && !moliMissingPath) {
         try {
-          const html = await browserDumpDom(browserPath, url, {
+          const html = await browserDump(browserPath, url, {
             signal,
-            proxy: proxyForTarget(url).replace(/\/$/, ""),
             proxyMode: browserProxy(),
+            allowedCidrs: allowed,
+            backend: resolvedBackend,
           });
-          if (html && html.length >= T1_MIN_CHARS && !/403 Forbidden|\bcaptcha\b/i.test(html.slice(0, 3000))) {
+          const isChallenge = Boolean(html) && looksLikeChallengePage(html);
+          if (html && html.length >= T1_MIN_CHARS && !/403 Forbidden|\bcaptcha\b/i.test(html.slice(0, 3000)) && !looksLikeBrowserErrorPage(html) && !isChallenge) {
             // #170 第二道闸：即使 URL 没有 .pdf 后缀、直连也没拿到 content-type，
             // 也要认出「dump 出来的是阅读器外壳」这种情况，不能把它当正文。
             if (looksLikePdfViewerShell(html)) {
@@ -628,10 +1126,42 @@ export function createFetchProvider({
             } else {
               // #161：浏览器 dump 出来的 DOM 同样是 HTML，一样要瘦身再交给宿主。
               // #204：开启抽取时再挑一次正文；挑不出来就用 slim 的结果。
-              const slim = slimHtml(html);
-              const body = extract() === "simple" ? (extractMainHtml(slim) ?? slim) : slim;
-              if (shortHtml && htmlToText(body).length < T1_MIN_CHARS) return shortHtml;
-              return { url, statusCode: 200, body: { kind: "html", content: stripLoneSurrogates(body) }, truncated: false };
+              // #225：渲染后的 DOM 通常已经显示正文，但统一清一次隐藏样式，防止拿到脚本执行前的 dump。
+              const slim = revealWeChatContent(slimHtml(html), url);
+              const extractMode = extract();
+              const extracted = await extractHtmlStage({
+                mode: extractMode,
+                slim,
+                allowCli: true,
+                command: extractCommand(),
+                args: extractArgs(),
+                signal,
+                timeoutMs: extractCliTimeoutMs,
+                maxBuffer: extractCliMaxBuffer,
+              });
+              logExtraction(logger, {
+                url,
+                mode: extractMode,
+                source: extracted.source,
+                content: extracted.content,
+                failure: extracted.failure,
+              });
+              const browserResult = { url, statusCode: 200, body: { kind: extracted.kind, content: stripLoneSurrogates(extracted.content) }, truncated: false };
+              const browserVisible = htmlToText(extracted.content);
+              if (extracted.source !== "cli" && browserVisible.length < T1_MIN_CHARS) {
+                const browserHollow = isPublicNoQueryUrl && looksLikeHollowShell(html, browserVisible);
+                if (allowCloudForHollow || browserHollow) {
+                  allowCloudForHollow = true;
+                  if (!shortHtml) shortHtml = browserResult;
+                  errors.push(`browser: hollow shell (${html.length}B, ${browserVisible.length} chars visible)`);
+                } else if (shortHtml) {
+                  return shortHtml;
+                } else {
+                  return browserResult;
+                }
+              } else {
+                return browserResult;
+              }
             }
           } else {
             // #201：proxyNote 只描述抓取层。浏览器的出口由 browserProxy 决定 ——
@@ -641,16 +1171,54 @@ export function createFetchProvider({
               : browserProxy() === "follow"
                 ? (proxyForTarget(url) ? "fetch proxy" : "direct (no fetch proxy)")
                 : "system";
-            errors.push(html
-              ? `browser: short or challenge page (${html.length}B, egress: ${egress})`
-              : `browser: no output (fetch proxy: ${proxyNote}; browser egress: ${egress}, timeout or launch failure)`);
+            errors.push(isChallenge
+              ? `browser: challenge page (${html.length}B, egress: ${egress})`
+              : html
+                ? `browser: short or challenge page (${html.length}B, egress: ${egress})`
+                : `browser: no output (fetch proxy: ${proxyNote}; browser egress: ${egress}, timeout or launch failure)`);
           }
         } catch (e) {
           errors.push(`browser: ${e.message}`);
         }
       }
 
-      if (shortHtml) return shortHtml;
+      const proModeRaw = String(fetchProTier() ?? "off").trim();
+      const proMode = proModeRaw === "afterBrowser" || proModeRaw === "beforeExa" ? proModeRaw : "off";
+      // Charge guard: attempt Yuanbao FetchPro at most once per fetch() call.
+      let yuanbaoProTried = false;
+      const yuanbaoProTier = () => {
+        if (yuanbaoProTried || proMode === "off" || isDomainBlocked(url)) return Promise.resolve(null);
+        yuanbaoProTried = true;
+        return withKeyRotation({
+          engine: "yuanbao-pro",
+          env: "TENCENTCLOUD_WSA_APIKEY",
+          label: "yuanbao-pro",
+          resolveKey: () => resolveApiKey("TENCENTCLOUD_WSA_APIKEY", "yuanbaoApiKey").catch(() => undefined),
+          call: async (apiKey) => {
+            const md = await callYuanbaoPro(url, apiKey, signal);
+            if (md.trim().length >= T1_MIN_CHARS) {
+              logger?.info?.(`free-search: yuanbao-pro fetched ${url} (¥5/1k, billed only on success)`);
+              return { url, statusCode: 200, body: { kind: "text", content: stripLoneSurrogates(md) }, truncated: false };
+            }
+            errors.push("yuanbao-pro: short content");
+            return null;
+          },
+          onKeyFailure,
+          errors,
+        });
+      };
+
+      if (proMode === "afterBrowser" || (targetIsPdf && proMode === "beforeExa")) {
+        const proHit = await yuanbaoProTier();
+        if (proHit) return proHit;
+      }
+
+      if (shortHtml && !allowCloudForHollow) return shortHtml;
+
+      if (proMode === "beforeExa") {
+        const proHit = await yuanbaoProTier();
+        if (proHit) return proHit;
+      }
 
       // T2/T3：exa 与 firecrawl 的先后顺序可在设置页切换；之后再试 crawl4ai。
       const exaTier = () =>
@@ -718,10 +1286,36 @@ export function createFetchProvider({
         if (hit) return hit;
       }
 
+      if (shortHtml) return shortHtml;
+
       logger?.warn?.(`fs-quality-fetch: all tiers failed for ${url} (proxy: ${proxyNote}): ${errors.join("; ")}`);
       // #197：proxyNote 里已经带上「显式配置不可用」的原因（例如 socks5），
       // 用户不会只看到一句「全挂」然后去查网络和浏览器。
       throw new Error(`fs-quality-fetch: could not fetch ${url} (proxy: ${proxyNote}; ${errors.join("; ")})`);
+    },
+  };
+  return {
+    id: inner.id,
+    available: () => inner.available(),
+    async fetch(request, signal) {
+      const requestedUrl = request?.url;
+      let cached = null;
+      try {
+        cached = await recallCachedPage(
+          cacheGet,
+          typeof cacheReadMaxAgeMs === "function" ? cacheReadMaxAgeMs() : cacheReadMaxAgeMs,
+          requestedUrl,
+        );
+      } catch {
+        cached = null;
+      }
+      if (cached) {
+        signal?.throwIfAborted?.();
+        return cached;
+      }
+      const result = await inner.fetch(request, signal);
+      rememberFetchedPage(cachePut, result, requestedUrl);
+      return result;
     },
   };
 }

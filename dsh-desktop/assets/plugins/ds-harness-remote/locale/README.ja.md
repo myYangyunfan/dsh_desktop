@@ -14,6 +14,9 @@
 - 複数のクライアントが同じホストに同時接続できます。RPC とデータストリームは接続ごとに分離されます。
 - **P2P 直接接続を優先**：端末間で直接データを転送し、接続後のセッションデータは中継サーバーを経由しません。ホストのパブリック IP や公開ポートは不要です。
 - **通信は常にエンドツーエンド暗号化**：直接接続できない場合は TURN または Relay に自動で切り替えます。中継サーバーはセッションの内容を復号できません。
+- **Hive 連携（実験的機能）**。DSH Go と組み合わせ、複数のデバイス上の Agent がグループチャットで連携し、タスクを割り振れます。
+- **サードパーティープラグイン連携**。他のプラグインに Remote RPC 機能を提供し、デバイス間の呼び出しに対応します。
+- **Agent 共有**。[Agent Share](https://github.com/AkaraChen/agent-share) と組み合わせ、他のデバイスやユーザーと Agent を共有できます。
 
 ## 使い始めるには
 
@@ -21,6 +24,10 @@
 2. 別のパソコンの Remote、[ブラウザー](https://dsh.r2049.cn/app)、[iOS アプリ（ベータ）](https://github.com/liguobao/ds-harness-remote/issues/20)、[Android アプリ](https://github.com/liguobao/ds-harness-remote/releases/latest)、または [DSH Go](https://github.com/ccch1mneyyy/dsh-go) で同じアカウントにログインします。
 3. オンラインのホストとワークスペースを選択します。作業用パソコンは起動し、インターネットに接続したままにしてください。
 
+## おすすめの組み合わせ
+
 [DSH Go](https://github.com/ccch1mneyyy/dsh-go) はサードパーティー製の DeepSeek Harness Android クライアントです。スマートフォン上で DSH を実行するほか、本プラグイン経由でパソコン上の DSH にリモート接続できます。
+
+[Agent Share](https://github.com/AkaraChen/agent-share) は Agent のサンドボックス分離に対応し、Remote と組み合わせて他のデバイスやユーザーと Agent を共有できます。
 
 [詳しい使い方](https://github.com/liguobao/ds-harness-remote/blob/main/docs/README.ja.md) · [セルフホスティング](https://github.com/liguobao/ds-harness-remote/blob/main/apps/server/README.md) · [問題を報告](https://github.com/liguobao/ds-harness-remote/issues)

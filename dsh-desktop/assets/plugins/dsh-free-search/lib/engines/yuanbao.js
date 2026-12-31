@@ -6,24 +6,56 @@ import { proxyFetch } from "../proxy_fetch.js";
 
 const YUANBAO_URL = "https://api.wsa.cloud.tencent.com/SearchPro";
 const MAX_RESULTS = 50;
+const CNT_TIERS = [10, 20, 30, 40, 50];
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function normalizeYuanbaoMode(value) {
   const mode = Number(value);
   return mode === 1 || mode === 2 ? mode : 0;
 }
 
-export function yuanbaoTimeRange(timeRange) {
-  if (!timeRange) return {};
-  const now = Date.now();
-  let start = null;
-  if (timeRange.after) {
-    const parsed = Date.parse(`${timeRange.after}T00:00:00Z`);
-    if (Number.isFinite(parsed)) start = parsed;
-  } else if (Number.isFinite(Number(timeRange.days)) && Number(timeRange.days) > 0) {
-    start = now - Number(timeRange.days) * 86_400_000;
+/** Map desired result count to official SearchPro Cnt tiers (10/20/30/40/50). */
+export function yuanbaoCnt(maxResults) {
+  const limit = Math.min(Math.max(Math.ceil(Number(maxResults) || 10), 1), MAX_RESULTS);
+  for (const tier of CNT_TIERS) {
+    if (limit <= tier) return tier;
   }
-  if (start === null) return {};
-  return { FromTime: Math.floor(start / 1000), ToTime: Math.floor(now / 1000) };
+  return MAX_RESULTS;
+}
+
+function isValidIsoDate(value) {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const ts = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(ts) && new Date(ts).toISOString().slice(0, 10) === value;
+}
+
+/**
+ * Map internal timeRange to official SearchPro Freshness parameter:
+ * d[N] (1-30) | m[N] (1-12) | y[N] (1-5) | yyyy-mm-dd | yyyy-mm-dd,yyyy-mm-dd.
+ * Unmappable or out-of-range inputs are omitted rather than sending invalid fields.
+ */
+export function yuanbaoTimeRange(timeRange, nowMs = Date.now()) {
+  if (!timeRange) return {};
+  if (typeof timeRange.after === "string" && timeRange.after.trim()) {
+    const after = timeRange.after.trim();
+    if (!isValidIsoDate(after)) return {};
+    const before = typeof timeRange.before === "string" ? timeRange.before.trim() : "";
+    if (before) {
+      if (!isValidIsoDate(before) || before < after) return {};
+      return { Freshness: after === before ? after : `${after},${before}` };
+    }
+    const today = new Date(nowMs).toISOString().slice(0, 10);
+    if (after > today) return {};
+    return { Freshness: after === today ? after : `${after},${today}` };
+  }
+  const rawDays = Number(timeRange.days);
+  if (Number.isFinite(rawDays) && rawDays > 0) {
+    const days = Math.ceil(rawDays);
+    if (days <= 30) return { Freshness: `d${days}` };
+    if (days <= 360) return { Freshness: `m${Math.min(12, Math.ceil(days / 30))}` };
+    if (days <= 1825) return { Freshness: `y${Math.min(5, Math.ceil(days / 365))}` };
+  }
+  return {};
 }
 
 function publishedDate(raw) {
@@ -97,6 +129,7 @@ export async function searchYuanbao(query, maxResults, apiKey, options = {}, tim
   const body = {
     Query: String(query),
     Mode: mode,
+    Cnt: yuanbaoCnt(limit),
     ...(site ? { Site: site } : {}),
     ...yuanbaoTimeRange(timeRange),
   };

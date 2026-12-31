@@ -16,6 +16,7 @@ import {
 } from "./payload_store.js";
 import { writesAllowedPath } from "./write_guard.js";
 import { isPersistEnabled } from "./persist_flag.js";
+import { PACKAGE_VERSION } from "./package_version.js";
 
 // 每个会话保留 500 条，够回看一整段长对话里的每次搜索。
 // 不设全局天花板：总量随会话数增长，由用户自己删会话时清理。
@@ -101,9 +102,19 @@ function readStore() {
     }
   }
 
+  // 顺序契约（t-231）：一行一条 NDJSON，同 id 以 startedAt 更大者为准，
+  // 最后按 startedAt 倒序排进内存。
+  //
+  // 不能像以前那样「后出现的行赢 + 按第一次出现的顺序 reverse」：
+  //   - 压缩写出的文件曾经是「新→旧」，而读端假定「旧→新」，同 id 的旧行
+  //     反而覆盖新行（带 version 的记录因此从内存里消失，latest 也跟着回退）；
+  //   - order 记的是第一次出现的位置，被替换的记录不会挪到前面。
+  // 现在读端不依赖文件里行的先后（文件可能来自任意旧版本），只信记录自带的
+  // startedAt；同值或缺失时再按行号兜底。
   const byId = new Map();
-  const order = [];
+  const lastLine = new Map();
   let lines = 0;
+  let lineNo = 0;
   for (const line of raw.split("\n")) {
     if (line.trim() === "") continue;
     let rec;
@@ -113,19 +124,29 @@ function readStore() {
       continue;
     }
     lines += 1;
+    lineNo += 1;
     if (rec?.op === "put" && typeof rec.id === "string" && typeof rec.query === "string") {
       const { op, ...entry } = rec;
-      if (!byId.has(rec.id)) order.push(rec.id);
-      byId.set(rec.id, entry);
+      const previous = byId.get(rec.id);
+      // startedAt 大的是后写的；相等（或都没有）时后出现的行赢，保持旧语义。
+      if (previous === undefined || (Number(entry.startedAt) || 0) >= (Number(previous.startedAt) || 0)) {
+        byId.set(rec.id, entry);
+      }
+      lastLine.set(rec.id, lineNo);
     } else if (rec?.op === "patch" && typeof rec.id === "string" && rec.text) {
       const target = byId.get(rec.id);
       if (target !== undefined) target.text = rec.text;
     } else if (rec?.op === "drop" && typeof rec.id === "string") {
       byId.delete(rec.id);
+      lastLine.delete(rec.id);
     }
   }
-  // 文件是按时间顺序追加的，内存里要最新在前。
-  const entries = order.map((id) => byId.get(id)).filter(Boolean).reverse();
+  const entries = [...byId.keys()]
+    .sort((a, b) => {
+      const diff = (Number(byId.get(b)?.startedAt) || 0) - (Number(byId.get(a)?.startedAt) || 0);
+      return diff !== 0 ? diff : (lastLine.get(b) ?? 0) - (lastLine.get(a) ?? 0);
+    })
+    .map((id) => byId.get(id));
   return { entries, legacy: false, lines, bytes };
 }
 
@@ -194,6 +215,8 @@ let appendedSinceCompact = 0;
 let fileBytes = 0;
 let writeTimer = null;
 let writing = false;
+// 正在 await 的那一批（已从 pendingLines 取出）。退出钩子靠它补写。
+let inflightChunk = null;
 
 function kickWrite() {
   if (!isPersistEnabled()) return;
@@ -234,6 +257,8 @@ function enqueue(line) {
   if (pendingFile !== null && pendingFile !== target) pendingLines = [];
   pendingFile = target;
   pendingLines.push(line);
+  // 有东西要写才装退出钩子：纯加载/只读进程不该在退出时动文件。
+  armExitHook();
   kickWrite();
 }
 
@@ -241,6 +266,7 @@ function markCompact() {
   if (!isPersistEnabled()) return;
   needsCompact = true;
   pendingFile = historyFile();
+  armExitHook();
   kickWrite();
 }
 
@@ -267,7 +293,10 @@ async function compactNow() {
     const file = pendingFile ?? historyFile();
     if (!writesAllowedPath(file)) return;
     const tmp = `${file}.tmp`;
-    const lines = history.map((entry) => JSON.stringify({ op: "put", ...entry }));
+    // 顺序契约（t-231）：文件永远按「旧→新」追加，压缩也照这个方向写
+    // （history 是新→旧，所以这里反转）。读端现在不依赖它，但保持追加语义
+    // 一致，旧版本的读端也不会再被反转的顺序骗到。
+    const lines = [...history].reverse().map((entry) => JSON.stringify({ op: "put", ...entry }));
     const payload = lines.length > 0 ? lines.join("\n") + "\n" : "";
     await fs.promises.mkdir(path.dirname(file), { recursive: true });
     await fs.promises.writeFile(tmp, payload, "utf8");
@@ -295,7 +324,10 @@ async function drainWrites() {
       const lines = pendingLines.length;
       const chunk = pendingLines.join("\n") + "\n";
       pendingLines = [];
+      // 正在写的那一批单独记着：进程若在 await 期间退出，flushSync 还能把它补上。
+      inflightChunk = chunk;
       await appendChunk(chunk, lines);
+      if (inflightChunk === chunk) inflightChunk = null;
       if (pendingLines.length === 0 && !needsCompact) pendingFile = null;
     }
   } finally {
@@ -316,10 +348,97 @@ export async function flush() {
   while (writing) await new Promise((resolve) => setTimeout(resolve, 5));
 }
 
+/**
+ * 同步落地：退出钩子和 dispose 用。
+ *
+ * `flush()` 是异步的，而 `process.on("exit")` 里不能再 await。这里用同步文件
+ * API 把 pendingLines（以及正在 await 的那一批）写掉。
+ *
+ * 重复写的可能：如果异步 append 已经落盘但回调还没跑，inflightChunk 仍在，
+ * 这里会再写一遍。同 id 的 put 行重复不影响读端（按 id 合并），宁可多一行
+ * 也不要在退出时丢一段记录。
+ */
+export function flushSync() {
+  if (writeTimer !== null) {
+    clearTimeout(writeTimer);
+    writeTimer = null;
+  }
+  if (!isPersistEnabled()) return;
+  const file = pendingFile ?? historyFile();
+  try {
+    if (!writesAllowedPath(file)) return;
+    // 目录不在（断言里的临时 home 已被删掉）就别再造一个出来。
+    if (!fs.existsSync(path.dirname(file))) return;
+    if (needsCompact) {
+      const lines = [...history].reverse().map((entry) => JSON.stringify({ op: "put", ...entry }));
+      const payload = lines.length > 0 ? lines.join("\n") + "\n" : "";
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, payload, "utf8");
+      fs.renameSync(tmp, file);
+      needsCompact = false;
+      appendedSinceCompact = 0;
+      fileBytes = Buffer.byteLength(payload, "utf8");
+      pendingLines = [];
+      inflightChunk = null;
+      pendingFile = null;
+      return;
+    }
+    const count = pendingLines.length;
+    const chunks = [];
+    if (inflightChunk !== null) chunks.push(inflightChunk);
+    if (count > 0) chunks.push(pendingLines.join("\n") + "\n");
+    if (chunks.length === 0) return;
+    const chunk = chunks.join("");
+    fs.appendFileSync(file, chunk, "utf8");
+    appendedSinceCompact += count;
+    fileBytes += Buffer.byteLength(chunk, "utf8");
+    pendingLines = [];
+    inflightChunk = null;
+    pendingFile = null;
+  } catch {
+    // 退出路径上失败不能改变退出码，也不能外抛。
+  }
+}
+
+// 进程退出钩子：模块可能在同一进程里被加载多次（断言脚本用 ?t= 导入新实例），
+// 所以把「要 flush 的实例」放进一个全局注册表，只装一个 exit 监听。
+const EXIT_FLUSH = (globalThis[Symbol.for("dsh-free-search.activity.exit-flush")] ??= {
+  armed: false,
+  runners: new Set(),
+});
+
+function armExitHook() {
+  EXIT_FLUSH.runners.add(flushSync);
+  if (EXIT_FLUSH.armed) return;
+  EXIT_FLUSH.armed = true;
+  process.once("exit", () => {
+    for (const run of EXIT_FLUSH.runners) {
+      try {
+        run();
+      } catch {
+        // 退出路径：单个实例失败不影响其它实例，也不影响退出码。
+      }
+    }
+    EXIT_FLUSH.runners.clear();
+  });
+}
+
 const runStorage = new AsyncLocalStorage();
 
-let seq = 0;
+// id 不复用（t-231）：同一个 DSH_HOME 上可能同时跑着两个进程（桌面 + 验证脚本），
+// 只靠自增 seq 两边都会从 a1 开始，后写的同名记录会和先写的撞在一起。
+// 这里给每进程一个 pid 前缀，并把 seq 续到磁盘上已有的最大编号之后：
+// 前缀防并发，续号防 pid 被复用后覆盖历史。
+const PROCESS_TAG = process.pid.toString(36);
+/** 从 id 里取序号：兼容旧格式 `a75` 和新格式 `a1x2-76`。 */
+function idSequence(id) {
+  const match = /^a(?:[0-9a-z]+-)?(\d+)$/u.exec(String(id ?? ""));
+  return match === null ? 0 : Number(match[1]);
+}
+
 const loaded = readStore();
+const loadedSeq = loaded.entries.reduce((max, entry) => Math.max(max, idSequence(entry.id)), 0);
+let seq = loadedSeq;
 let history = trimHistoryByBytes(trimHistory(loaded.entries));
 // 旧格式、或者加载时就超了上限：下次真的要写的时候压缩成 NDJSON。
 //
@@ -457,7 +576,9 @@ function trimSources(sources) {
 export function begin({ query, engine, mode, timeRange, sessionId, turn, callId } = {}) {
   const run = {
     [RUN_MARK]: true,
-    id: `a${(seq += 1)}`,
+    id: `a${PROCESS_TAG}-${(seq += 1)}`,
+    // 版本可观测性：记录跟着产生它的插件版本走，落盘后也能判断是哪版写的。
+    version: PACKAGE_VERSION,
     // 归属：显式传入 > 工具分发上下文里的会话 > 空（全局视图）。
     sessionId: String(sessionId ?? ctxSession() ?? ""),
     // 轮次：同一次对话里第几轮。拿不到就是 0，面板据此决定要不要显示。
@@ -564,7 +685,7 @@ export function engineStart(run, engine) {
 }
 
 /** 结束某个引擎的尝试：count>0 为成功，error 表示失败，skipped 表示跳过。 */
-export function engineEnd(run, engine, { count = 0, error, skipped, accessMode } = {}) {
+export function engineEnd(run, engine, { count = 0, error, skipped, accessMode, lowConfidence } = {}) {
   const target = isRunValue(run) ? run : activeRun;
   if (!isRunValue(target) || !engine) { engineDropped += 1; return; }
   const entry = findEngine(target, engine);
@@ -579,13 +700,15 @@ export function engineEnd(run, engine, { count = 0, error, skipped, accessMode }
   // engines without a keyless/keyed choice leave both unset and stay untagged.
   const mode = accessMode ?? error?.accessMode;
   if (mode === "anonymous" || mode === "authenticated") entry.accessMode = mode;
+  if (lowConfidence === true) entry.lowConfidence = true;
   target.currentEngine = "";
 }
 
 function failureClassOf(error) {
   const message = String(error?.message ?? error ?? "").toLowerCase();
   if (error?.class) return String(error.class);
-  if (/\b429\b|rate limit|too many requests/.test(message)) return "quota";
+  // HTTP 432 is Tavily's "plan's set usage limit" refusal, not a generic failure.
+  if (/\b429\b|rate limit|too many requests|\b432\b|plan'?s?\s+(?:set\s+)?usage limit|plan usage limit|quota exceeded|insufficient (credits|balance|quota)|\b402\b|payment required/.test(message)) return "quota";
   if (/\b40[13]\b|unauthorized|invalid api key/.test(message)) return "auth";
   if (/403|captcha|bot|blocked/.test(message)) return "bot-wall";
   if (/timeout|econnreset|enotfound|network|fetch failed/.test(message)) return "transient";
@@ -617,6 +740,7 @@ export function finish(run, { result, error } = {}) {
   const endedAt = now();
   const record = {
     id: run.id,
+    version: run.version ?? PACKAGE_VERSION,
     sessionId: run.sessionId,
     callId: run.callId ?? "",
     query: run.query,
@@ -627,7 +751,7 @@ export function finish(run, { result, error } = {}) {
     endedAt,
     ms: endedAt - run.startedAt,
     ok: !error,
-    engines: run.engines.map(({ id, status, count, ms, failureClass, skipReason, cached, accessMode }) => ({
+    engines: run.engines.map(({ id, status, count, ms, failureClass, skipReason, cached, accessMode, lowConfidence }) => ({
       id,
       status,
       count,
@@ -636,12 +760,16 @@ export function finish(run, { result, error } = {}) {
       ...(skipReason === undefined ? {} : { skipReason }),
       ...(cached === true ? { cached: true } : {}),
       ...(accessMode === "anonymous" || accessMode === "authenticated" ? { accessMode } : {}),
+      ...(lowConfidence === true ? { lowConfidence: true } : {}),
     })),
     sources: trimSources(result?.sources),
     totalResults: Array.isArray(result?.sources) ? result.sources.length : 0,
     cache: result?._cache === "hit" ? "hit" : "miss",
     ...(error === undefined ? {} : { error: String(error?.message ?? error).slice(0, 300) }),
   };
+  // 同 id 只留最新一条：旧进程复用的 id 不该和新记录在内存里并列
+  // （读盘路径也按 startedAt 合并，两处契约一致）。
+  history = history.filter((entry) => entry.id !== record.id);
   history.unshift(record);
   history = trimHistory(history);
   // 只追加这一条：不再重写整份历史。
@@ -677,8 +805,11 @@ function linkKeys(text) {
  *
  * 为什么补摘要：面板每 2 秒拉一次快照，正文有几 KB，不能跟着快照走。
  * 摘要里只留「多少字节 / 多少条来源真的进了文本」，面板据此显示 10 / 37。
+ *
+ * text 是结果 content 里的文本块；extra.contexts 是 additionalContexts
+ * （随结果一并注入上下文的 user 消息）——模型同样能看到，所以一起存下来。
  */
-export function attachResult(callId, text) {
+export function attachResult(callId, text, extra) {
   const id = String(callId ?? "").trim();
   if (id === "") return null;
 
@@ -691,25 +822,38 @@ export function attachResult(callId, text) {
   const records = history.filter((entry) => entry.callId === id);
   if (records.length === 0) return null;
 
-  const stored = rememberPayload(id, text);
+  const body = typeof text === "string" ? text : "";
+  const rawContexts = Array.isArray(extra?.contexts) ? extra.contexts : [];
+  const contexts = rawContexts
+    .map((item) => (typeof item === "string"
+      ? { text: item }
+      : { text: typeof item?.text === "string" ? item.text : "", source: String(item?.source ?? "") }))
+    .filter((item) => item.text.trim() !== "");
+  if (body.trim() === "" && contexts.length === 0) return null;
+
+  const stored = rememberPayload(id, body, contexts.length > 0 ? { contexts } : undefined);
   if (stored === null) return null;
 
   // 「几条进了文本」必须按**整次调用**算：一次 web_search 可能带多个查询，
   // 文本是合并渲染的一段，拿单条查询的来源去比只会得到一个没意义的比例
   // （实测 10/29 被算成 4/10）。
-  const keys = linkKeys(text);
+  const keys = linkKeys(body);
   const union = new Map();
   for (const record of records) {
     for (const source of record.sources ?? []) union.set(urlKey(source?.url), true);
   }
   let matched = 0;
   for (const key of union.keys()) if (keys.has(key)) matched += 1;
+  const storedContexts = Array.isArray(stored.contexts) ? stored.contexts : [];
   const summary = {
     chars: stored.chars,
     bytes: stored.bytes,
     truncated: stored.truncated,
     matched,
     total: union.size,
+    // 随结果注入模型的上下文：条数与原始总字数（面板据此显示「另有 N 段」）。
+    contexts: storedContexts.length,
+    contextChars: storedContexts.reduce((n, ctx) => n + (Number(ctx?.chars) || 0), 0),
   };
 
   for (const record of records) {
@@ -830,7 +974,10 @@ export function clear(sessionId = "") {
 /** 测试用：把模块状态恢复干净。 */
 export function resetForTests() {
   // 测试不落盘：否则跑断言会把真实历史清掉。
-  seq = 0;
+  // seq 不倒退：重置只该清状态，不该把已经发出去的号回收。
+  // 只回到加载时的基线是不够的——重置前若已 begin 过（可能已 flush 到磁盘），
+  // 基线会让同一个 id 再发一次，读端就会把两条不同的记录按 id 合并成一条。
+  seq = Math.max(seq, loadedSeq);
   activeRun = null;
   engineCalls = 0;
   engineDropped = 0;

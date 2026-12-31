@@ -1,42 +1,24 @@
-// 宿主代次识别：**只在初始化边界判定一次**，判据是公开能力，不是版本号正则、不是私有字段。
-//
-// 为什么需要这一层（真机事实，可复现）：
-//   · DSH 0.2.2：`resolve()` / `definitions()` / `schemas(scope, toolSet?)` + 步骤准入 `ResolvedToolSet`；
-//   · DSH 0.3：`getAll(scope)` + 可换 root 的注册集合（`setRoot` / `include`）与步骤快照 `ToolStep`。
-// 两者互斥且都是**运行时**差异：静态 `import` 到只在一代存在的名字会在另一代**链接期**
-// 直接 `SyntaxError`（0.2 上 `@deepseek-ai/dsh-mcp-client` 没有 `McpClientHost`、
-// `@deepseek-ai/dsh-tool-registry-ptc` 这个包根本不存在）。所以共用入口不许静态导入代次专有值，
-// 只在这里问能力，然后按结果懒加载。
-//
-// 支持窗口是 `>=0.2.2-rc.4 <0.4.0`：**0.2.1 及更早不再是支持的代次**。它那一套
-// `presentAs()` / `modeFor()` / `sdkSchemas()` 呈现面在 0.2.2 已被删除，为它保留的适配
-// （`TOOLS_SHAPE.PRESENTATION`、`both` 模式、fiber-state 关闭兜底、本地 lossless 投影）
-// 全部随下限提升一起删掉了——留下它们就是在一个包里背三代互斥的代码，而没有任何腿会跑到。
-// 停在 0.2.1 的用户继续用 npm 上的 `1.16.4`。
-//
-// 纪律：
-//   · 不按"调用失败"猜上一代——猜错等于静默失效；
-//   · 两套能力同时出现时**不选边**，返回 unknown 让调用方明确报错（真同时出现说明有人在打补丁）；
-//   · 这里只描述宿主，不替宿主做决定，也不含本插件的任何策略。
+// 宿主代次识别：只在初始化边界判定一次，判据是公开能力而非版本号正则。
+// 安装准入范围是 `>=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.1`；发布矩阵实测
+// 0.3.0-rc.5、0.4.0-rc.1、0.4.0-rc.2（注册表工具面：`getAll` + `setRoot` / `include` + `ToolStep`，各版共用）。
+// `0.2.x`（`0.2.2` 的 `definitions/resolve/schemas`、`0.2.1` 的 `presentAs/modeFor/sdkSchemas`）
+// 已退出支持窗口，识别到时明确拒绝并给出对应历史版本指引。
 
-/** 插件看到的宿主代次。`unknown` 是明确失败，不是"当成 0.2"。 */
+/** 插件看到的宿主代次。 */
 export const HOST_GENERATION = Object.freeze({
-  DSH_02: 'dsh-0.2',
   DSH_03: 'dsh-0.3',
   UNKNOWN: 'unknown',
 })
 
-/** tools 服务的两种受支持的真实形状（0.2.2 / 0.3 各一种）。 */
+/** tools 服务受支持的形状（仅 DSH 0.3 注册集合）。 */
 export const TOOLS_SHAPE = Object.freeze({
   REGISTRY: 'registry',
-  DEFINITIONS: 'definitions',
   UNKNOWN: 'unknown',
 })
 
 /** 形状 → 代次。 */
 const GENERATION_OF_SHAPE = Object.freeze({
   [TOOLS_SHAPE.REGISTRY]: HOST_GENERATION.DSH_03,
-  [TOOLS_SHAPE.DEFINITIONS]: HOST_GENERATION.DSH_02,
 })
 
 /**
@@ -83,22 +65,24 @@ export function detectToolsShape(tools) {
   })
   const registry = members.getAll
   const definitions = members.definitions && members.resolve && members.schemas
-  const matched = [registry && TOOLS_SHAPE.REGISTRY, definitions && TOOLS_SHAPE.DEFINITIONS].filter(Boolean)
-  if (matched.length === 0) {
-    const legacy = members.presentAs || members.modeFor || members.sdkSchemas
+  const legacy021 = members.presentAs || members.modeFor || members.sdkSchemas
+  if (registry && (definitions || legacy021)) {
     return {
       shape: TOOLS_SHAPE.UNKNOWN,
       generation: HOST_GENERATION.UNKNOWN,
-      reason: legacy
-        ? '这是 0.2.1 或更早的宿主（tools 服务只有 presentAs/modeFor/sdkSchemas 那一套呈现面）：本版支持的窗口是 >=0.2.2-rc.4 <0.4.0，停在 0.2.1 的用户请继续用 1.16.4'
-        : '宿主 tools 服务没有可识别的代次能力集合（0.3 的 getAll / 0.2.2 的 definitions+resolve+schemas）',
+      reason: '宿主 tools 服务同时出现多套代次能力（registry + 0.2 遗留接口）：拒绝猜一个',
       members,
     }
   }
-  if (matched.length > 1) {
-    return { shape: TOOLS_SHAPE.UNKNOWN, generation: HOST_GENERATION.UNKNOWN, reason: `宿主 tools 服务同时出现多套代次能力（${matched.join(' + ')}）：拒绝猜一个`, members }
+  if (!registry) {
+    const reason = definitions
+      ? '这是 0.2.2 宿主（tools 服务为 definitions/resolve/schemas）：本版支持 >=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.1（实测 0.3.0-rc.5、0.4.0-rc.1、0.4.0-rc.2），停在 0.2.2 的用户请继续用 2.1.0'
+      : legacy021
+        ? '这是 0.2.1 或更早的宿主（tools 服务只有 presentAs/modeFor/sdkSchemas 那一套呈现面）：本版支持 >=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.1（实测 0.3.0-rc.5、0.4.0-rc.1、0.4.0-rc.2），停在 0.2.1 的用户请继续用 1.16.4'
+        : '宿主 tools 服务缺少 0.3 注册表能力（getAll）'
+    return { shape: TOOLS_SHAPE.UNKNOWN, generation: HOST_GENERATION.UNKNOWN, reason, members }
   }
-  const shape = matched[0]
+  const shape = TOOLS_SHAPE.REGISTRY
   return { shape, generation: GENERATION_OF_SHAPE[shape], reason: `tools ${shape}`, members }
 }
 
@@ -145,7 +129,6 @@ export function requireHostGeneration(ctx) {
 export function ptcRendererModules(shape) {
   switch (shape) {
     case TOOLS_SHAPE.REGISTRY: return Object.freeze(['@deepseek-ai/dsh-tool-registry-ptc'])
-    case TOOLS_SHAPE.DEFINITIONS: return Object.freeze(['@deepseek-ai/dsh-tool-executor-ptc'])
     default: return Object.freeze([])
   }
 }
@@ -167,8 +150,6 @@ export function nativeHidingOf(shape) {
   switch (shape) {
     case TOOLS_SHAPE.REGISTRY:
       return { state: 'ready', mechanism: 'registry-declarations' }
-    case TOOLS_SHAPE.DEFINITIONS:
-      return { state: 'ready', mechanism: 'assemble-decorator' }
     default:
       return { state: 'unsupported', reason: 'unknown host tools shape' }
   }

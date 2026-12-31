@@ -32,6 +32,13 @@ use kernel_process::crash_loop::Verdict;
 /// 稳定落定窗口（Electron SERVICE_STABLE_MS 同语义：就绪后稳定存活此时长，
 /// 启动快照才成为「最后良好」回滚锚点）。
 const SERVICE_STABLE_SECS: u64 = 45;
+
+/// issue #193：稳定落定观察期可从环境覆盖（0..=600 秒）；非法/超界回落默认 45s。
+fn stable_window_secs_from(raw: Option<&str>) -> u64 {
+    raw.and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| *v <= 600)
+        .unwrap_or(SERVICE_STABLE_SECS)
+}
 /// boot 看门狗上限（D2「永挂形态」根治）：boot 全链有界 5 分钟。
 const BOOT_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(300);
 /// WSL 分支看门狗上限（契约 §4.2）：npm 首装 30 分钟超时 + boot 链余量。
@@ -590,7 +597,10 @@ impl Supervisor {
         self.set_state(RunState::Ready);
         let this = Arc::clone(self);
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(SERVICE_STABLE_SECS));
+            let stable_secs = stable_window_secs_from(
+                std::env::var("DSH_SERVICE_STABLE_SECS").ok().as_deref(),
+            );
+            std::thread::sleep(Duration::from_secs(stable_secs));
             let g = this.inner.lock().unwrap_or_else(|p| p.into_inner());
             if g.generation != gen || g.stopping { return; }
             if let Some(id) = g.pending_good.clone() {
@@ -1033,6 +1043,9 @@ impl Supervisor {
             cmd.args(&spec.node_args).arg(&spec.bin_js).args(&spec.web_args);
             // 监管标识（main.js childEnv 语义）。
             cmd.env("DSH_DESKTOP_SUPERVISED", "1").env("NO_COLOR", "1");
+            // issue #197：DSH_HOME 即使父进程未带环境也显式落给内核，避免自更新重拉
+            // 窗口时子进程回落到 ~/.dsh；显式取值与壳 DshPaths 同一口径。
+            cmd.env("DSH_HOME", shell_core::DshPaths::resolve().dsh_home);
             // WinInet 系统代理桥接（0.6.3 beta.3）：国内个人用户最常见形态是
             // 「只开 Windows 系统代理」——WinInet（注册表）对 Node 完全不可见，
             // 父环境无代理变量时 beta2 白名单也无从透传 → 内核直连 googleapis
@@ -1374,8 +1387,11 @@ impl Supervisor {
     /// 进行中 agent 回合才重启。存在进行中回合时（内核正思考/压缩、事件循环
     /// 被占导致 HTTP 无响应）豁免——issue #159 内核被强杀根因。真死内核（无
     /// 回合）仍按原阈值受控重启，兜底不破坏。
-    fn should_restart_zombie(zombie: usize, active_turns: u64) -> bool {
-        zombie >= ZOMBIE_THRESHOLD && active_turns == 0
+    fn should_restart_zombie(zombie: usize, active_turns: u64, cpu_busy: bool) -> bool {
+        // issue #204：事件循环被同步长任务（recompose/压缩/大文件读）占满时，
+        // probe 的 HTTP 同样无响应且 active_turns 可能因 watcher 尚未落 turn-start
+        // 而为 0；CPU 忙环（Δ > 窗口 25%）时按「仍在工作」defer，避免误杀长任务。
+        zombie >= ZOMBIE_THRESHOLD && active_turns == 0 && !cpu_busy
     }
 
     /// WSL 模式 TCP 连续失联达阈值时的处置决策（纯函数，可单测）：入参为「WSL 内
@@ -1484,7 +1500,7 @@ impl Supervisor {
                 // 后 kill -1）只有「无响应」一条线索，取证三件套之 CPU 采样
                 // 补齐定性依据（另两件：stdout 停点不可信已由 HTTP 探活覆盖、
                 // 文件 dump 归事故报告链）。
-                let cpu_note = {
+                let (cpu_note, cpu_busy) = {
                     let now = std::time::Instant::now();
                     let cur = this.kernel_pid().and_then(Supervisor::zombie_cpu_millis);
                     let delta = match (last_cpu, cur) {
@@ -1498,21 +1514,22 @@ impl Supervisor {
                         // 判据：Δ > 窗口 25% → 忙环；否则阻塞/挂起（阈值保守，
                         // 只为日志定性不当判死依据——判死仍走回合感知阈值）。
                         Some((win_ms, d)) if win_ms > 0 => {
+                            let busy = d * 4 > win_ms;
                             let verdict = if d * 4 > win_ms { "忙环（事件循环被同步长任务独占）" } else { "阻塞/挂起（CPU 几乎无消耗）" };
                             cpu_series.push_back(format!("×{zombie} Δ={d}ms/{win_ms}ms {verdict}"));
                             cpu_series.truncate(6);
-                            format!("（取证：{win_ms}ms 窗口 CPU Δ={d}ms，{verdict}）")
+                            (format!("（取证：{win_ms}ms 窗口 CPU Δ={d}ms，{verdict}）"), busy)
                         }
-                        Some((_, _)) => String::new(),
+                        Some((_, _)) => (String::new(), false),
                         None => {
                             cpu_series.push_back(format!("×{zombie} 采样缺席"));
                             cpu_series.truncate(6);
-                            "（取证不可用：非 Windows/WSL 模式/采样失败）".to_string()
+                            ("（取证不可用：非 Windows/WSL 模式/采样失败）".to_string(), false)
                         }
                     }
                 };
                 log_line(&format!("内核假死可疑（端口通、HTTP 无响应）×{zombie}{cpu_note}"));
-                if Supervisor::should_restart_zombie(zombie, crate::session_notify::active_turns()) {
+                if Supervisor::should_restart_zombie(zombie, crate::session_notify::active_turns(), cpu_busy) {
                     log_line("内核假死判定成立（连续 60s HTTP 无响应，20×3s 探活），受控重启");
                     // 事故报告：携 CPU 定性证据链（忙环→内核侧同步长任务；阻塞→
                     // 锁/等待），用户反馈一份即够——不再需要现场翻 desktop.log。
@@ -1549,7 +1566,7 @@ impl Supervisor {
                         this.on_kernel_exit(None, &tx);
                         return;
                     }
-                    log_line("内核假死可疑但存在进行中 agent 回合，延迟重启（复位计数继续观察）");
+                    log_line("内核假死可疑但存在进行中 agent 回合或 CPU 忙环，延迟重启（复位计数继续观察）");
                     zombie = 0;
                 }
             }
@@ -2239,14 +2256,24 @@ mod tests {
     #[test]
     fn should_restart_zombie_respects_active_turns() {
         // 真死内核（无回合）：达阈值即重启。
-        assert!(!Supervisor::should_restart_zombie(19, 0), "未达阈值不重启");
-        assert!(Supervisor::should_restart_zombie(20, 0), "达阈值且无回合 → 重启（真死兜底）");
-        assert!(Supervisor::should_restart_zombie(25, 0));
+        assert!(!Supervisor::should_restart_zombie(19, 0, false), "未达阈值不重启");
+        assert!(Supervisor::should_restart_zombie(20, 0, false), "达阈值且无回合 → 重启（真死兜底）");
+        assert!(Supervisor::should_restart_zombie(25, 0, false));
         // 进行中回合：即便达阈值也不重启（内核正思考/压缩，HTTP 无响应是预期）。
-        assert!(!Supervisor::should_restart_zombie(20, 1), "有进行中回合不得重启");
-        assert!(!Supervisor::should_restart_zombie(100, 2), "回合数 >0 恒豁免");
+        assert!(!Supervisor::should_restart_zombie(20, 1, false), "有进行中回合不得重启");
+        assert!(!Supervisor::should_restart_zombie(100, 2, false), "回合数 >0 恒豁免");
+        assert!(!Supervisor::should_restart_zombie(20, 0, true), "CPU 忙环不得误杀（#204）");
         // 回合结束（0）后恢复判死。
-        assert!(Supervisor::should_restart_zombie(20, 0));
+        assert!(Supervisor::should_restart_zombie(20, 0, false));
+    }
+
+    #[test]
+    fn stable_window_env_override_clamps_to_safe_range() {
+        assert_eq!(stable_window_secs_from(None), 45);
+        assert_eq!(stable_window_secs_from(Some("12")), 12);
+        assert_eq!(stable_window_secs_from(Some("0")), 0);
+        assert_eq!(stable_window_secs_from(Some("601")), 45, "超上限回落默认");
+        assert_eq!(stable_window_secs_from(Some("abc")), 45, "非法值回落默认");
     }
 
     /// 假死取证采样：自身进程 CPU 时间可采且单调递增（spin 忙等 ≥50ms

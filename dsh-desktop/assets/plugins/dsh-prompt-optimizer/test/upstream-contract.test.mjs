@@ -153,11 +153,15 @@ console.log('✓ u6 会话仍提供事件窗口')
   const { sessionCatalog } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
   const value = { groups: [{ id: 'local', name: 'Local', models: [] }], failures: [] }
   let modern = { catalog: async () => ({ ok: true, value }) }
+  let dotted
+  const asked = []
   const legacyCalls = []
   const ctx = {
     get(name) {
-      assert.equal(name, 'remote.models')
-      return modern
+      asked.push(name)
+      if (name === 'remote:models') return modern
+      if (name === 'remote.models') return dotted
+      return undefined
     },
     connection: { rpc: { async call(...args) {
       legacyCalls.push(args)
@@ -165,15 +169,22 @@ console.log('✓ u6 会话仍提供事件窗口')
     } } },
   }
   assert.deepEqual(await sessionCatalog(ctx), { ok: true, value })
+  assert.deepEqual(asked, ['remote:models'], '0.4 起优先冒号分隔的服务名，命中后不再探测旧名')
+  dotted = { catalog: async () => ({ ok: true, value }) }
   modern = { catalog: async () => ({ ok: false, error: { message: 'denied' } }) }
   assert.equal((await sessionCatalog(ctx)).error.message, 'denied')
   modern = { catalog: async () => { throw new Error('offline') } }
   await assert.rejects(sessionCatalog(ctx), /offline/)
   assert.deepEqual(legacyCalls, [], '目录拒绝或断线时不能换旧接口重试')
   modern = undefined
+  dotted = { catalog: async () => ({ ok: true, value }) }
   assert.deepEqual(await sessionCatalog(ctx), { ok: true, value })
+  assert.deepEqual(asked.slice(-2), ['remote:models', 'remote.models'], '新名缺席时才回落点号旧名')
+  dotted = undefined
+  assert.deepEqual(await sessionCatalog(ctx), { ok: true, value })
+  assert.deepEqual(asked.slice(-2), ['remote:models', 'remote.models'])
   assert.deepEqual(legacyCalls, [['/api', 'session/modelCatalog', { args: {} }]])
-  console.log('✓ u7 仅在缺少 remote.models 时回退旧目录')
+  console.log('✓ u7 优先 remote:models、回落 remote.models，仅二者都缺席才回退旧目录')
 }
 
 console.log('upstream-contract: all passed')

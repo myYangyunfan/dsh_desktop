@@ -31,6 +31,7 @@ const REHOMED_PREFIXES = [
   'deepseek-ai-schemastery',
   'deepseek-ai-node-addon-system',
   'deepseek-ai-libreoffice-kit',
+  'deepseek-ai-satori-element',
 ];
 
 /** 收编族 tarball（版本线独立于 kernel pin，仅需与自身 manifest 自洽）。 */

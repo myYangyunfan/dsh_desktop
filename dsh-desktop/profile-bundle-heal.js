@@ -386,7 +386,7 @@ const APP_BOOT_PATCH_LAYER_USER_ANCHOR = '\t\t...initialProfile?.patches ?? load
 const APP_BOOT_PATCH_LAYER_HOME_ANCHOR = '\t\t...loadOptionalPatches(binName, join(context.home, "cordis.patch.yml")) ?? [],';
 // 注入点：readProfilePatches 定义行之前（hits=1）。与 bundle 防护的 composeEntries
 // 注入点分处不同区段，两条补丁任意顺序叠加都不互相破坏。
-const APP_BOOT_PATCH_LAYER_INSERT_ANCHOR = 'function readProfilePatches(binName, context, initialProfile) {';
+const APP_BOOT_PATCH_LAYER_INSERT_ANCHOR = 'function readProfilePatches(binName, context, initialProfile, warn) {';
 
 const APP_BOOT_PATCH_LAYER_GUARD_CODE = [
   '/** dsh-desktop guard: the profile patch layer and the home-level patch layer',

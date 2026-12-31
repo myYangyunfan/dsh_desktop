@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 // 宿主 loader 的表达式求值器（peer 依赖，两代都导出）：复用同一套语义，不自己实现 !!js。
 import { registeredSkillWorkspaces, skillHomeRoots, skillProviderConfigs } from './host-runtime.js'
 import { readSkillDocument, resolveSkillTarget, SkillNotFoundError } from './skills-file-ops.js'
+import { assertSameSkillTarget } from './skill-target-identity.js'
 
 // 宿主的 source 标签（见 dsh-skill-filesystem 的 roots()）：project-* 属项目级，
 // 其余属全局级。这是唯一可靠的作用域依据——本机就没有 ~/.dsh/skills，技能全在
@@ -185,13 +186,63 @@ export async function resolveSkillReference(ctx, payload) {
     root: payload?.root,
     projectPath: payload?.projectPath,
   })
-  return await resolveSkillTarget({
+  const resolved = await resolveSkillTarget({
     entry: String(payload?.entry ?? ''),
     kind: payload?.kind,
     root: target.root,
     scope: target.scope,
     writable: target.writable !== false,
   })
+  return { ...target, ...resolved }
+}
+
+export async function revalidateSkillReference(ctx, payload, expected, stage = 'commit') {
+  const current = await resolveSkillReference(ctx, payload)
+  await assertSameSkillTarget(expected, current, stage)
+  return current
+}
+
+export async function revalidateTargetReference(ctx, reference, expected, stage = 'commit') {
+  const current = await resolveTargetReference(ctx, reference)
+  await assertSameSkillTarget(expected, current, stage)
+  return current
+}
+
+export async function resolveSkillMutationTarget(ctx, payload) {
+  const target = await resolveSkillReference(ctx, payload)
+  return {
+    target,
+    recheck: stage => revalidateSkillReference(ctx, payload, target, stage),
+  }
+}
+
+export async function resolveSkillImportTarget(ctx, payload) {
+  const reference = {
+    source: payload?.source,
+    root: payload?.root,
+    projectPath: payload?.projectPath,
+  }
+  const target = await resolveTargetReference(ctx, reference)
+  return {
+    target,
+    recheck: stage => revalidateTargetReference(ctx, reference, target, stage),
+  }
+}
+
+export async function revalidateInstalledSkillTarget(ctx, target, result, stage = 'commit') {
+  const entry = result.kind === 'flat' ? `${result.name}.md` : result.name
+  return revalidateSkillReference(ctx, {
+    source: target.source,
+    root: target.root,
+    projectPath: target.projectPath,
+    entry,
+    kind: result.kind,
+  }, {
+    ...target,
+    entry,
+    kind: result.kind,
+    path: result.path,
+  }, stage)
 }
 
 /** 取宿主 skills 服务；宿主的服务名就是 'skills'（dsh-skill 的 super(ctx, "skills")）。 */
@@ -367,16 +418,20 @@ async function queryScope(skills, options) {
  * 不能拿它补成「已发现技能」或推断落选副本已经生效。
  *
  * @param {object} ctx - 宿主上下文（或 { get } 替身）。
- * @param {{ workspaces?: string[], signal?: AbortSignal }} options
+ * @param {{ workspaces?: string[], registrySnapshot?: object, signal?: AbortSignal }} options
  * @returns {Promise<object[]>}
  */
 async function listSkillViews(ctx, options = {}) {
+  const requested = Array.isArray(options.workspaces) ? options.workspaces.map(String).filter((path) => path !== '') : []
+  // 显式项目请求必须在首个项目查询前完成登记授权；空请求不触达注册表。
+  // 与 skillTargetsView 共用调用方给的同一份快照，避免列表与目标在两个快照间漂移。
+  const workspaces = registeredSkillWorkspaces(ctx, requested, options.registrySnapshot)
   const skills = skillsService(ctx)
   // 宿主可能没挂 dsh-skill（该内置插件可被用户禁用）。降级为空列表——抛错会让
   // 整个面板打不开，而空列表只影响技能这一块。
   if (!skills) return []
 
-  const { workspaces = [], signal } = options
+  const { signal } = options
   // 借默认 preset 的作用域：用户技能由 preset 挂的 provider 提供，宿主层看不到（见 presetScope）。
   const lease = await presetScope(ctx)
   try {
@@ -509,7 +564,7 @@ async function isDirectory(path) {
  * 混用会导致「没装过东西的位置就选不到」。候选项的**展示顺序**由面板决定，这里只给真值。
  *
  * @param {object} ctx - 宿主上下文（或 { loader } 替身）。
- * @param {{ workspaces?: string[] }} [options] - 要一并列出项目位置的工作区。
+ * @param {{ workspaces?: string[], registrySnapshot?: object }} [options] - 要一并列出项目位置的工作区。
  * @returns {Promise<{ targets: object[] }>} 按 rank 排序；`exists` 为 false 表示尚未创建。
  */
 async function skillTargetsView(ctx, options = {}) {
@@ -532,7 +587,7 @@ async function skillTargetsView(ctx, options = {}) {
   }
 
   const requested = Array.isArray(options.workspaces) ? options.workspaces.map(String).filter((path) => path !== '') : []
-  const workspaces = registeredSkillWorkspaces(ctx, requested)
+  const workspaces = registeredSkillWorkspaces(ctx, requested, options.registrySnapshot)
   for (const config of skillProviderConfigs(ctx)) {
   const includeDefaults = config.includeDefaultRoots !== false
   const { dshHome, agentsHome } = skillHomeRoots(config)

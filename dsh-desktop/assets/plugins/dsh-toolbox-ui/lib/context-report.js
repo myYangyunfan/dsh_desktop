@@ -155,8 +155,42 @@ export function promptTokensOf(usage) {
 	return Number(usage?.inputTokens ?? 0) + Number(usage?.cacheReadTokens ?? 0) + Number(usage?.cacheWriteTokens ?? 0)
 }
 
+function lastStreamChunk(stream, type) {
+	if (!Array.isArray(stream)) return undefined
+	for (let index = stream.length - 1; index >= 0; index -= 1) {
+		const entry = stream[index]
+		const chunk = entry?.type === 'chunk' && entry?.chunk && typeof entry.chunk === 'object'
+			? entry.chunk
+			: entry
+		if (chunk?.type === type) return chunk
+	}
+	return undefined
+}
+
+/** 与宿主 `token-meter` 的 durable usage 口径一致：消息侧 usage 优先，否则取流中最后一个 usage chunk。 */
+function usageOfEvent(event) {
+	if (event?.type === 'assistant/message' && event?.data?.usage !== undefined) return event.data.usage
+	if (event?.type !== 'assistant/message' && event?.type !== 'assistant/attempt') return undefined
+	return lastStreamChunk(event?.data?.stream, 'usage')?.usage
+}
+
+function tokenBucketsOf(usage) {
+	return {
+		prompt: promptTokensOf(usage),
+		cacheRead: Number(usage?.cacheReadTokens ?? 0),
+		cacheWrite: Number(usage?.cacheWriteTokens ?? 0),
+		output: Number(usage?.outputTokens ?? 0),
+	}
+}
+
+function totalTokensOf(usage) {
+	const explicit = usage?.totalTokens
+	if (typeof explicit === 'number' && Number.isFinite(explicit)) return explicit
+	return promptTokensOf(usage) + Number(usage?.outputTokens ?? 0)
+}
+
 /**
- * 逐轮用量：每个 turn 取**该轮最后一次成功请求**的提示词规模。
+ * 逐轮用量：每个 turn 取**该轮最后一次 usage 样本**的提示词规模。
  *
  * 为什么是"最后一次"而不是求和：提示词规模已经是"这一请求整个上下文有多大"，
  * 同轮多次请求是同一份上下文的不同快照；求和得到的是"这一轮烧了多少 token"（计费口径），
@@ -166,31 +200,40 @@ export function promptTokensOf(usage) {
 export function foldTurnUsage(events) {
 	const rows = new Map()
 	let billed = { prompt: 0, cacheRead: 0, cacheWrite: 0, output: 0, requests: 0 }
+	let last = null
 	for (const event of Array.isArray(events) ? events : []) {
-		if (event?.type !== 'assistant/message') continue
-		const usage = event?.data?.usage
-		if (!usage) continue
 		const turn = Number(event?.data?.turn)
-		const prompt = promptTokensOf(usage)
+		const step = Number(event?.data?.step)
+		if (event?.type === 'llm/retry-started') {
+			if (last !== null && last.turn === turn && last.step === step) last = null
+			continue
+		}
+		const usage = usageOfEvent(event)
+		if (!usage) continue
+		const current = tokenBucketsOf(usage)
+		const previous = last !== null && last.turn === turn && last.step === step ? last.usage : undefined
+		const prior = tokenBucketsOf(previous)
+		const replacing = previous !== undefined
 		const row = Number.isFinite(turn) ? rows.get(turn) : undefined
-		const next = {
-			turn: Number.isFinite(turn) ? turn : 0,
-			at: Number(event?.time ?? 0),
-			prompt,
-			cacheRead: Number(usage.cacheReadTokens ?? 0),
-			cacheWrite: Number(usage.cacheWriteTokens ?? 0),
-			output: Number(usage.outputTokens ?? 0),
-			requests: (row?.requests ?? 0) + 1,
-			billed: (row?.billed ?? 0) + Number(usage.totalTokens ?? 0),
+		if (Number.isFinite(turn)) {
+			rows.set(turn, {
+				turn,
+				at: Number(event?.time ?? 0),
+				...current,
+				requests: (row?.requests ?? 0) + (replacing ? 0 : 1),
+				billed: (row?.billed ?? 0) + totalTokensOf(usage) - totalTokensOf(previous),
+			})
 		}
-		if (Number.isFinite(turn)) rows.set(turn, next)
 		billed = {
-			prompt: billed.prompt + prompt,
-			cacheRead: billed.cacheRead + Number(usage.cacheReadTokens ?? 0),
-			cacheWrite: billed.cacheWrite + Number(usage.cacheWriteTokens ?? 0),
-			output: billed.output + Number(usage.outputTokens ?? 0),
-			requests: billed.requests + 1,
+			prompt: billed.prompt + current.prompt - prior.prompt,
+			cacheRead: billed.cacheRead + current.cacheRead - prior.cacheRead,
+			cacheWrite: billed.cacheWrite + current.cacheWrite - prior.cacheWrite,
+			output: billed.output + current.output - prior.output,
+			requests: billed.requests + (replacing ? 0 : 1),
 		}
+		const finishClosed = event?.type === 'assistant/attempt'
+			&& lastStreamChunk(event?.data?.stream, 'finish') !== undefined
+		last = !finishClosed && Number.isFinite(step) ? { turn, step, usage } : null
 	}
 	const turns = [...rows.values()].sort((left, right) => left.turn - right.turn)
 	return { turns, billed }
@@ -244,60 +287,115 @@ export function foldRequestHeader(events) {
 	return header
 }
 
+import { isToolSearchProtocol } from './tool-search-state.js'
+import { BROWSE_PROTOCOL } from './tool-search-browse.js'
+
+/** 本插件结果协议是归属证据：第三方同名工具不会带它，换名/历史入口也不靠当前名反推。 */
+function searchProtocolOf(value) {
+	if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+	return value.protocol === BROWSE_PROTOCOL || isToolSearchProtocol(value.protocol) ? value.protocol : undefined
+}
+
+function parsedTextValue(blocks) {
+	const block = Array.isArray(blocks) ? blocks[0] : undefined
+	if (block?.type !== 'text' || typeof block.text !== 'string') return undefined
+	try { return JSON.parse(block.text) } catch { return undefined }
+}
+
+function searchProtocolOfResult(event) {
+	if (event?.type === 'tool/ptc-dispatch') {
+		if (event.data?.isError === true) return undefined
+		return searchProtocolOf(event.data?.meta) ?? searchProtocolOf(parsedTextValue(event.data?.content))
+	}
+	if (event?.type === 'tool/result') {
+		if (event.data?.message?.isError === true) return undefined
+		return searchProtocolOf(event.data?.meta) ?? searchProtocolOf(parsedTextValue(event.data?.message?.content))
+	}
+	return undefined
+}
+
+function textChars(blocks) {
+	return (Array.isArray(blocks) ? blocks : [])
+		.reduce((sum, block) => sum + (block?.type === 'text' ? String(block.text ?? '').length : 0), 0)
+}
+
+function parsedArguments(raw) {
+	if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) return raw
+	try {
+		const value = JSON.parse(String(raw ?? '{}'))
+		return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
+	} catch {
+		return {}
+	}
+}
+
+function stepKeyOf(data) {
+	return Number.isFinite(data?.turn) && Number.isFinite(data?.step) ? `${data.turn}:${data.step}` : ''
+}
+
+function resultCallIdOf(event) {
+	const data = event?.data
+	return String(data?.message?.toolCallId ?? data?.message?.source?.callId ?? data?.toolCallId ?? '')
+}
+
 /**
  * 工具搜索的**本会话**统计。
  *
- * 数据源是会话日志里的 `tool/call`（name 为 `tool_search`）与配套的 `tool/result`，
- * 因此它天然是"这个会话搜了什么"。**这是搜索记录的唯一真相源**：宿主 runtime 里曾经还有
- * 一张全局旁路表，展示搬到这里之后它就没有读者了——两套"搜索记录"摆在一起必然有一天对不上，
- * 所以那张表连同它在热路径上的序列化一起删掉了（见 lib/tool-search-runtime.js 的注释）。
- *
- * `select:foo,bar` 是**点名精确取**，其余是关键词搜索——两者对"目录够不够完整"的含义完全
- * 不同（点名失败说明名字抄错或目录被截断；关键词无命中只是没匹配上），所以分开计数。
+ * 归属证据只来自本插件的结构化结果协议（`presentationMeta` 的 `meta`，旧记录/缺 meta 时回退
+ * 正文 JSON，含 browse 协议）。第三方同名 `tool_search`、换名后的历史入口都不靠当前活动名猜测：
+ * 没有协议证据就不计。Native 的 `tool/call` 与 `tool/result` 按 (turn, step, callId) 配对，
+ * 同一 callId 被重用时按到达顺序逐个消费；PTC 的 `tool/ptc-dispatch` 自带参数与结果。
+ * 失败结果（isError）与没有结果的调用不计入。`select:foo,bar` 是点名精确取，其余归关键词。
  *
  * @param {readonly object[]} events
  * @returns {{ calls: number, byName: number, byKeyword: number, withResult: number, resultChars: number, recent: {query: string, exact: boolean, chars: number|null}[] }}
  */
 export function foldToolSearchStats(events) {
 	const list = Array.isArray(events) ? events : []
-	const resultCharsByCall = new Map()
-	for (const event of list) {
-		if (event?.type !== 'tool/result') continue
-		const callId = String(event?.data?.message?.toolCallId ?? event?.data?.message?.source?.callId ?? '')
-		if (callId === '') continue
-		const message = messageOf(event)
-		const chars = (Array.isArray(message?.content) ? message.content : [])
-			.reduce((sum, block) => sum + (block?.type === 'text' ? String(block.text ?? '').length : 0), 0)
-		resultCharsByCall.set(callId, chars)
-	}
+	const pending = new Map()
 	let calls = 0
 	let byName = 0
 	let byKeyword = 0
 	let withResult = 0
 	let resultChars = 0
 	const recent = []
-	for (const event of list) {
-		if (event?.type !== 'tool/call') continue
-		if (String(event?.data?.name ?? '') !== 'tool_search') continue
+	const record = (rawArguments, at, chars) => {
+		const parsed = parsedArguments(rawArguments)
+		let query = String(parsed.query ?? parsed.select ?? '')
+		const exact = query.trim().startsWith('select:')
+		if (typeof parsed.select === 'string' && query === '') query = 'select:' + parsed.select
 		calls += 1
-		let query = ''
-		let exact = false
-		try {
-			const parsed = JSON.parse(String(event?.data?.arguments ?? '{}'))
-			query = String(parsed?.query ?? parsed?.select ?? '')
-			exact = query.trim().startsWith('select:')
-			if (typeof parsed?.select === 'string' && query === '') query = 'select:' + parsed.select
-		} catch {
-			query = ''
-		}
 		if (exact) byName += 1
 		else byKeyword += 1
-		const chars = resultCharsByCall.get(String(event?.data?.callId ?? ''))
-		if (chars !== undefined) {
-			withResult += 1
-			resultChars += chars
+		withResult += 1
+		resultChars += chars
+		recent.push({ query, exact, chars, at: Number(at ?? 0) })
+	}
+	for (const event of list) {
+		if (event?.type === 'tool/call') {
+			const callId = String(event?.data?.callId ?? '')
+			if (callId === '') continue
+			const key = `${stepKeyOf(event.data)}|${callId}`
+			const queue = pending.get(key) ?? []
+			queue.push({ arguments: event.data?.arguments, at: event.time })
+			pending.set(key, queue)
+			continue
 		}
-		recent.push({ query, exact, chars: chars ?? null, at: Number(event?.time ?? 0) })
+		if (event?.type === 'tool/result') {
+			const callId = resultCallIdOf(event)
+			if (callId === '') continue
+			const key = `${stepKeyOf(event.data)}|${callId}`
+			const queue = pending.get(key)
+			if (queue === undefined || queue.length === 0) continue
+			const call = queue.shift()
+			if (queue.length === 0) pending.delete(key)
+			if (searchProtocolOfResult(event) === undefined) continue
+			record(call.arguments, call.at, textChars(event.data?.message?.content))
+			continue
+		}
+		if (event?.type === 'tool/ptc-dispatch' && searchProtocolOfResult(event) !== undefined) {
+			record(event.data?.arguments, event.time, textChars(event.data?.content))
+		}
 	}
 	return { calls, byName, byKeyword, withResult, resultChars, recent }
 }

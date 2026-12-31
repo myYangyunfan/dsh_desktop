@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { USER_AGENT, activeAcceptLanguage, LANG_PROFILES, searchLanguage, configLanguage, stripTags, uniqueSources, decodeEntities } from "./engines/shared.js";
 import { proxyFetch } from "./proxy_fetch.js";
+import { githubRequestUrl } from "./github_prefix.js";
 
 //#region platform search (GitHub / V2EX / Bilibili / Reddit / HN / StackOverflow / Wikipedia / npm)
 export const PLATFORMS = {
@@ -25,9 +26,13 @@ export const PLATFORMS = {
   x: { name: "X (Twitter)" },
 };
 
-export async function searchGithub(query, maxResults, signal) {
-  const response = await proxyFetch(
+export async function searchGithub(query, maxResults, signal, githubPrefix = "") {
+  const requestUrl = githubRequestUrl(
     `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&per_page=${maxResults ?? 5}`,
+    githubPrefix,
+  );
+  const response = await proxyFetch(
+    requestUrl,
     {
       headers: { "user-agent": USER_AGENT, accept: "application/vnd.github+json" },
       ...(signal !== undefined ? { signal } : {}),
@@ -93,30 +98,117 @@ export async function searchBilibili(query, maxResults, signal) {
   return { sources, truncated: false };
 }
 
-export async function searchReddit(query, maxResults, signal) {
-  const response = await proxyFetch(
-    `https://old.reddit.com/search.json?q=${encodeURIComponent(query)}&limit=${maxResults ?? 5}&sort=relevance`,
-    {
-      headers: {
-        "user-agent": `${USER_AGENT} (dsh-free-search; contact: github.com/DDDMUC)`,
-        accept: "application/json",
-      },
-      ...(signal !== undefined ? { signal } : {}),
-    }
-  );
-  if (!response.ok) throw new Error(`Reddit API error (HTTP ${response.status})`);
+let redditTokenCache = { key: "", token: "", expiresAt: 0 };
+
+function redditSourcesFromListing(data, maxResults) {
+  const limit = Math.max(1, Math.floor(Number(maxResults) || 5));
+  return (data?.data?.children ?? [])
+    .map((c) => c?.data)
+    .filter((p) => p && p.url)
+    .slice(0, limit)
+    .map((p) => ({
+      url: p.url,
+      title: p.title ?? "",
+      ...(p.selftext ? { snippet: String(p.selftext).slice(0, 200) } : {}),
+    }));
+}
+
+async function fetchRedditOAuthToken(clientId, clientSecret, signal) {
+  const cacheKey = `${clientId}:${clientSecret}`;
+  if (redditTokenCache.key === cacheKey && redditTokenCache.token && redditTokenCache.expiresAt > Date.now()) {
+    return redditTokenCache.token;
+  }
+  const basic = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
+  const response = await proxyFetch("https://www.reddit.com/api/v1/access_token", {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${basic}`,
+      "content-type": "application/x-www-form-urlencoded",
+      "user-agent": `${USER_AGENT} (dsh-free-search; contact: github.com/DDDMUC)`,
+      accept: "application/json",
+    },
+    body: "grant_type=client_credentials",
+    ...(signal !== undefined ? { signal } : {}),
+  });
+  if (!response.ok) throw new Error(`Reddit OAuth token error (HTTP ${response.status})`);
   const data = await response.json();
-  return {
-    sources: (data.data?.children ?? [])
-      .map((c) => c.data)
-      .filter((p) => p && p.url)
-      .map((p) => ({
-        url: p.url,
-        title: p.title ?? "",
-        ...(p.selftext ? { snippet: String(p.selftext).slice(0, 200) } : {}),
-      })),
-    truncated: false,
+  const token = typeof data?.access_token === "string" ? data.access_token.trim() : "";
+  if (!token) throw new Error("Reddit OAuth returned no access_token");
+  const ttlSec = Math.max(60, Number(data?.expires_in) || 3600);
+  redditTokenCache = { key: cacheKey, token, expiresAt: Date.now() + (ttlSec - 60) * 1000 };
+  return token;
+}
+
+export async function searchReddit(query, maxResults, signal, options = {}) {
+  const { fallbackSearch, env = process.env } = options;
+  const limit = Math.max(1, Math.floor(Number(maxResults) || 5));
+  const clientId = String(options.redditClientId ?? env?.REDDIT_CLIENT_ID ?? "").trim();
+  const clientSecret = String(options.redditClientSecret ?? env?.REDDIT_CLIENT_SECRET ?? "").trim();
+  const ua = `${USER_AGENT} (dsh-free-search; contact: github.com/DDDMUC)`;
+
+  const runDirect = async () => {
+    if (clientId && clientSecret) {
+      const token = await fetchRedditOAuthToken(clientId, clientSecret, signal);
+      const response = await proxyFetch(
+        `https://oauth.reddit.com/search?q=${encodeURIComponent(query)}&limit=${limit}&sort=relevance`,
+        {
+          headers: {
+            authorization: `Bearer ${token}`,
+            "user-agent": ua,
+            accept: "application/json",
+          },
+          ...(signal !== undefined ? { signal } : {}),
+        }
+      );
+      if (!response.ok) throw new Error(`Reddit OAuth API error (HTTP ${response.status})`);
+      const data = await response.json();
+      return { sources: redditSourcesFromListing(data, limit), truncated: false };
+    }
+    const response = await proxyFetch(
+      `https://old.reddit.com/search.json?q=${encodeURIComponent(query)}&limit=${limit}&sort=relevance`,
+      {
+        headers: {
+          "user-agent": ua,
+          accept: "application/json",
+        },
+        ...(signal !== undefined ? { signal } : {}),
+      }
+    );
+    if (!response.ok) throw new Error(`Reddit API error (HTTP ${response.status})`);
+    const data = await response.json();
+    return { sources: redditSourcesFromListing(data, limit), truncated: false };
   };
+
+  try {
+    return await runDirect();
+  } catch (err) {
+    if (signal?.aborted || err?.name === "AbortError" || typeof fallbackSearch !== "function") {
+      throw err;
+    }
+    try {
+      const fb = await fallbackSearch(`site:reddit.com ${String(query).trim()}`, limit, signal);
+      const sources = (Array.isArray(fb?.sources) ? fb.sources : [])
+        .filter((s) => {
+          try {
+            return /(^|\.)reddit\.com$/i.test(new URL(String(s?.url ?? "")).hostname);
+          } catch {
+            return false;
+          }
+        })
+        .slice(0, limit);
+      const reason = String(err?.message ?? err).trim();
+      return {
+        sources,
+        truncated: false,
+        degraded: true,
+        requestedSource: "reddit",
+        actualSource: "web",
+        warning: `Reddit direct API was unavailable (${reason}); showing public web index results (site:reddit.com).`,
+      };
+    } catch {
+      throw err;
+    }
+  }
 }
 
 export async function searchHackerNews(query, maxResults, signal) {
@@ -309,19 +401,159 @@ function grokBin() {
   return String(process.env.GROK_BIN ?? "").trim() || GROK_DEFAULT_BIN;
 }
 
-function commandOnPath(bin) {
-  if (bin.includes(path.sep) || bin.includes("/")) return fs.existsSync(bin);
-  const exts = process.platform === "win32" ? [".exe"] : [""];
-  for (const dir of String(process.env.PATH ?? "").split(path.delimiter)) {
-    if (!dir) continue;
-    for (const ext of exts) {
-      try {
-        fs.accessSync(path.join(dir, bin + ext), fs.constants.X_OK);
-        return true;
-      } catch {}
+function isRegularFile(filePath) {
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// Parse standard npm/pnpm Windows .cmd/.bat shims so we can run node directly without shell: true.
+function parseCmdJsEntrypoint(cmdPath) {
+  let content = "";
+  try {
+    content = fs.readFileSync(cmdPath, "utf8");
+  } catch {
+    return null;
+  }
+  const shimDir = path.dirname(cmdPath);
+  const patterns = [
+    /"(?:%~dp0|%dp0%)[\\/]?([^"\r\n|&<>]+\.(?:m|c)?js)"/gi,
+    /(?:%~dp0|%dp0%)[\\/]?([^\s"'|&<>]+\.(?:m|c)?js)\b/gi,
+  ];
+  for (const re of patterns) {
+    let match;
+    while ((match = re.exec(content)) !== null) {
+      const rel = match[1].replace(/[\\/]+/g, path.sep);
+      const target = path.resolve(shimDir, rel);
+      if (isRegularFile(target)) return target;
     }
   }
-  return false;
+  return null;
+}
+
+function resolveCommandEntry(candidate, platform) {
+  const lower = candidate.toLowerCase();
+  if (platform === "win32" && (lower.endsWith(".cmd") || lower.endsWith(".bat"))) {
+    const shimTarget = parseCmdJsEntrypoint(candidate);
+    if (shimTarget) {
+      return {
+        command: process.execPath,
+        prefixArgs: [shimTarget],
+        resolvedPath: candidate,
+        shimTarget,
+        via: "node-shim",
+      };
+    }
+    return {
+      command: null,
+      prefixArgs: [],
+      resolvedPath: candidate,
+      shimTarget: null,
+      via: "unsupported-shim",
+    };
+  }
+  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) {
+    return {
+      command: process.execPath,
+      prefixArgs: [candidate],
+      resolvedPath: candidate,
+      shimTarget: candidate,
+      via: "node-script",
+    };
+  }
+  return {
+    command: candidate,
+    prefixArgs: [],
+    resolvedPath: candidate,
+    shimTarget: null,
+    via: "binary",
+  };
+}
+
+export function resolveGrokCommand(bin = grokBin(), env = process.env, platform = process.platform) {
+  const raw = String(bin ?? "").trim();
+  if (!raw) return null;
+  const hasDir = raw.includes("/") || raw.includes("\\") || raw.includes(path.sep);
+  if (hasDir) {
+    if (isRegularFile(raw)) return resolveCommandEntry(path.resolve(raw), platform);
+    if (platform === "win32" && !/\.(exe|cmd|bat|m?js|cjs)$/i.test(raw)) {
+      for (const ext of [".exe", ".cmd", ".bat"]) {
+        const candidate = raw + ext;
+        if (isRegularFile(candidate)) return resolveCommandEntry(path.resolve(candidate), platform);
+      }
+    }
+    return null;
+  }
+  const hasWinExt = platform === "win32" && /\.(exe|cmd|bat|m?js|cjs)$/i.test(raw);
+  const exts = platform === "win32" ? (hasWinExt ? [""] : [".exe", ".cmd", ".bat", ""]) : [""];
+  const pathValue = String(env?.PATH ?? env?.Path ?? "");
+  const sep = platform === "win32" ? ";" : ":";
+  for (const dir of pathValue.split(sep)) {
+    const trimmed = dir.trim().replace(/^"(.*)"$/, "$1");
+    if (!trimmed) continue;
+    for (const ext of exts) {
+      const candidate = path.join(trimmed, raw + ext);
+      if (!isRegularFile(candidate)) continue;
+      if (platform !== "win32") {
+        try {
+          fs.accessSync(candidate, fs.constants.X_OK);
+        } catch {
+          continue;
+        }
+      }
+      return resolveCommandEntry(candidate, platform);
+    }
+  }
+  return null;
+}
+
+export function probeGrokStatus({
+  bin = grokBin(),
+  authFile = path.join(os.homedir(), ".grok", "auth.json"),
+  env = process.env,
+  platform = process.platform,
+} = {}) {
+  const resolved = resolveGrokCommand(bin, env, platform);
+  const authPresent = fs.existsSync(authFile);
+  if (!resolved) {
+    return {
+      status: "missing-cli",
+      bin,
+      resolvedPath: "",
+      authPresent,
+      note: `"${bin}" not found; install Grok Build CLI or set GROK_BIN`,
+    };
+  }
+  if (resolved.via === "unsupported-shim") {
+    return {
+      status: "missing-cli",
+      bin,
+      resolvedPath: resolved.resolvedPath,
+      authPresent,
+      note: `unsupported Windows shim (${resolved.resolvedPath}); set GROK_BIN to .exe or .js entrypoint`,
+    };
+  }
+  if (!authPresent) {
+    return {
+      status: "signed-out",
+      bin,
+      resolvedPath: resolved.resolvedPath,
+      authPresent: false,
+      note: "~/.grok/auth.json not found; sign in to Grok Build (SuperGrok or X Premium)",
+    };
+  }
+  const note = resolved.via === "node-shim"
+    ? `${resolved.resolvedPath} -> node ${resolved.shimTarget}`
+    : resolved.resolvedPath;
+  return {
+    status: "ready",
+    bin,
+    resolvedPath: resolved.resolvedPath,
+    authPresent: true,
+    note,
+  };
 }
 
 export function xSearchPrompt(query, maxResults) {
@@ -340,7 +572,7 @@ Rules:
 5. Do not create or modify any files, and do not run any CLI or skill to search.
 
 Return exactly one JSON object, no prose and no markdown fence:
-{"items":[{"url":"https://x.com/<handle>/status/<id>","title":"@handle on ...","snippet":"...","publishedAt":"2026-01-01T00:00:00Z"}]}`;
+{"summary":"one-sentence synthesis of what was found","items":[{"url":"https://x.com/<handle>/status/<id>","title":"@handle on ...","snippet":"...","publishedAt":"2026-01-01T00:00:00Z"}],"uncertainty":["any gaps, conflicting claims, or unverified points"]}`;
 }
 
 function parseJsonOrNull(text) {
@@ -383,7 +615,36 @@ function balancedJsonObjects(text) {
   return spans;
 }
 
-export function grokItemsFromStdout(stdout) {
+const GROK_PLACEHOLDER_RE = /进行中|尚未完成|正在(检索|搜索|查找|搜)|检索中|搜索中|in progress|(still|now|currently) searching|not (yet )?(finished|complete)/i;
+
+export function isInProgressPlaceholder(result) {
+  if (!result || typeof result !== "object") return false;
+  const parts = [];
+  if (typeof result.summary === "string") parts.push(result.summary);
+  if (typeof result.message === "string") parts.push(result.message);
+  if (typeof result.status === "string") parts.push(result.status);
+  if (Array.isArray(result.uncertainty)) {
+    for (const entry of result.uncertainty) {
+      if (typeof entry === "string") parts.push(entry);
+    }
+  } else if (typeof result.uncertainty === "string") {
+    parts.push(result.uncertainty);
+  }
+  const text = parts.join("\n").trim();
+  return text.length > 0 && GROK_PLACEHOLDER_RE.test(text);
+}
+
+function normalizeUncertainty(raw) {
+  if (Array.isArray(raw)) {
+    return raw
+      .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+      .filter(Boolean);
+  }
+  if (typeof raw === "string" && raw.trim()) return [raw.trim()];
+  return [];
+}
+
+export function parseGrokResponse(stdout) {
   const raw = String(stdout ?? "").trim();
   if (!raw) throw new Error("Grok Build returned an empty response");
   let envelope = parseJsonOrNull(raw);
@@ -399,8 +660,28 @@ export function grokItemsFromStdout(stdout) {
   }
   if (!result && (Array.isArray(envelope.items) || Array.isArray(envelope.results))) result = envelope;
   const items = Array.isArray(result?.items) ? result.items : Array.isArray(result?.results) ? result.results : null;
-  if (!items || items.length === 0) throw new Error("Grok Build found no X posts (check sign-in, subscription, or retry)");
-  return items;
+  if (!items || items.length === 0) {
+    const placeholderProbe = result ?? {
+      summary: typeof envelope.text === "string" ? envelope.text : "",
+      status: typeof envelope.status === "string" ? envelope.status : "",
+    };
+    if (isInProgressPlaceholder(placeholderProbe)) {
+      throw new Error("Grok Build stopped before searching X (returned an in-progress placeholder); retry or update Grok Build");
+    }
+    throw new Error("Grok Build found no X posts (check sign-in, subscription, or retry)");
+  }
+  const summary = typeof result?.summary === "string" ? result.summary.trim() : "";
+  const uncertainty = normalizeUncertainty(result?.uncertainty);
+  const usage = envelope.usage && typeof envelope.usage === "object"
+    ? envelope.usage
+    : result?.usage && typeof result.usage === "object"
+      ? result.usage
+      : null;
+  return { items, summary, uncertainty, usage };
+}
+
+export function grokItemsFromStdout(stdout) {
+  return parseGrokResponse(stdout).items;
 }
 
 export function xSourcesFromItems(items, maxResults) {
@@ -424,9 +705,10 @@ export function xSourcesFromItems(items, maxResults) {
   return (status.length > 0 ? status : sources).slice(0, limit);
 }
 
-function runGrok(bin, prompt, signal) {
+function runGrok(resolved, prompt, signal) {
   return new Promise((resolve, reject) => {
     const args = [
+      ...resolved.prefixArgs,
       "-p",
       prompt,
       "--always-approve",
@@ -441,8 +723,14 @@ function runGrok(bin, prompt, signal) {
       fs.mkdirSync(scratch, { recursive: true });
       cwd = scratch;
     } catch {}
-    const child = execFile(bin, args, { timeout: 180000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, cwd }, (error, stdout, stderr) => {
+    const child = execFile(resolved.command, args, { timeout: 180000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, cwd }, (error, stdout, stderr) => {
       if (error) {
+        if (signal?.aborted) {
+          const aborted = new Error("X search aborted");
+          aborted.name = "AbortError";
+          reject(aborted);
+          return;
+        }
         const detail = String(stderr ?? "").trim().slice(0, 300) || error.message;
         reject(new Error(`Grok Build failed: ${detail}`));
         return;
@@ -461,30 +749,65 @@ function runGrok(bin, prompt, signal) {
   });
 }
 
-async function searchX(query, maxResults, signal) {
-  const bin = grokBin();
-  const authFile = path.join(os.homedir(), ".grok", "auth.json");
-  if (!fs.existsSync(authFile)) {
-    throw new Error("X search needs Grok Build signed in (SuperGrok or X Premium): ~/.grok/auth.json not found");
+async function searchX(query, maxResults, signal, options = {}) {
+  const { fallbackSearch, bin = grokBin(), authFile = path.join(os.homedir(), ".grok", "auth.json"), env = process.env, platform = process.platform } = options;
+  try {
+    if (signal?.aborted) {
+      const aborted = new Error("X search aborted");
+      aborted.name = "AbortError";
+      throw aborted;
+    }
+    const status = probeGrokStatus({ bin, authFile, env, platform });
+    if (status.status !== "ready") {
+      throw new Error(`X search needs Grok Build ready: ${status.note}`);
+    }
+    const resolved = resolveGrokCommand(bin, env, platform);
+    if (!resolved || !resolved.command) {
+      throw new Error(`X search needs the Grok Build CLI: ${status.note}`);
+    }
+    const stdout = await runGrok(resolved, xSearchPrompt(query, maxResults), signal);
+    const parsed = parseGrokResponse(stdout);
+    const out = { sources: xSourcesFromItems(parsed.items, maxResults), truncated: false };
+    if (parsed.summary) out.summary = parsed.summary;
+    if (parsed.uncertainty.length > 0) out.uncertainty = parsed.uncertainty;
+    if (parsed.usage) out.usage = parsed.usage;
+    return out;
+  } catch (err) {
+    if (signal?.aborted || err?.name === "AbortError" || typeof fallbackSearch !== "function") {
+      throw err;
+    }
+    try {
+      const fb = await fallbackSearch(`site:x.com ${String(query).trim()}`, maxResults, signal);
+      const limit = Math.max(1, Math.floor(Number(maxResults) || 5));
+      const sources = (Array.isArray(fb?.sources) ? fb.sources : [])
+        .filter((s) => s && typeof s === "object" && /^https?:\/\//i.test(String(s.url ?? "").trim()))
+        .slice(0, limit);
+      const reason = String(err?.message ?? err).trim();
+      return {
+        sources,
+        truncated: false,
+        degraded: true,
+        requestedSource: "x",
+        actualSource: "web",
+        warning: `X native search via Grok Build was unavailable (${reason}); showing public web index results (site:x.com), which do not cover inside X or real-time posts.`,
+      };
+    } catch {
+      throw err;
+    }
   }
-  if (!commandOnPath(bin)) {
-    throw new Error(`X search needs the Grok Build CLI (\"${bin}\" not found; install it or set GROK_BIN)`);
-  }
-  const stdout = await runGrok(bin, xSearchPrompt(query, maxResults), signal);
-  return { sources: xSourcesFromItems(grokItemsFromStdout(stdout), maxResults), truncated: false };
 }
 //#endregion
 
-export async function searchPlatform(platform, query, maxResults, signal, lang) {
+export async function searchPlatform(platform, query, maxResults, signal, lang, options = {}) {
   switch (platform) {
     case "github":
-      return searchGithub(query, maxResults, signal);
+      return searchGithub(query, maxResults, signal, options?.githubPrefix ?? "");
     case "v2ex":
       return searchV2ex(query, maxResults, signal);
     case "bilibili":
       return searchBilibili(query, maxResults, signal);
     case "reddit":
-      return searchReddit(query, maxResults, signal);
+      return searchReddit(query, maxResults, signal, options);
     case "hn":
       return searchHackerNews(query, maxResults, signal);
     case "stackoverflow":
@@ -504,7 +827,7 @@ export async function searchPlatform(platform, query, maxResults, signal, lang) 
     case "qiita":
       return searchQiita(query, maxResults, signal);
     case "x":
-      return searchX(query, maxResults, signal);
+      return searchX(query, maxResults, signal, options);
     default:
       throw new Error(`unknown platform: ${platform}`);
   }

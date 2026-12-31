@@ -19,11 +19,18 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 const DEFAULT_UPSTREAM = { host: '127.0.0.1', port: 3080 };
 
 /**
- * 非安全上下文（http://<LAN-IP>:端口）里浏览器缺两个 API，由代理注入 polyfill
+ * 旧版浏览器 / Android WebView 缺若干现代 API，由代理注入 polyfill
  * （只在缺少时生效，不覆盖原生实现）：
- *   1. crypto.randomUUID——DSH 连接层 mint RPC id 用，缺失直接抛错；
+ *   1. crypto.randomUUID——DSH 连接层 mint RPC id 用，缺失直接抛错（Chrome < 92）；
  *   2. AbortSignal.any（issue #53）——Android 厂商浏览器/WebView（Chrome < 116）
- *      无原生实现，DSH 连接层发送消息会调 AbortSignal.any([...])，缺失则消息发不出。
+ *      无原生实现，DSH 连接层发送消息会调 AbortSignal.any([...])，缺失则消息发不出；
+ *   3. Promise.withResolvers（issue #243）——Chrome < 119 缺失，DSH 连接层建 RPC 流时直接调用；
+ *   4. AbortSignal.prototype.throwIfAborted——Chrome < 100 缺失；DSH 0.3 的
+ *      RemoteStreamMuxClient.open() 第一行就调用，缺失会让实时事件流每个 generation
+ *      都以 TypeError 失败，页面永远停在「正在重新连接」；
+ *   5. Object.hasOwn——Chrome < 93 缺失；DSH 0.3 解析事件流首帧（ready）时调用，
+ *      缺失同样在 ready 之前抛 TypeError；
+ *   6. Array.prototype.at——Chrome < 92 缺失；DSH 0.3 客户端多处调用。
  * 带 data-dsh-pocket-polyfill 标记：注入判重用它，而不是搜索 "crypto.randomUUID"
  * 字样（dsh 页面源码里可能恰好出现该字符串，导致误判为已注入而跳过）。
  */
@@ -34,7 +41,11 @@ export const RANDOM_UUID_POLYFILL = `<script data-dsh-pocket-polyfill="1">!funct
 （issue #58：局域网访问模型设置页报 settings unavailable）——但 let location 全局
 词法绑定会让任何恰好顶层声明 location 的脚本（DSH 插件经典 script）SyntaxError 崩溃，
 导致会话列表不显示（实测 PAGEERROR: Identifier 'location' has already been declared）。
-已回退；该问题属 DSH 客户端限制（location.hostname 是 unforgeable 属性）无法安全绕过。*/</script>`;
+已回退；该问题属 DSH 客户端限制（location.hostname 是 unforgeable 属性）无法安全绕过。*/
+!function(){try{var proto=self.AbortSignal&&self.AbortSignal.prototype;if(proto&&typeof proto.throwIfAborted!=='function'){Object.defineProperty(proto,'throwIfAborted',{writable:true,configurable:true,value:function(){if(!this.aborted)return;if(this.reason!==void 0)throw this.reason;var error=new Error('The operation was aborted.');error.name='AbortError';throw error;}});}}catch(e){}}();
+!function(){try{var O=self.Object;if(O&&typeof O.hasOwn!=='function'){Object.defineProperty(O,'hasOwn',{writable:true,configurable:true,value:function(object,property){if(object===null||object===void 0)throw new TypeError('Cannot convert undefined or null to object');return O.prototype.hasOwnProperty.call(O(object),property);}});}}catch(e){}}();
+!function(){try{var A=self.Array;if(A&&A.prototype&&typeof A.prototype.at!=='function'){Object.defineProperty(A.prototype,'at',{writable:true,configurable:true,value:function(index){var len=this.length;var n=Number(index);if(n!==n)n=0;else if(n!==0&&isFinite(n))n=n<0?Math.ceil(n):Math.floor(n);var k=n<0?len+n:n;return k<0||k>=len?void 0:this[k];}});}}catch(e){}}();
+</script>`;
 
 /**
  * issue #96：dsh 0.1.1-rc.2 起，`@deepseek-ai/dsh-client-connection` 的连接层改成
@@ -243,6 +254,9 @@ function parseCookies(header) {
  * 登录页：按访问来源显示提示（局域网 / 公网）。
  * credentialKind: 'persistent'（可长期复用）|'ephemeral'（短期轮换，不建议保存）。
  * error: false|true|'locked'（locked 带剩余秒数）。
+ * minlength 取 6：插件版 PIN 是 8 位，但 CLI 的 `--pin` 允许 6–7 位
+ * （bin/dsh-pocket.mjs 的 MIN_PIN_LENGTH=6），写死 8 会让 CLI 短密码
+ * 被浏览器表单校验拦住、永远无法通过登录页输入。
  */
 function loginPageHtml(error, isPublic, retryAfter = 0, credentialKind = 'ephemeral') {
   const where = isPublic ? '此公网地址' : '此局域网地址';
@@ -283,7 +297,7 @@ input:focus{border-color:#4f6ef7;box-shadow:0 0 0 1px #4f6ef7}
 ${usernameField}
 <label class="sr-only" for="current-password">访问密码 | Access PIN</label>
 <div class="pin-field">
-<input id="current-password" name="token" type="password" minlength="8" maxlength="64" autocomplete="${autocomplete}" autocapitalize="none" spellcheck="false" autofocus required>
+<input id="current-password" name="token" type="password" minlength="6" maxlength="64" autocomplete="${autocomplete}" autocapitalize="none" spellcheck="false" autofocus required>
 <button id="toggle-password" class="pin-toggle" type="button" aria-controls="current-password" aria-pressed="false" aria-label="显示访问密码 | Show access PIN" title="显示密码 | Show password">
 <svg id="eye-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path id="eye-slash" d="M3 3l18 18"/></svg>
 </button>
@@ -432,6 +446,23 @@ p{font-size:13px;color:#6b7280;margin:0;line-height:1.6}
 </div></body></html>`;
 }
 
+/** 「不使用隧道」模式公网访问已关闭时的提示页（issue #268）：浏览器导航时显示；
+ * API/WS 返回 403 JSON/拒绝握手。语义与局域网关闭页对称。 */
+function publicDisabledPageHtml() {
+  return `<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSH Pocket · 公网访问已关闭</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:28px 24px;max-width:360px;width:calc(100% - 48px);text-align:center}
+h1{font-size:16px;margin:0 0 8px;color:#111827}
+p{font-size:13px;color:#6b7280;margin:0;line-height:1.6}
+</style></head><body><div class="card">
+<h1>🔒 DSH Pocket</h1>
+<p>公网访问已关闭：自定义域名（含自建反向代理域名）无法访问本机。<br>请在设置页点「开启公网访问」后再试。<br><br>Public access is disabled — custom domains (including your own reverse proxy domain) are unavailable.<br>Re-enable it in Pocket settings to continue.</p>
+</div></body></html>`;
+}
+
 /** 桌面端浏览器访问门禁提示页（issue #81）：DSH Desktop 未开启「浏览器访问」时，
  * 上游 desktop-browser-access 门禁对普通浏览器（含经本代理转发的手机）返回 403
  * `forbidden`，且本代理无法携带 Electron renderer secret 绕过。对符合该特征的
@@ -536,18 +567,50 @@ function authCheck(req, tokens, sessionKey) {
   return { ok: false, rawQueryToken: null };
 }
 
+/**
+ * 该请求是否经由 HTTPS 到达浏览器（issue #261）。
+ *
+ * 公网入口几乎都经 cloudflared 隧道或自建反代：TLS 在隧道/反代侧终止，代理看到的
+ * 是明文回连，但浏览器地址栏是 https。两个信号：
+ *   1. `x-forwarded-proto: https`（标准反代约定，cloudflared/nginx 都会带）；
+ *   2. 代理自身监听 TLS（req.socket.encrypted）。
+ * 只有浏览器侧确实是 HTTPS 才给 cookie 加 `Secure`：明文 http 入口（局域网、或
+ * 自建反代没做 TLS 的公网域名）加了 Secure 会被浏览器直接丢弃，导致登录死循环、
+ * 入口彻底不可用——本函数注释与 issue #261 的要求都是「按协议分支」，而不是
+ * 「按 Host 是不是公网域名」一刀切（后者在 issue #268 的自建反代场景把入口弄坏）。
+ * 注意：公网域名 + 纯明文 http 的入口本身就不该用（密码都走明文），这里不加固、
+ * 只保证可用；真要保护 cookie 请给入口做 TLS（反代终止后带 x-forwarded-proto）。
+ */
+export function isSecureRequest(req, host) {
+  const xfp = String(req?.headers?.['x-forwarded-proto'] ?? '').split(',')[0].trim().toLowerCase();
+  if (xfp === 'https') return true;
+  if (classifyHost(host ?? req?.headers?.host) === 'public') {
+    return Boolean(req?.socket?.encrypted ?? req?.connection?.encrypted);
+  }
+  return false;
+}
+
+/** 拼出带正确 Secure 属性的 dsh_pocket_token cookie（issue #261）。 */
+function tokenCookie(value, req, host) {
+  const secure = isSecureRequest(req, host) ? '; Secure' : '';
+  return `${TOKEN_COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}${secure}`;
+}
+
 /** 当请求通过 `?token=<原始 PIN>` 进入且尚无 cookie 时，在响应里种 HttpOnly cookie。
  *  monkey-patch res.writeHead 把 set-cookie 头注入到第一个响应里——同 POST /pocket-login
  *  路径（lib/proxy.mjs 显式 res.writeHead 加 set-cookie）效果一致。 */
 function maybeSeedAuthCookie(req, res, rawToken, sessionKey) {
   if (!rawToken || !sessionKey) return;
-  if (parseCookies(req.headers.cookie)[TOKEN_COOKIE]) return; // 已有 cookie 就不重复种
+  // issue #263: 失效的旧 cookie 不能阻止补种。authCheck 已确认 rawToken 有效；若浏览器里
+  // 留着上一代理实例签发的 stale dsh_pocket_token（sessionKey 已变），早退会让
+  // 「带 ?token= 打开首页 200、子资源全 401」白屏（client-modules: HTML did not preload）。
+  // 同值覆盖无害，故不因已有 cookie 跳过。
   const expected = cookieFor(rawToken, sessionKey);
   if (!expected) return;
   const origWriteHead = res.writeHead.bind(res);
   res.writeHead = function (statusCode, headers) {
     const h = { ...(headers ?? {}) };
-    const cookie = `${TOKEN_COOKIE}=${expected}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}`;
+    const cookie = tokenCookie(expected, req, req.headers.host);
     // 已有 set-cookie 头（数组/字符串都支持）则追加
     const prev = h['set-cookie'];
     if (Array.isArray(prev)) h['set-cookie'] = [...prev, cookie];
@@ -899,9 +962,10 @@ export function attachWebSocketHeartbeat(socket, { intervalMs = 30_000, missLimi
  * @param {object|false} [opts.rateLimit] 登录速率限制参数覆盖（issue #40；测试用短窗口）
  * @param {object|false} [opts.heartbeat] WebSocket 静默断链检测（PR #41）：{ intervalMs, missLimit }；false 关闭（默认开：30s/容忍 8 个静默周期＝4 分钟，missLimit<=0 只观测不断链）
  * @param {() => boolean} [opts.lanAccessEnabled] 局域网访问是否开启（默认开启）。关闭时拦截经局域网 Host 的请求（公网/loopback 不受影响）。
+ * @param {() => boolean} [opts.publicAccessEnabled] 「不使用隧道」模式公网访问是否开启（默认 true=不拦截）。false 时拦截公网 Host 的请求（issue #268）。
  * @returns {Promise<{server:import('node:http').Server, close:()=>Promise<void>}>}
  */
-export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DEFAULT_UPSTREAM, log = null, injectHtml = DEFAULT_INJECT, auth = null, rateLimit = null, heartbeat = {}, lanAccessEnabled = () => true, launchToken = () => '', handshakeLimit } = {}) {
+export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DEFAULT_UPSTREAM, log = null, injectHtml = DEFAULT_INJECT, auth = null, rateLimit = null, heartbeat = {}, lanAccessEnabled = () => true, publicAccessEnabled = () => true, launchToken = () => '', handshakeLimit } = {}) {
   const limiter = auth ? createRateLimiter(rateLimit ?? {}) : null;
   // 会话握手重试计数（issue #91）：Safari 在 http://IP 源上丢 3xx 的 cookie → 死循环
   const handshake = createHandshakeTracker(
@@ -933,6 +997,18 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
       } else {
         res.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end('{"error":"lan-disabled"}');
+      }
+      return;
+    }
+    // 「不使用隧道」模式公网访问关闭（issue #268）：拦截经公网 Host（自建反向代理
+    // 域名等）的请求；loopback 不受影响。quick/named 模式 publicAccessEnabled 恒 true。
+    if (isPublic && !publicAccessEnabled()) {
+      if (isHtmlRequest(req)) {
+        res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(publicDisabledPageHtml());
+      } else {
+        res.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end('{"error":"public-disabled"}');
       }
       return;
     }
@@ -980,9 +1056,13 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
             return;
           }
           let body = '';
+          let overflow = false;
           req.on('data', (c) => {
+            if (overflow) return; // 已回 413：不再拼接或未捕获地重复写响应头
             body += c;
             if (body.length > 1024) {
+              overflow = true;
+              body = '';
               // 超限不只是掐连接：回 413 让客户端明确知道原因（原先静默 destroy）
               res.writeHead(413, { 'content-type': 'text/plain; charset=utf-8', 'connection': 'close' });
               res.end('payload too large | 登录表单过大');
@@ -990,6 +1070,7 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
             }
           });
           req.on('end', () => {
+            if (overflow || res.headersSent) return;
             // 请求体读取期间其他并发请求可能已触发锁定，比较密码前必须再次检查。
             // 否则攻击者可预先挂起大量 POST，再同时结束请求体，批量穿透限速。
             const finalRl = limiter?.status(ip) ?? { locked: false, retryAfter: 0 };
@@ -1013,7 +1094,7 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
                 // 带上 dsh-pocket-auth=1：登录成功后强制重做一次浏览器会话握手，
                 // 换掉可能已过期/被撤销的 dsh web 会话 cookie（issue #77）
                 location: '/?dsh-pocket-auth=1',
-                'set-cookie': `${TOKEN_COOKIE}=${cookieFor(matched, sessionKey)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}`,
+                'set-cookie': tokenCookie(cookieFor(matched, sessionKey), req, host),
                 'cache-control': 'no-store',
               });
               res.end();
@@ -1326,6 +1407,12 @@ export function createPocketProxy({ port = 3081, host = '0.0.0.0', upstream = DE
     const isPublic = classifyHost(host) === 'public';
     // 局域网访问关闭：拦截经局域网 Host 的 WS 握手（公网/loopback 放行——issue #66 fail closed）
     if (!isPublic && !isLoopbackHost(host) && !lanAccessEnabled()) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    // 「不使用隧道」模式公网访问关闭：公网 Host 的 WS 握手同样拦截（issue #268）
+    if (isPublic && !publicAccessEnabled()) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;

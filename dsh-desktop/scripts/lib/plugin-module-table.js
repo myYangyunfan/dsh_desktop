@@ -324,6 +324,10 @@ function scanPlugin(pluginRoot, ctx) {
   for (const file of walkPluginFiles(pluginRoot, [], keep)) {
     const text = readIf(file);
     if (text === null) continue;
+    // Node 半边用 createRequire(import.meta.url) 读 package.json/宿主包版本号时，
+    // require 是 Node 解析器而不是页面模块表；这类文件本来就是宿主侧，跳过 A/B
+    // 的浏览器模块表判据，避免把 host-version.js 的 package.json 探测误报成表外。
+    if (/\bcreateRequire\s*\(/.test(text)) continue;
     const rel = path.relative(pluginRoot, file).replace(/\\/g, '/');
     const aliases = new Map();
     for (const m of text.matchAll(ALIAS_RE)) { aliases.set(m[1], m[2]); r.aliasCount++; }

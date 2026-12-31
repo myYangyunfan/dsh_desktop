@@ -7,13 +7,13 @@
 // returned with a note instead.
 import { httpsJson, htmlToText } from "./fetch_upstream.js";
 import { extractMainHtml } from "./html_extract.js";
-import { cleanDoi, cleanOaUrl } from "./scholar_meta.js";
+import { cleanDoi, cleanOaUrl, extractCodeUrl, isPreprintVenue, openAlexAbstract } from "./scholar_meta.js";
+import { arxivIdentifier, withoutArxivVersion } from "./scholar_identifiers.js";
 import { ENGINES } from "./domain_engines.js";
 import { spawnSync } from "node:child_process";
 import http from "node:http";
 import https from "node:https";
-import { assertPublicUrl } from "./ssrf.js";
-import { agentForUrl } from "./proxy.js";
+import { createNetGuard } from "./net_guard.js";
 
 const UA = { "User-Agent": "dsh-free-search/1.0 (plugin)", Accept: "application/json" };
 const DEFAULT_MAX_CHARS = 12_000;
@@ -62,53 +62,56 @@ export function hasPdftotext() {
   return pdftotextAvailable;
 }
 
-function downloadBinary(rawUrl, redirects = 0) {
+const defaultGuard = createNetGuard({ allowedCidrs: [] });
+
+export async function downloadBinary(rawUrl, redirects = 0, { allowedCidrs, guard: existingGuard } = {}) {
+  if (redirects > 4) throw new Error("too many PDF redirects");
+  const guard = existingGuard ?? (Array.isArray(allowedCidrs) && allowedCidrs.length > 0
+    ? createNetGuard({ allowedCidrs })
+    : defaultGuard);
+  // #231：校验和建连统一交给 net_guard（同一套 safe lookup + 代理预检 + 每跳重定向校验），
+  // 直连时 lookup 就是建连时解析的地址，代理时先过 checkHost 再开隧道。
+  const routed = await guard.route(rawUrl);
+  const { target: parsed, port, agent, lookup } = routed;
+  const transport = parsed.protocol === "http:" ? http : https;
   return new Promise((resolve, reject) => {
-    if (redirects > 4) {
-      reject(new Error("too many PDF redirects"));
-      return;
-    }
-    assertPublicUrl(rawUrl, { allowedCidrs: [] }).then(() => {
-      const parsed = new URL(rawUrl);
-      const transport = parsed.protocol === "http:" ? http : https;
-      const request = transport.get({
-        hostname: parsed.hostname,
-        port: parsed.port || (parsed.protocol === "http:" ? 80 : 443),
-        path: parsed.pathname + parsed.search,
-        headers: { ...UA, Accept: "application/pdf" },
-        ...(agentForUrl(rawUrl) ? { agent: agentForUrl(rawUrl) } : {}),
-      }, (response) => {
-        if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
-          response.resume();
-          resolve(downloadBinary(new URL(response.headers.location, rawUrl).href, redirects + 1));
+    const request = transport.get({
+      hostname: parsed.hostname,
+      port,
+      path: parsed.pathname + parsed.search,
+      headers: { ...UA, Accept: "application/pdf" },
+      ...(agent ? { agent } : { lookup }),
+    }, (response) => {
+      if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
+        response.resume();
+        downloadBinary(new URL(response.headers.location, rawUrl).href, redirects + 1, { guard }).then(resolve, reject);
+        return;
+      }
+      if (response.statusCode !== 200) {
+        response.resume();
+        reject(new Error(`HTTP ${response.statusCode}`));
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      response.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > MAX_PDF_BYTES) {
+          request.destroy(new Error("PDF is too large"));
           return;
         }
-        if (response.statusCode !== 200) {
-          response.resume();
-          reject(new Error(`HTTP ${response.statusCode}`));
-          return;
-        }
-        const chunks = [];
-        let size = 0;
-        response.on("data", (chunk) => {
-          size += chunk.length;
-          if (size > MAX_PDF_BYTES) {
-            request.destroy(new Error("PDF is too large"));
-            return;
-          }
-          chunks.push(chunk);
-        });
-        response.on("end", () => resolve(Buffer.concat(chunks)));
+        chunks.push(chunk);
       });
-      request.on("error", reject);
-      request.setTimeout(20_000, () => request.destroy(new Error("PDF download timed out")));
-    }).catch(reject);
+      response.on("end", () => resolve(Buffer.concat(chunks)));
+    });
+    request.on("error", reject);
+    request.setTimeout(20_000, () => request.destroy(new Error("PDF download timed out")));
   });
 }
 
-async function fetchPdfDefault(url) {
+async function fetchPdfDefault(url, { allowedCidrs } = {}) {
   if (!hasPdftotext()) throw new Error("pdftotext is not installed");
-  const buffer = await downloadBinary(url);
+  const buffer = await downloadBinary(url, 0, { allowedCidrs });
   const result = spawnSync("pdftotext", ["-", "-"], {
     input: buffer,
     encoding: "utf8",
@@ -147,11 +150,57 @@ function europePmcLinks(result) {
   };
 }
 
+const bibtexCache = new Map();
+const BIBTEX_CACHE_MAX = 100;
+
+/** Best-effort native BibTeX lookup from Crossref (`Accept: application/x-bibtex`). */
+export async function fetchCrossrefBibtex(doi, { fetchFn = fetch, timeoutMs = 4000 } = {}) {
+  const clean = cleanDoi(doi);
+  if (!clean) return "";
+  if (bibtexCache.has(clean)) return bibtexCache.get(clean);
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const response = await fetchFn(`https://api.crossref.org/works/${encodeURIComponent(clean)}/transform/application/x-bibtex`, {
+      headers: { ...UA, Accept: "application/x-bibtex" },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+    if (!response?.ok) return "";
+    const text = String(await response.text()).trim();
+    if (!text.startsWith("@")) return "";
+    const capped = text.slice(0, 2000);
+    bibtexCache.set(clean, capped);
+    if (bibtexCache.size > BIBTEX_CACHE_MAX) {
+      bibtexCache.delete(bibtexCache.keys().next().value);
+    }
+    return capped;
+  } catch {
+    return "";
+  }
+}
+
+function arxivIdFromResolution(resolution) {
+  const candidates = [
+    resolution?.arxivId,
+    resolution?.arxivUrl,
+    resolution?.pdfUrl,
+    resolution?.fullTextUrl,
+    resolution?.landingUrl,
+    resolution?.url,
+    resolution?.doi,
+  ];
+  for (const raw of candidates) {
+    const parsed = arxivIdentifier(String(raw ?? "").trim());
+    if (parsed) return withoutArxivVersion(parsed);
+  }
+  return "";
+}
+
 /**
  * Resolve a DOI through OpenAlex and Europe PMC. Both are best-effort: one may
  * fail or have no OA copy, the other can still answer.
  */
-export async function resolveDoiFullText(doi, { getJsonFn = getJson, openAlexApiKey = "" } = {}) {
+export async function resolveDoiFullText(doi, { getJsonFn = getJson, openAlexApiKey = "", includeBibtex = false, fetchBibtexFn = fetchCrossrefBibtex } = {}) {
   const clean = cleanDoi(doi);
   if (!clean) throw new Error(`not a DOI: ${doi}`);
   const encoded = encodeURIComponent(clean).replace(/%2F/gi, "/");
@@ -180,6 +229,17 @@ export async function resolveDoiFullText(doi, { getJsonFn = getJson, openAlexApi
   const epmcLinks = europePmcLinks(epmc);
   const pdfUrl = openAlexPdf || epmcLinks.pdfUrl || "";
   const fullTextUrl = epmcLinks.fullTextUrl || openAlexFull || "";
+  const venue = String(primary?.source?.display_name ?? "").trim();
+  const abstract = openAlexAbstract(work?.abstract_inverted_index) || String(epmc?.abstractText ?? "");
+  const codeUrl = extractCodeUrl(abstract);
+  const isPreprint =
+    String(work?.type ?? "").toLowerCase() === "preprint"
+    || String(primary?.source?.type ?? "").toLowerCase() === "repository"
+    || isPreprintVenue(venue);
+  const status = work?.is_retracted === true ? "retracted" : (!isPreprint && venue ? "published" : isPreprint ? "preprint" : "");
+  const arxivRaw = arxivIdentifier(String(work?.ids?.arxiv || openAlexPdf || openAlexFull || clean));
+  const arxivId = arxivRaw ? withoutArxivVersion(arxivRaw) : "";
+  const bibtex = includeBibtex ? await fetchBibtexFn(clean) : "";
   return {
     title: epmc?.title || work?.display_name || "",
     doi: clean,
@@ -190,6 +250,10 @@ export async function resolveDoiFullText(doi, { getJsonFn = getJson, openAlexApi
     xmlUrl: epmcLinks.xmlUrl || "",
     oaUrl: pdfUrl || fullTextUrl,
     source: [work ? "openalex" : "", epmc ? "europepmc" : ""].filter(Boolean).join("+"),
+    ...(status ? { status } : {}),
+    ...(codeUrl ? { codeUrl } : {}),
+    ...(arxivId ? { arxivId, arxivUrl: `https://arxiv.org/abs/${arxivId}` } : {}),
+    ...(bibtex ? { bibtex } : {}),
   };
 }
 
@@ -236,7 +300,10 @@ export async function resolveQueryFullText(query, options = {}) {
   };
 }
 
-/** Pick the best text target: HTML/XML first, then a PDF. */
+/**
+ * Pick the best text target: JATS XML → arXiv official HTML → ar5iv HTML → other HTML → PDF.
+ * Keeping HTML ahead of dual-column PDFs preserves math/tables and saves tokens.
+ */
 export function pickFullTextTargets(resolution) {
   const targets = [];
   const push = (value, kindHint) => {
@@ -245,6 +312,11 @@ export function pickFullTextTargets(resolution) {
     targets.push({ kind: kindHint || (isPdfUrl(url) ? "pdf" : "html"), url });
   };
   push(resolution?.xmlUrl, "xml");
+  const arxivId = arxivIdFromResolution(resolution);
+  if (arxivId) {
+    push(`https://arxiv.org/html/${arxivId}`, "html");
+    push(`https://ar5iv.labs.arxiv.org/html/${arxivId}`, "html");
+  }
   push(resolution?.fullTextUrl);
   push(resolution?.landingUrl);
   push(resolution?.pdfUrl);
@@ -304,7 +376,7 @@ async function resolveInput(input, options) {
 export async function runScholarFulltext(input = {}, options = {}) {
   const resolution = await resolveInput(input, options);
   const maxChars = clampMaxChars(input.maxChars ?? options.maxChars);
-  const targets = pickFullTextTargets(resolution).slice(0, 3);
+  const targets = pickFullTextTargets(resolution).slice(0, 5);
   const first = targets[0] ?? null;
   const base = {
     title: resolution.title || "",
@@ -315,10 +387,15 @@ export async function runScholarFulltext(input = {}, options = {}) {
     oaUrl: resolution.oaUrl || "",
     source: resolution.source || "",
     kind: first?.kind ?? "none",
+    fulltextKind: "abstract-only",
     statusCode: 0,
     text: "",
     truncated: false,
     note: "",
+    ...(resolution.status ? { status: resolution.status } : {}),
+    ...(resolution.bibtex ? { bibtex: resolution.bibtex } : {}),
+    ...(resolution.codeUrl ? { codeUrl: resolution.codeUrl } : {}),
+    ...(resolution.arxivId ? { arxivId: resolution.arxivId } : {}),
   };
   if (!first) {
     return {
@@ -333,9 +410,11 @@ export async function runScholarFulltext(input = {}, options = {}) {
   const finish = (candidate, note) => {
     const text = candidate.text;
     const truncated = text.length > maxChars;
+    const fulltextKind = candidate.target.kind === "pdf" ? "pdf" : "html";
     return {
       ...base,
       kind: candidate.target.kind,
+      fulltextKind,
       statusCode: candidate.fetched?.statusCode ?? 0,
       text: truncated ? text.slice(0, maxChars) : text,
       truncated,
@@ -343,13 +422,14 @@ export async function runScholarFulltext(input = {}, options = {}) {
     };
   };
 
+  const fetchPdf = options.fetchPdfText ?? ((url) => fetchPdfDefault(url, { allowedCidrs: options.allowedCidrs }));
   let best = null;
   let lastError = "";
   for (const target of targets) {
     const fetchers = target.kind === "xml"
       ? [options.fetchXml ?? fetchXmlDefault]
       : target.kind === "pdf"
-        ? [options.fetchPdfText ?? fetchPdfDefault, options.fetchText]
+        ? [fetchPdf, options.fetchText]
         : [options.fetchText];
     for (const fetcher of fetchers) {
       if (typeof fetcher !== "function") {

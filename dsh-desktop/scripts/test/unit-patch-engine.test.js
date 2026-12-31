@@ -244,7 +244,7 @@ test('tool-compat: shell description 兜底变换（真 pristine 文件 + 幂等
     assert.strictEqual(out.status, 'changed', rel + ' 应可补丁');
     // 两半都必须上：schema 去 required + validate 缺省补值。只上一半就是
     // 「changed 但静默失效」——引擎参数校验仍会先拒省略 description 的调用。
-    assert.match(out.note, /description 改为可选/, rel + ' 应命中 schema 半边');
+    assert.match(out.note, /description 改为可选/, rel + ' 应命中 schema 半边（0.4.0 上游原生可选时由 note 声明）');
     assert.match(out.note, /validate 兜底/, rel + ' 应命中 validate 半边');
     assert.ok(out.src.includes(SHELL_DESC_MARKER), rel + ' 应写入幂等标记（validate 兜底）');
     assert.ok(out.src.includes(SHELL_DESC_SCHEMA_OPTIONAL), rel + ' description 应改为可选（删除 required: true 行）');
@@ -308,7 +308,11 @@ test('tool-compat: shell description 历史误写（required: false）收敛为�
   const { file, src } = pristineShell(PW_REL);
   // 历史形态由常量拼出（与变换识别锚点同源），不再手抄字面量 —— 上一版手抄的
   // 三 tab 字面量随 rc.2 缩进下沉一级后静默替换不上，assert 变成恒真的假绿。
-  const legacy = src.replace(SHELL_DESC_SCHEMA_OLD, SHELL_DESC_SCHEMA_NEW);
+  // 0.4.0 的 pristine schema 已是上游原生「可选」形态，历史误写从可选形态改回
+  // required:false 构造（旧 0.3 形态仍从 OLD → NEW 构造）。
+  const legacy = src.includes(SHELL_DESC_SCHEMA_OPTIONAL)
+    ? src.replace(SHELL_DESC_SCHEMA_OPTIONAL, SHELL_DESC_SCHEMA_NEW)
+    : src.replace(SHELL_DESC_SCHEMA_OLD, SHELL_DESC_SCHEMA_NEW);
   assert.notStrictEqual(legacy, src, '应成功构造历史 required:false 形态');
   assert.ok(legacy.includes(SHELL_DESC_SCHEMA_NEW), '构造出的历史形态应可被变换识别');
   const out = transformShellDescriptionOptional(legacy, file);

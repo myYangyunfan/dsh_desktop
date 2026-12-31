@@ -40,7 +40,7 @@ We therefore cannot know how often you launch the app, which features you use, o
 | Data | Location |
 | --- | --- |
 | Shell settings (window state, tray, updater, feature switches), logs, quarantine area | Windows: `%APPDATA%\dsh-desktop\` · macOS: `~/Library/Application Support/dsh-desktop/` · Linux: `$XDG_CONFIG_HOME/dsh-desktop/` · portable build: `data\` next to the executable |
-| Conversations, attachments, plugin profiles, caches, credentials | `<DSH_HOME>` — default `~/.dsh`, override with the `DSH_HOME` environment variable. This is also where the portable build keeps them unless you point `DSH_HOME` into `data\`. |
+| Conversations, attachments, plugin profiles, caches, credentials | `<DSH_HOME>` — installer default `~/.dsh`; the portable build defaults it to `data\` next to the executable. Override with the `DSH_HOME` environment variable. |
 
 Notes:
 
@@ -141,7 +141,7 @@ DSH Desktop（DSH Pack）是 DeepSeek Harness 的桌面客户端，免费、MIT 
 | 数据 | 位置 |
 | --- | --- |
 | 壳设置（窗口状态、托盘、更新器、功能开关）、日志、隔离区 | Windows：`%APPDATA%\dsh-desktop\` · macOS：`~/Library/Application Support/dsh-desktop/` · Linux：`$XDG_CONFIG_HOME/dsh-desktop/` · 便携版：exe 旁的 `data\` |
-| 会话、附件、插件 profile、缓存、凭据 | `<DSH_HOME>` —— 默认 `~/.dsh`，可用环境变量 `DSH_HOME` 改。便携版默认也在这里，想让数据随 exe 走就把 `DSH_HOME` 指到 `data\` 下。 |
+| 会话、附件、插件 profile、缓存、凭据 | `<DSH_HOME>` —— 安装版默认 `~/.dsh`，便携版默认随 exe 旁 `data\`；两侧均可用环境变量 `DSH_HOME` 改。 |
 
 几点说明：
 

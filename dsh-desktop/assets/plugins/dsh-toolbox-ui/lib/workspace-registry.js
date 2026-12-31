@@ -14,6 +14,75 @@ export function canonicalWorkspacePath(path) {
 	try { return realpathSync(path); } catch { return path; }
 }
 
+function workspaceNotRegisteredError(path) {
+	const error = new Error(`目标工作区不在已注册的工作区列表里（project skill target is not a registered workspace）：${path}；请先在 DSH 中打开它一次`);
+	error.code = "WORKSPACE_NOT_REGISTERED";
+	error.path = path;
+	return error;
+}
+
+function recordField(record, key, index) {
+	try { return record[key]; }
+	catch (cause) {
+		throw registryError(
+			"WORKSPACE_REGISTRY_INVALID",
+			`workspaceRegistry.list() 第 ${index + 1} 条记录的 ${key} 不可读取`,
+			cause,
+		);
+	}
+}
+
+function recordHas(record, key, index) {
+	try { return key in record; }
+	catch (cause) {
+		throw registryError(
+			"WORKSPACE_REGISTRY_INVALID",
+			`workspaceRegistry.list() 第 ${index + 1} 条记录的 ${key} 形状不可判定`,
+			cause,
+		);
+	}
+}
+
+function environmentProjection(registry, index) {
+	let environments;
+	try { environments = registry.environments; }
+	catch (cause) {
+		throw registryError(
+			"WORKSPACE_ENVIRONMENT_PROJECTION_UNAVAILABLE",
+			`workspaceRegistry.environments 不可读取，无法解析第 ${index + 1} 条工作区的默认环境`,
+			cause,
+		);
+	}
+	let mainDirectory;
+	try { mainDirectory = environments?.mainDirectory; }
+	catch (cause) {
+		throw registryError(
+			"WORKSPACE_ENVIRONMENT_PROJECTION_UNAVAILABLE",
+			`workspaceRegistry.environments.mainDirectory 不可读取，无法解析第 ${index + 1} 条工作区的默认环境`,
+			cause,
+		);
+	}
+	if (typeof mainDirectory !== "function") {
+		throw registryError(
+			"WORKSPACE_ENVIRONMENT_PROJECTION_UNAVAILABLE",
+			`workspaceRegistry 未提供 environments.mainDirectory()，无法解析第 ${index + 1} 条工作区的默认环境`,
+			new TypeError("workspaceRegistry.environments.mainDirectory must be a function"),
+		);
+	}
+	return (environmentId) => {
+		let path;
+		try { path = mainDirectory.call(environments, environmentId); }
+		catch (cause) {
+			throw registryError(
+				"WORKSPACE_ENVIRONMENT_UNRESOLVED",
+				`workspaceRegistry.list() 第 ${index + 1} 条工作区的默认环境 ${environmentId} 无法解析为主目录`,
+				cause,
+			);
+		}
+		return path;
+	};
+}
+
 /** Read and validate the Host registry once for both strict authorization and loose navigation views. */
 export function readWorkspaceRegistry(ctx) {
 	let get;
@@ -60,7 +129,7 @@ export function readWorkspaceRegistry(ctx) {
 		);
 	}
 
-	const paths = records.map((record, index) => {
+	const projected = records.map((record, index) => {
 		if (record === null || typeof record !== "object") {
 			throw registryError(
 				"WORKSPACE_REGISTRY_INVALID",
@@ -68,7 +137,23 @@ export function readWorkspaceRegistry(ctx) {
 				new TypeError("workspace registry record must be an object"),
 			);
 		}
-		try { return canonicalWorkspacePath(record.path); }
+		const usesEnvironment = recordHas(record, "defaultEnvironmentId", index);
+		let pathSource;
+		if (usesEnvironment) {
+			const environmentId = recordField(record, "defaultEnvironmentId", index);
+			if (typeof environmentId !== "string" || environmentId.trim() === "") {
+				throw registryError(
+					"WORKSPACE_REGISTRY_INVALID",
+					`workspaceRegistry.list() 第 ${index + 1} 条记录没有有效的 defaultEnvironmentId`,
+					new TypeError("workspace defaultEnvironmentId must be a non-empty string"),
+				);
+			}
+			pathSource = environmentProjection(registry, index)(environmentId);
+		} else {
+			pathSource = recordField(record, "path", index);
+		}
+		let path;
+		try { path = canonicalWorkspacePath(pathSource); }
 		catch (cause) {
 			throw registryError(
 				"WORKSPACE_REGISTRY_INVALID",
@@ -76,10 +161,52 @@ export function readWorkspaceRegistry(ctx) {
 				cause,
 			);
 		}
+		const rawId = recordField(record, "id", index);
+		const rawTitle = recordField(record, "title", index);
+		const id = typeof rawId === "string" && rawId !== "" ? rawId : "";
+		const title = typeof rawTitle === "string" ? rawTitle : "";
+		return {
+			id,
+			title,
+			path,
+			key: id !== "" ? `workspace:${id}` : `workspace-path:${path}#${index}`,
+			sourceShape: usesEnvironment ? "environment" : "path",
+		};
 	});
-	return { records, paths };
+	const counts = new Map();
+	for (const record of projected) counts.set(record.path, (counts.get(record.path) ?? 0) + 1);
+	const normalized = projected.map((record) => Object.freeze({
+		...record,
+		sharedConfig: counts.get(record.path) > 1,
+	}));
+	return {
+		records: normalized,
+		paths: [...new Set(normalized.map((record) => record.path))],
+	};
 }
 
 export function registeredWorkspacePaths(ctx) {
 	return readWorkspaceRegistry(ctx).paths;
+}
+
+export function assertRegisteredWorkspace(ctx, wsPath) {
+	const canonical = canonicalWorkspacePath(wsPath);
+	if (!readWorkspaceRegistry(ctx).paths.includes(canonical)) throw workspaceNotRegisteredError(canonical);
+	return canonical;
+}
+
+/**
+ * Normalize and authorize an explicit project selection against one registry snapshot.
+ * Empty selections deliberately short-circuit without reading the registry.
+ */
+export function selectRegisteredWorkspacePaths(ctx, requested, snapshot = null) {
+	const raw = Array.isArray(requested) ? requested.map(String).filter((path) => path !== "") : [];
+	if (!raw.length) return { paths: [], snapshot: null };
+	const current = snapshot ?? readWorkspaceRegistry(ctx);
+	const known = new Set(current.paths);
+	const paths = [...new Set(raw.map(canonicalWorkspacePath))];
+	for (const path of paths) {
+		if (!known.has(path)) throw workspaceNotRegisteredError(path);
+	}
+	return { paths, snapshot: current };
 }

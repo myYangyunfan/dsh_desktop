@@ -106,6 +106,18 @@ export const SKILL_METHODS = [
   { method: 'conflictingManager', params: [], result: 'SkillConflictResult' },
 ]
 
+/** 输出精简能力面（`outputCompactor` 命名空间）。顺序 = `OutputCompactorGateway` 的 @Remote 顺序。 */
+export const COMPACTOR_METHODS = [
+  { method: 'status', params: [], result: 'CompactorStatusResult' },
+  { method: 'settings', params: [], result: 'CompactorSettingsResult' },
+  { method: 'updateSettings', params: ['payload:CompactorSettingsPayload'], result: 'CompactorUpdateResult', mutating: true },
+  { method: 'stats', params: [], result: 'CompactorStatsResult' },
+  { method: 'startEvaluation', params: ['payload:CompactorEvaluationPayload'], result: 'CompactorEvaluationResult', mutating: true },
+  { method: 'stopEvaluation', params: [], result: 'CompactorEvaluationResult', mutating: true },
+  { method: 'syncLive', params: [], result: 'CompactorUpdateResult', mutating: true },
+  { method: 'clearSidecar', params: [], result: 'CompactorClearResult', mutating: true },
+]
+
 /**
  * 本插件的 MCP 服务在 host（`ctx.provide`）与 wire（`/api/<namespace>/…`）上的名字。
  *
@@ -118,10 +130,14 @@ export const SKILL_METHODS = [
  */
 export const MCP_SERVICE = 'toolboxMcp'
 
-/** 两个命名空间合起来的清单（按上面的拼接顺序）。 */
+/** 输出精简服务在 host（`ctx.provide`）与 wire（`/api/<namespace>/…`）上的名字。 */
+export const COMPACTOR_SERVICE = 'outputCompactor'
+
+/** 全部命名空间合起来的清单（按上面的拼接顺序）。 */
 export const NAMESPACES = [
   { service: MCP_SERVICE, methods: MCP_METHODS },
   { service: 'skillsManager', methods: SKILL_METHODS },
+  { service: COMPACTOR_SERVICE, methods: COMPACTOR_METHODS },
 ]
 
 /** 仅内部使用、不上面 wire 的网关方法（第四面契约要求显式登记 + 理由）。 */
@@ -131,6 +147,9 @@ export const INTERNAL_ONLY = [
   ['collectAvailableTools', '面板与策略共用的可见工具枚举；两种视图都从它派生，不单独上 wire'],
   ['catalogFacts', '目录状态的唯一组装点；面板走 contextReport 读它（配置归 toolSearchSettings），不单独上 wire'],
   ['deferStateOf', '服务器级芯片的判定，经 listMcpServers 行内下发，客户端不直接调'],
+  ['_applyLiveConfig', '输出精简网关一次提交内存配置、召回工具与定时器的内部事务，不上面 wire'],
+  ['_configSnapshot', '输出精简网关读取持久化/完整组合/运行期三层快照的共享内部读取，不上面 wire'],
+  ['ownsTool', '工具页按实际注册身份识别本插件工具的内部读取，不上面 wire'],
 ]
 
 /** 拆 `"name:String"` → `{name, symbol}`。 */

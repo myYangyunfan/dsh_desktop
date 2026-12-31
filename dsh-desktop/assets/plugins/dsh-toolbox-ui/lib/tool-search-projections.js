@@ -37,6 +37,7 @@ export function installProjectionPort(ctx, definition, options) {
       pending: false,
       ready: Promise.resolve(unavailable),
       stateOf: () => undefined,
+      readStateOf: () => ({ ok: false, reason: 'unavailable', detail: unavailable.reason }),
       dispose: () => {},
       status: () => ({ ...unavailable, legacy: false, diagnostics }),
     }
@@ -81,19 +82,29 @@ export function installProjectionPort(ctx, definition, options) {
     }
   }
 
+  const readResult = (session) => {
+    if (session === undefined) return { ok: false, reason: 'missing-session' }
+    if (disposed) return { ok: false, reason: 'disposed' }
+    if (status.state !== 'ready') return { ok: false, reason: status.state, detail: status.reason }
+    try {
+      return { ok: true, value: read(session) }
+    } catch (error) {
+      const reason = error?.message ?? String(error)
+      note({ code: 'PROJECTION_READ_FAILED', message: reason })
+      return { ok: false, reason: 'read-failed', error: reason }
+    }
+  }
+
   return {
     available: true,
     get pending() { return !disposed && status.state === 'pending' },
     ready,
     stateOf: (session) => {
-      if (session === undefined || disposed || status.state !== 'ready') return undefined
-      try {
-        return read(session)
-      } catch (error) {
-        note({ code: 'PROJECTION_READ_FAILED', message: error?.message ?? String(error) })
-        return undefined
-      }
+      const result = readResult(session)
+      return result.ok ? result.value : undefined
     },
+    // 能区分"确实读到了 undefined/empty"与"读取失败/不可用"：CUA 准入不能把未知当未加载。
+    readStateOf: readResult,
     dispose: () => {
       if (disposed) return disposing
       disposed = true
