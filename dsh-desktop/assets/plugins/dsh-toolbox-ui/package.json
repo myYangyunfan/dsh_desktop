@@ -43,7 +43,7 @@
     "import-meta-resolve": "4.2.0",
     "smol-toml": "^1.8.0",
     "yaml": "2.9.0",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.2.1",
