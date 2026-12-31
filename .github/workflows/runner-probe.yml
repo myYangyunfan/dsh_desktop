@@ -1,0 +1,21 @@
+# 临时探针：确认当前账号可用的 macOS runner 标签。验证后删除。
+name: Runner Probe
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/runner-probe.yml"]
+  workflow_dispatch:
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [macos-15, macos-15-intel, macos-26, macos-26-intel, macos-latest]
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 20
+    steps:
+      - name: Identify runner
+        run: |
+          uname -a
+          sw_vers
+          echo "label=${{ matrix.label }}"
