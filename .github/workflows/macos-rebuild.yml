@@ -1,0 +1,275 @@
+# 临时 macOS 单腿重建：验证自定义 DMG 步骤并补齐 v1.3.0 缺失的 macOS 资产。
+# 触发：gh workflow run macos-rebuild.yml -f version=v1.3.0（或 API dispatch）。
+name: macOS Rebuild
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag, e.g. v1.3.0"
+        required: true
+        default: "v1.3.0"
+jobs:
+
+  build-macos:
+    name: macOS ARM64 (dmg)
+    # v1.0.9 发版实测（2026-11-07）：`macos-14` 队列即拒，1 秒内 cancelled、runner 为空，
+    # 注解 `The configuration 'macos-14-arm64-us-default' is not supported`；v1.0.8（10-27）
+    # 同一行还是绿的，故不是本仓改动。一次性探针（四标签矩阵，见 CHANGELOG）实测：
+# macos-14 = cancelled，macos-15 / macos-latest = success —— 换成 macos-15。
+# v1.3.0 发版实测（2027-01-01）：`macos-15` 与 `macos-latest` 都曾在 15 分钟队列后无 runner
+# 被取消（无 step）；随后五标签探针（macos-15 / macos-15-intel / macos-26 / macos-26-intel /
+# macos-latest）全部可用，确认是 GitHub 瞬时容量。
+# 但 `macos-latest` 当时指向 macOS 26：应用编译/签名成功，DMG 阶段连续两次
+# `hdiutil: detach: timeout for DiskArbitration expired`（bundle_dmg.sh 失败）。v1.2.0 的
+# `macos-15`（macOS 15 Arm64）已实测能出 dmg，故最终固定回 `macos-15`。
+    # 目标三元组是显式 `aarch64-apple-darwin`（见下方 targets），与 runner 架构无关。
+    runs-on: macos-15
+    timeout-minutes: 75
+    continue-on-error: true
+    steps:
+      - name: Resolve version and ref
+        # 同 build-windows：dispatch 强制 checkout tag（版本混装防线①）
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag='${{ github.event.inputs.version }}'
+            case "$tag" in v*) ;; *) tag="v$tag" ;; esac
+            echo "ref=refs/tags/$tag" >> "$GITHUB_OUTPUT"
+          else
+            tag='${{ github.ref_name }}'
+            echo "ref=${GITHUB_REF}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.ver.outputs.ref }}
+
+      - name: Assert tauri.conf.json version == tag version
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPECTED='${{ steps.ver.outputs.version }}'
+          ACTUAL=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' dsh-tauri/src-tauri/src/app/tauri.conf.json | head -1)
+          if [ -z "$ACTUAL" ]; then
+            echo "::error::无法从 dsh-tauri/src-tauri/src/app/tauri.conf.json 解析 version 字段"
+            exit 1
+          fi
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::版本混装防线：期望 ${EXPECTED}，但检出的 tauri.conf.json version=${ACTUAL}"
+            exit 1
+          fi
+          echo "OK: tauri.conf.json version=${ACTUAL} == 期望 ${EXPECTED}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Rust cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            dsh-tauri/src-tauri/target
+          key: rust-mac-${{ hashFiles('dsh-tauri/src-tauri/Cargo.lock') }}
+
+      - name: Install dsh-desktop dependencies
+        run: cd dsh-desktop && npm ci --ignore-scripts
+
+      - name: Download vendor node
+        run: |
+          mkdir -p dsh-desktop/vendor/node
+          wget -q https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz
+          tar -xzf node-v24.24.0-darwin-arm64.tar.gz
+          cp node-v24.24.0-darwin-arm64/bin/node dsh-desktop/vendor/node/node
+          chmod +x dsh-desktop/vendor/node/node
+          # BSD stat（macOS）无 -c——wc -c 全平台可移植（2026-11-13 macOS 构建实错）
+          nf=$(wc -c < dsh-desktop/vendor/node/node | tr -d ' ')
+          echo "vendor node: $nf bytes"
+          [ "$nf" -ge 20000000 ] || { echo "::error::vendor node 体积异常（$nf 字节，<20MB）——下载未落盘或被截断"; exit 1; }
+
+      - name: Download rc7 client packages
+        run: |
+          cd dsh-desktop
+          dest="dist/win-unpacked/resources/app/node_modules/@deepseek-ai"
+          mkdir -p "$dest"
+          for pkg in dsh-client-web-react dsh-client-schema-form dsh-client-ui-primitives dsh-client-ui-slots dsh-client-ui-attachment dsh-client-ui-renderer; do
+            full="@deepseek-ai/$pkg"
+            echo "Downloading $full@0.1.0-rc.7 ..."
+            tgz=$(npm pack "$full@0.1.0-rc.7" 2>&1 | tail -1)
+            if [ ! -f "$tgz" ]; then echo "WARN: $full not found, skipping"; continue; fi
+            tmp=$(mktemp -d)
+            tar -xzf "$tgz" -C "$tmp"
+            mkdir -p "$dest/$pkg"
+            cp -r "$tmp/package/"* "$dest/$pkg/"
+            rm -f "$tgz"
+          done
+          echo "rc7 packages ready"
+
+      - name: Stage payload (CI simplified)
+        run: |
+          set -e
+          DEST="dsh-tauri/pp"
+          mkdir -p "$DEST"
+          cp dsh-desktop/*.js "$DEST/" 2>/dev/null || true
+          cp dsh-desktop/package.json "$DEST/"
+          cp -r dsh-desktop/scripts "$DEST/scripts"
+          cp -r dsh-desktop/assets "$DEST/assets"
+          # v1.0.0 内置线：assets/plugins 随包分发（与 stage-payload.sh 同口径；
+          # 五个架构各有一份 staging，改一处必须五处同改）。.pnpm 残留必须清——
+          # 它被 robocopy 跟 junction 展开成真实路径后，NSIS 的 File 指令会在
+          # >260 字符处 "failed opening file" 中断建包（历史实错 installer.nsi:15383）。
+          find "$DEST/assets" -type d -name .pnpm -prune -exec rm -rf {} + 2>/dev/null || true
+          # 交付门禁：剪除未声明 shipsNodeModules 的插件内层 node_modules（dev 树残留），
+          # 并校验安装态最长路径不过 NSIS 的 260 字符断点——与 stage-payload.sh 同一份判据。
+          node dsh-tauri/scripts/stage-plugin-gate.mjs "$DEST"
+          n_src=$( (find dsh-desktop/assets/plugins -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true) | wc -l)
+          n_dst=$( (find "$DEST/assets/plugins" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true) | wc -l)
+          if [ "$n_src" != "$n_dst" ] || [ "$n_dst" = "0" ]; then
+            echo "FATAL: payload 内置插件不完整（源 $n_src 个 / payload $n_dst 个）——拒绝打包"
+            exit 1
+          fi
+          echo "OK: payload 带 $n_dst 个内置插件源（与仓库源同数）"
+          mkdir -p "$DEST/vendor"
+          # 内置 node 按「文件」显式拷贝并双端断言：空源目录的 cp -r 会静默产出空目录，
+          # 那正是 v1.0.0~v1.0.10 把「内置 Node」做丢却没任何一步报错的机制（见下方门禁）。
+          mkdir -p "$DEST/vendor/node"
+          cp -f "dsh-desktop/vendor/node/node" "$DEST/vendor/node/node"
+          # 交付面门禁④：内置 node 必须是真件——空源目录的 cp -r 会静默复制出空目录，
+          # 而 v1.0.0~v1.0.10 就这么把「内置 Node」做丢了一整年（安装包/便携包同源 staging）。
+          # 判据见 dsh-tauri/scripts/stage-vendor-node-gate.mjs；五处 staging 同改。
+          node dsh-tauri/scripts/stage-vendor-node-gate.mjs "$DEST" node
+          cp -r dsh-desktop/vendor/npm "$DEST/vendor/npm" 2>/dev/null || true
+          # vendored 内核 tarball（随仓库提交）：0.5.7 起 boot 链 compat-pin 步骤
+          # fail-closed 校验 vendor/dsh-kernel 与 kernel-pin 一致，缺目录即拒绝启动
+          # （0.5.7 本地打包踩坑复盘：五平台 stage 清单均已补齐，勿再删）。
+          cp -r dsh-desktop/vendor/dsh-kernel "$DEST/vendor/dsh-kernel"
+          rm -rf "$DEST/node_modules"
+          cp -r dsh-desktop/node_modules "$DEST/node_modules"
+          rm -rf "$DEST/node_modules/electron" "$DEST/node_modules/electron-builder" "$DEST/node_modules/electron-winstaller" "$DEST/node_modules/@electron"
+          # Codex/Claude 原生二进制（optional platform packages，~700MB 死重）：内核子代理
+          # 适配器仅在真正拉起 Codex/Claude Code 进程时才解析这些 optional 二进制；import
+          # 只读 JS 侧 metapackage。glob 精准命中各平台 variant（codex-win32-x64 /
+          # codex-linux-x64 / claude-agent-sdk-darwin-arm64 ...），保留 metapackage 不断 import 图。
+          rm -rf "$DEST"/node_modules/@openai/codex-* "$DEST"/node_modules/@anthropic-ai/claude-agent-sdk-*
+          # 构建期路径门禁（与 stage-payload.sh 同一份判据；五个架构各有一份 staging，五处同改）：
+          # makensis 拿到的是 resources from 串的未归一化字面量，CI 前缀 94 字符、本机 55——
+          # v1.0.4 就是本机全绿、Windows x64/ARM64 同点炸在 installer.nsi:33251。必须在
+          # node_modules 镜像与 compat 注入之后跑（这里量的是最终进包的那棵树）。
+          node dsh-tauri/scripts/stage-nsis-path-gate.mjs "$DEST"
+          echo "Payload: $(du -sm "$DEST" | cut -f1)MB"
+
+      - name: Build installer
+        # 只产 .app，再由下一步自建 DMG：Tauri 2.13.1 的 bundle_dmg.sh 在 GitHub macOS
+        # runner 上反复 `hdiutil: detach: timeout for DiskArbitration expired`（v1.3.0 实测），
+        # 而 `hdiutil create -srcfolder` 路径本身可用（下方签名回退步骤此前已在使用）。
+        run: cd dsh-tauri && npx --yes @tauri-apps/cli@latest build --config src-tauri/src/app/tauri.conf.json --target aarch64-apple-darwin --bundles app
+
+      - name: Create DMG (custom, bypass bundle_dmg.sh)
+        run: |
+          set -euo pipefail
+          VERSION=${{ steps.ver.outputs.version }}
+          BUNDLE="dsh-tauri/src-tauri/target/aarch64-apple-darwin/release/bundle"
+          APP="$BUNDLE/macos/DSH Desktop.app"
+          [ -d "$APP" ] || { echo "::error::未找到 .app 产物（构建失败？）"; ls -la "$BUNDLE/macos" || true; exit 1; }
+          mkdir -p "$BUNDLE/dmg"
+          rm -f "$BUNDLE/dmg"/*.dmg
+          hdiutil create -volname "DSH Desktop" -srcfolder "$APP" -ov -format UDZO "$BUNDLE/dmg/DSH Desktop_${VERSION}_aarch64.dmg"
+          ls -la "$BUNDLE/dmg"
+
+      - name: Verify ad-hoc signature (arm64 内核强制代码签名)
+        # v0.5.0 事故复盘：Tauri v2 在未配置 signingIdentity 且无 APPLE_CERTIFICATE
+        # 时【完全跳过】codesign——.app 无 bundle 级密封（_CodeSignature 缺失），
+        # 仅主二进制带 rustc/ld 链接期 ad-hoc 签名。Sequoia 起 Gatekeeper 对
+        # quarantine 的此类应用直接报「已损坏」，xattr -cr 救不回。
+        # 修复：tauri.conf.json 已显式 signingIdentity:"-"（ad-hoc），由 Tauri
+        # 在打 DMG 前按由内向外顺序正规签名；本步骤验证签名真实存在，失败即
+        # 回退显式重签并重打 DMG——绝不再发出无签名 mac 包。
+        run: |
+          set -e
+          # 注意：Tauri 打完 DMG 会「Cleaning」删掉 bundle/macos/ 下的 .app
+          # （v0.5.1 首跑实测：验已被清理的路径必假失败）——改为挂载 DMG 验
+          # 内层 app；失败才解包重签重打。
+          DMG_DIR="dsh-tauri/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg"
+          DMG="$(ls "$DMG_DIR"/*.dmg | head -1)"
+          [ -f "$DMG" ] || { echo "::error::未找到 DMG 产物（构建失败？）"; ls -la "$DMG_DIR" || true; exit 1; }
+          MNT="$(mktemp -d)/dshd"
+          hdiutil attach "$DMG" -mountpoint "$MNT" -nobrowse -readonly -quiet
+          APP="$MNT/DSH Desktop.app"
+          echo "=== codesign -dv（DMG 内层）==="
+          codesign -dv "$APP" 2>&1 || true
+          if codesign --verify --deep --strict "$APP"; then
+            echo "OK: DMG 内 app bundle 签名有效（ad-hoc 密封完整）"
+          else
+            echo "::warning::签名缺失/无效——解包重签并重打 DMG"
+            WORK="$(mktemp -d)"
+            cp -R "$APP" "$WORK/DSH Desktop.app"
+            hdiutil detach "$MNT" -quiet || true
+            xattr -cr "$WORK/DSH Desktop.app" || true
+            codesign --force --deep --sign - "$WORK/DSH Desktop.app"
+            codesign --verify --deep --strict "$WORK/DSH Desktop.app"
+            rm -f "$DMG_DIR"/*.dmg
+            hdiutil create -volname "DSH Desktop" -srcfolder "$WORK/DSH Desktop.app" -ov -format UDZO "$DMG_DIR/resigned.dmg"
+            MNT="$(mktemp -d)/dshd2"
+            hdiutil attach "$DMG_DIR/resigned.dmg" -mountpoint "$MNT" -nobrowse -readonly -quiet
+            APP="$MNT/DSH Desktop.app"
+          fi
+          echo "=== spctl 评估（ad-hoc 必然 rejected，仅留痕）==="
+          spctl -a -t execute "$APP" 2>&1 || true
+          hdiutil detach "$MNT" -quiet || true
+
+      - name: Rename artifacts (assert version + size)
+        run: |
+          set -euo pipefail
+          VERSION=${{ steps.ver.outputs.version }}
+          BUNDLE=dsh-tauri/src-tauri/target/aarch64-apple-darwin/release/bundle
+          # 版本混装防线③（v0.5.0 事故的直接防线）：DMG 内 Info.plist 的
+          # CFBundleShortVersionString 必须等于期望版本。.app 已被 Tauri 打
+          # DMG 后清理——挂载 DMG 读内层 plist（与签名校验步骤同款姿势）。
+          DMG="$(ls "$BUNDLE"/dmg/*.dmg | head -1)"
+          [ -f "$DMG" ] || { echo "::error::未找到 DMG 产物"; exit 1; }
+          MNT="$(mktemp -d)/dshd"
+          hdiutil attach "$DMG" -mountpoint "$MNT" -nobrowse -readonly -quiet
+          plist_ver=$(plutil -extract CFBundleShortVersionString raw "$MNT/DSH Desktop.app/Contents/Info.plist")
+          hdiutil detach "$MNT" -quiet || true
+          echo "Info.plist CFBundleShortVersionString = ${plist_ver}"
+          if [ "$plist_ver" != "$VERSION" ]; then
+            echo "::error::DMG 内 Info.plist 版本 ${plist_ver} != 期望 ${VERSION}（版本混装）"
+            exit 1
+          fi
+          ls -la "$BUNDLE/dmg" || true
+          shopt -s nullglob
+          dmgs=( "$BUNDLE"/dmg/*_"${VERSION}"_*.dmg )
+          # 签名回退路径重打的 DMG 文件名不带版本（resigned.dmg）——内容版本
+          # 已由上方 Info.plist 断言覆盖，允许兜底匹配
+          if [ ${#dmgs[@]} -eq 0 ] && [ -f "$BUNDLE/dmg/resigned.dmg" ]; then
+            dmgs=( "$BUNDLE/dmg/resigned.dmg" )
+          fi
+          if [ ${#dmgs[@]} -eq 0 ]; then
+            echo "::error::未找到 *_${VERSION}_*.dmg——DMG 文件名版本与期望不符（见上方目录清单）"
+            exit 1
+          fi
+          cp "${dmgs[0]}" "DSH-Desktop-${VERSION}-macos-arm64.dmg"
+          # BSD stat（macOS）无 -c——用 wc -c 全平台可移植（此行是 v0.5.1
+          # 第三跑才暴露的陈年坑：此前从未活到这一步）。
+          size=$(wc -c < "DSH-Desktop-${VERSION}-macos-arm64.dmg" | tr -d ' ')
+          if [ "$size" -lt 52428800 ]; then
+            echo "::error::DMG 体积异常（${size} 字节 < 50MB；v0.5.0 参考：~117MB）"
+            exit 1
+          fi
+          echo "OK: DSH-Desktop-${VERSION}-macos-arm64.dmg ($size bytes)"
+          ls -la DSH-Desktop-*-macos-arm64.dmg
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: DSH-Desktop-*-macos-arm64.dmg
+          if-no-files-found: warn

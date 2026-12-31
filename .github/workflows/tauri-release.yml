@@ -1324,8 +1324,22 @@ jobs:
           echo "Payload: $(du -sm "$DEST" | cut -f1)MB"
 
       - name: Build installer
-        # --bundles dmg：同 Linux——覆盖 targets:["nsis"]，否则 macOS 不出 dmg
-        run: cd dsh-tauri && npx --yes @tauri-apps/cli@latest build --config src-tauri/src/app/tauri.conf.json --target aarch64-apple-darwin --bundles dmg
+        # 只产 .app，再由下一步自建 DMG：Tauri 2.13.1 的 bundle_dmg.sh 在 GitHub macOS
+        # runner 上反复 `hdiutil: detach: timeout for DiskArbitration expired`（v1.3.0 实测），
+        # 而 `hdiutil create -srcfolder` 路径本身可用（下方签名回退步骤此前已在使用）。
+        run: cd dsh-tauri && npx --yes @tauri-apps/cli@latest build --config src-tauri/src/app/tauri.conf.json --target aarch64-apple-darwin --bundles app
+
+      - name: Create DMG (custom, bypass bundle_dmg.sh)
+        run: |
+          set -euo pipefail
+          VERSION=${{ steps.ver.outputs.version }}
+          BUNDLE="dsh-tauri/src-tauri/target/aarch64-apple-darwin/release/bundle"
+          APP="$BUNDLE/macos/DSH Desktop.app"
+          [ -d "$APP" ] || { echo "::error::未找到 .app 产物（构建失败？）"; ls -la "$BUNDLE/macos" || true; exit 1; }
+          mkdir -p "$BUNDLE/dmg"
+          rm -f "$BUNDLE/dmg"/*.dmg
+          hdiutil create -volname "DSH Desktop" -srcfolder "$APP" -ov -format UDZO "$BUNDLE/dmg/DSH Desktop_${VERSION}_aarch64.dmg"
+          ls -la "$BUNDLE/dmg"
 
       - name: Verify ad-hoc signature (arm64 内核强制代码签名)
         # v0.5.0 事故复盘：Tauri v2 在未配置 signingIdentity 且无 APPLE_CERTIFICATE
