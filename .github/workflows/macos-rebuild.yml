@@ -1,7 +1,12 @@
 # 临时 macOS 单腿重建：验证自定义 DMG 步骤并补齐 v1.3.0 缺失的 macOS 资产。
-# 触发：gh workflow run macos-rebuild.yml -f version=v1.3.0（或 API dispatch）。
+# 触发：推送 marker 文件或 workflow_dispatch；本次固定构建 v1.3.0。
 name: macOS Rebuild
 on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/macos-rebuild.yml
+      - .github/macos-rebuild-trigger
   workflow_dispatch:
     inputs:
       version:
@@ -32,14 +37,9 @@ jobs:
         id: ver
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            tag='${{ github.event.inputs.version }}'
-            case "$tag" in v*) ;; *) tag="v$tag" ;; esac
-            echo "ref=refs/tags/$tag" >> "$GITHUB_OUTPUT"
-          else
-            tag='${{ github.ref_name }}'
-            echo "ref=${GITHUB_REF}" >> "$GITHUB_OUTPUT"
-          fi
+          # 临时单腿工作流：push marker 与 dispatch 都固定重建 v1.3.0。
+          tag='v1.3.0'
+          echo "ref=refs/tags/$tag" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
