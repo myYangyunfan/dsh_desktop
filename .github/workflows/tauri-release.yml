@@ -1175,9 +1175,12 @@ jobs:
 # macos-14 = cancelled，macos-15 / macos-latest = success —— 换成 macos-15。
 # v1.3.0 发版实测（2027-01-01）：`macos-15` 与 `macos-latest` 都曾在 15 分钟队列后无 runner
 # 被取消（无 step）；随后五标签探针（macos-15 / macos-15-intel / macos-26 / macos-26-intel /
-# macos-latest）全部可用，确认是 GitHub 瞬时容量。保留 `macos-latest` 别名，避免大版本标签下线时再卡住。
+# macos-latest）全部可用，确认是 GitHub 瞬时容量。
+# 但 `macos-latest` 当时指向 macOS 26：应用编译/签名成功，DMG 阶段连续两次
+# `hdiutil: detach: timeout for DiskArbitration expired`（bundle_dmg.sh 失败）。v1.2.0 的
+# `macos-15`（macOS 15 Arm64）已实测能出 dmg，故最终固定回 `macos-15`。
     # 目标三元组是显式 `aarch64-apple-darwin`（见下方 targets），与 runner 架构无关。
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 75
     continue-on-error: true
     steps:
