@@ -29,7 +29,7 @@ jobs:
 # `macos-15`（macOS 15 Arm64）已实测能出 dmg，故最终固定回 `macos-15`。
     # 目标三元组是显式 `aarch64-apple-darwin`（见下方 targets），与 runner 架构无关。
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 120
     continue-on-error: true
     steps:
       - name: Resolve version and ref
@@ -181,7 +181,7 @@ jobs:
           [ -d "$APP" ] || { echo "::error::未找到 .app 产物（构建失败？）"; ls -la "$BUNDLE/macos" || true; exit 1; }
           mkdir -p "$BUNDLE/dmg"
           rm -f "$BUNDLE/dmg"/*.dmg
-          hdiutil create -volname "DSH Desktop" -srcfolder "$APP" -ov -format UDBZ "$BUNDLE/dmg/DSH Desktop_${VERSION}_aarch64.dmg"
+          hdiutil create -volname "DSH Desktop" -srcfolder "$APP" -ov -format ULMO "$BUNDLE/dmg/DSH Desktop_${VERSION}_aarch64.dmg"
           ls -la "$BUNDLE/dmg"
 
       - name: Verify ad-hoc signature (arm64 内核强制代码签名)
@@ -216,7 +216,7 @@ jobs:
             codesign --force --deep --sign - "$WORK/DSH Desktop.app"
             codesign --verify --deep --strict "$WORK/DSH Desktop.app"
             rm -f "$DMG_DIR"/*.dmg
-            hdiutil create -volname "DSH Desktop" -srcfolder "$WORK/DSH Desktop.app" -ov -format UDBZ "$DMG_DIR/resigned.dmg"
+            hdiutil create -volname "DSH Desktop" -srcfolder "$WORK/DSH Desktop.app" -ov -format ULMO "$DMG_DIR/resigned.dmg"
             MNT="$(mktemp -d)/dshd2"
             hdiutil attach "$DMG_DIR/resigned.dmg" -mountpoint "$MNT" -nobrowse -readonly -quiet
             APP="$MNT/DSH Desktop.app"
@@ -265,7 +265,7 @@ jobs:
             exit 1
           fi
           if [ "$size" -ge 2147483648 ]; then
-            echo "::error::DMG 体积 ${size} 字节达到 GitHub Release 2GiB 单资产上限——改用更强压缩（UDBZ/ULMO）或减小包体"
+            echo "::error::DMG 体积 ${size} 字节达到 GitHub Release 2GiB 单资产上限——改用更强压缩（ULMO）或减小包体"
             exit 1
           fi
           echo "OK: DSH-Desktop-${VERSION}-macos-arm64.dmg ($size bytes)"
