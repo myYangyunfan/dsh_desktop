@@ -1,0 +1,57 @@
+# 临时收尾工作流 v2：分步补传 macOS dmg 并转正式版，失败时把错误写进 annotation。
+name: Release Finalize v2
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release-finalize2.yml
+      - .github/release-finalize2-trigger
+permissions:
+  contents: write
+  actions: read
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download macOS artifact
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          gh run download 53044627873 -R "$GITHUB_REPOSITORY" -n macos-arm64 -D artifacts
+          ls -la artifacts
+      - name: Locate DMG
+        run: |
+          set -euo pipefail
+          DMG=$(find artifacts -type f -name "DSH-Desktop-1.3.0-macos-arm64.dmg" | head -1)
+          if [ -z "$DMG" ]; then echo "::error title=DMG_NOT_FOUND::$(find artifacts -maxdepth 3 -ls | head -c 1500 | tr '\n' ' ')"; exit 1; fi
+          echo "DMG_PATH=$DMG" >> "$GITHUB_ENV"
+          echo "Found: $DMG"
+          stat -c "size=%s" "$DMG"
+      - name: Upload DMG
+        run: |
+          set +e
+          out=$(gh release upload v1.3.0 "$DMG_PATH" --clobber 2>&1); rc=$?
+          if [ $rc -ne 0 ]; then echo "::error title=UPLOAD_FAILED::$(printf '%s' "$out" | head -c 1800 | tr '\n' ' ')"; exit $rc; fi
+          printf '%s\n' "$out"
+      - name: Generate and upload sha256 sidecar
+        run: |
+          set -euo pipefail
+          hash=$(sha256sum "$DMG_PATH" | awk '{print $1}')
+          base=$(basename "$DMG_PATH")
+          printf '%s  %s' "$hash" "$base" > "$DMG_PATH.sha256"
+          cat "$DMG_PATH.sha256"; echo
+          set +e
+          out=$(gh release upload v1.3.0 "$DMG_PATH.sha256" --clobber 2>&1); rc=$?
+          if [ $rc -ne 0 ]; then echo "::error title=SIDECAR_UPLOAD_FAILED::$(printf '%s' "$out" | head -c 1800 | tr '\n' ' ')"; exit $rc; fi
+          printf '%s\n' "$out"
+      - name: Finalize release
+        run: |
+          set +e
+          out=$(gh release edit v1.3.0 --prerelease=false --title "DSH Desktop v1.3.0" --notes-file .github/release-notes/v1.3.0.md 2>&1); rc=$?
+          if [ $rc -ne 0 ]; then echo "::error title=RELEASE_EDIT_FAILED::$(printf '%s' "$out" | head -c 1800 | tr '\n' ' ')"; exit $rc; fi
+          printf '%s\n' "$out"
+          gh release view v1.3.0 --json tagName,isPrerelease,assets --jq '{tag:.tagName,prerelease:.isPrerelease,assets:[.assets[]|{name,size}]}'
