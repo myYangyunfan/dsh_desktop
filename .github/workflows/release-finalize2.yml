@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          gh run download 53044627873 -R "$GITHUB_REPOSITORY" -n macos-arm64 -D artifacts
+          gh run download 53093769525 -R "$GITHUB_REPOSITORY" -n macos-arm64 -D artifacts
           ls -la artifacts
       - name: Locate DMG
         run: |
@@ -31,6 +31,7 @@ jobs:
           echo "DMG_PATH=$DMG" >> "$GITHUB_ENV"
           echo "Found: $DMG"
           stat -c "size=%s" "$DMG"
+          echo "::warning title=DMG_SIZE::$(stat -c %s "$DMG") bytes"
       - name: Upload DMG
         run: |
           set +e
